@@ -13,7 +13,7 @@
     "view_sector_radius": 1,
     "enter_timeout_ms": 10000,
     "heartbeat_timeout_ms": 180000,
-    "death_disconnect_ms": 3000,
+    "respawn_ms": 3000,
     "move_speed": 200.0,
     "character_radius": 0.5,
     "max_hp": 100,

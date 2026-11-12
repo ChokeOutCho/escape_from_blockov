@@ -23,6 +23,13 @@ struct RemotePlayer
 {
 	float x, z, vx, vz;
 	uint32_t t;         // 마지막 수신 시각 (로컬 ms)
+	uint8_t team;       // v8: 0 L, 1 R (SC_CREATE_CHARACTERS Flags bit1)
+};
+
+struct SpawnPointInfo
+{
+	float x, z;
+	uint8_t region;
 };
 
 struct PendingHit
@@ -71,6 +78,14 @@ public:
 	// 퇴장 모드에서 빠진 더미를 다시 활성화 (lock 보유)
 	void ClearRetired() { m_retired = false; }
 
+	// v8 fill 모드 (main의 조절기가 lock 보유 상태에서 호출, game-spec 18.10)
+	int FillTeam() const { return m_fillTeam; }
+	void SetFillTeam(int team) { m_fillTeam = team; m_fillRelease = false; }
+	void RequestRelease() { m_fillRelease = true; }     // 부활 대기 중이면 끊는다
+	bool ReleasePending() const { return m_fillRelease; }
+	uint8_t Team() const { return m_team; }
+	std::string DebugState() const;     // 진단용 한 줄 (위치·목표·점령 상태)
+
 	// 대시보드용 (lock 없이 읽는 대략값)
 	NetState Net() const { return net; }
 	GameState Game() const { return game; }
@@ -114,6 +129,14 @@ private:
 	std::string Name() const;            // 로그용 (UTF-8)
 	std::u16string Name16() const;       // 프로토콜용
 	bool LootTick(uint32_t now, float dt);
+	// v8 진영전
+	bool CaptureTick(uint32_t now, float dt);
+	void PickObjective(uint32_t now);
+	void ReleaseCaptureHold();
+	bool MoveToward(uint32_t now, float dt, float tx, float tz);     // 직진, 막히면 잠시 옆으로. 이동했으면 true
+	void ChooseRespawnPoint();
+	void ResetWarState();
+	void RecomputeConn() { m_terr.Connected(War::TEAM_L, m_conn[0]); m_terr.Connected(War::TEAM_R, m_conn[1]); }
 	void ResetLoot() { m_lootId = 0; m_lootStage = 0; m_lootOpenSent = false; }
 	void EquipFromInventory();
 	const char* StateName(GameState g) const;
@@ -184,6 +207,24 @@ private:
 	// 교전 중 이동 (game-spec 17.5)
 	float m_strafeSide = 1.0f;
 	uint32_t m_nextStrafeSwitch = 0;
+
+	// v8 진영전 (game-spec 18장, 18.16)
+	uint8_t m_team = 0;
+	int m_fillTeam = -1;                // fill 모드: 배정된 진영 (-1 = 쓰지 않음)
+	bool m_fillRelease = false;         // fill 모드: 진영이 넘쳐 끊기 요청됨
+	int m_autoTeamFlip = 0;             // fixed auto: TEAM_LOCKED 받으면 다음엔 반대 진영
+	War::TerritoryMap m_terr{};
+	bool m_terrKnown = false;
+	bool m_warResult = false;
+	bool m_conn[2][War::REGIONS] = {};
+	bool m_hasFlag[War::REGIONS] = {};
+	float m_flagX[War::REGIONS] = {}, m_flagZ[War::REGIONS] = {};
+	uint8_t m_capProgress[War::REGIONS] = {}, m_capAtt[War::REGIONS] = {}, m_capFlags[War::REGIONS] = {};
+	std::vector<SpawnPointInfo> m_spawns;
+	int m_objRegion = -1;               // 목표 깃발 구역
+	bool m_objDefend = false;
+	bool m_capHolding = false;          // CS_CAPTURE(1) 보낸 상태
+	uint32_t m_nextObjPick = 0, m_detourUntil = 0;
 
 	std::mt19937 m_rng;
 };

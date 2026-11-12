@@ -2,7 +2,8 @@
 ////////////////////////////////////////////////////////////////////////
 // 전투 방 1개 (game-spec 7, 10.3~10.5, 11). 플레이어·섹터·랭킹·전투 판정·아이템·에어드랍·파괴 가능 엄폐물 상태를 모두 소유.
 // Content 콜백은 단일 스레드로 실행되므로 멤버에 락이 필요 없다.
-// reserved(방 배정 예약 수)만 EntryContent와 공유 → atomic.
+// reserved(방 배정 예약 수)·진영별 예약 수만 EntryContent와 공유 → atomic.
+// v8 진영전·파티 로직은 BattleWar.cpp (game-spec 18장)
 ////////////////////////////////////////////////////////////////////////
 #include <atomic>
 #include <random>
@@ -13,6 +14,8 @@
 #include "GameData.h"
 #include "GamePlayer.h"
 #include "SectorMap.h"
+#include "Territory.h"
+#include "PartyDirectory.h"
 
 class BattleContent : public NetLib_Content
 {
@@ -21,8 +24,10 @@ public:
 	~BattleContent();
 
 	// EntryContent에서 호출 (다른 스레드)
-	bool TryReserve();
-	void Unreserve() { m_reserved.fetch_sub(1); }
+	enum ReserveResult { RESERVE_OK, RESERVE_ROOM_FULL, RESERVE_TEAM_LOCKED };
+	// 방 + 진영 자리 예약 (18.10): 진영 전체 team_hard_max, 사람은 team_human_max
+	ReserveResult TryReserve(uint8_t team, bool isDummy);
+	void Unreserve(uint8_t team, bool isDummy);
 	int Reserved() const { return m_reserved.load(); }
 	int PlayerCount() const { return m_playerCount.load(); }
 	int RoomNo() const { return m_roomNo; }
@@ -62,6 +67,67 @@ private:
 	void HandleBandage(GamePlayer* p, uint32_t now);
 	void HandleOpen(GamePlayer* p, uint32_t id, uint32_t now);
 	void HandleTake(GamePlayer* p, uint32_t id, uint8_t item, uint32_t now);
+	static int ExpectedLen(uint16_t type);     // 고정 길이(Type 포함), -1 = 가변(CS_HIT_REPORT), -2 = 모르는 타입
+
+	// v8 진영전 (BattleWar.cpp, game-spec 18장)
+	void HandleCapture(GamePlayer* p, uint8_t begin, uint8_t region, uint32_t now);
+	void ReleaseCapture(GamePlayer* p);
+	void HandleSpectate(GamePlayer* p, uint32_t targetId);
+	void ResetTerritory(uint32_t now);
+	void RecomputeConnectivity(uint32_t now);
+	void UpdateCapture(float dt, uint32_t now);
+	void CompleteCapture(int r, uint32_t now);
+	void FlipRegion(int r, uint8_t newOwner, uint32_t now, const char* why);
+	bool SpawnPointUsable(int spawnId, uint8_t team, uint32_t now) const;
+	uint32_t SpawnUnblockAt(int r) const;
+	int PickBaseSpawn(uint8_t team);
+	void ChooseSpawnFor(GamePlayer* p, uint32_t now, bool forceBase, float& outX, float& outZ, uint8_t& outSpawnId);
+	void Respawn(GamePlayer* p, uint32_t now, bool forceBase);
+	void ResetForRespawn(GamePlayer* p, uint32_t now);
+	void SendViewDiffTo(GamePlayer* p, int osx, int osy, int nsx, int nsy);
+	void MoveObserver(GamePlayer* p, int nsx, int nsy);
+	void OnPlayerMovedSector(GamePlayer* p);     // 이 플레이어를 관전 중인 파티원 기준점 이동
+	void OnPlayerGone(GamePlayer* p);            // 사망·퇴장: 관전 중이던 파티원 대상 전환
+	void AddContribution(GamePlayer* p, float amount, uint32_t now);
+	void AddScore(GamePlayer* p, int amount, uint32_t now);
+	void SendScore(GamePlayer* p);
+	void CheckVictory(uint32_t now);
+	void EndWarResult(uint32_t now);
+	void UpdateWar(float dt, uint32_t now);
+	void BroadcastTerritory();
+	void SendTerritory(const std::vector<unsigned long long>& hs);
+	void FlushCaptureState(uint32_t now, bool force);
+	void SendCaptureStates(const std::vector<unsigned long long>& hs, const std::vector<int>& regions);
+	void SendWarPoints(GamePlayer* p);
+	void SendTeamCount(const std::vector<unsigned long long>& hs);
+	void UpdateTeamCount(uint32_t now);
+	bool InWarResult() const { return m_warState != 0; }
+
+	// v8 파티 (BattleWar.cpp, 18.9)
+	struct RoomParty
+	{
+		uint32_t id;
+		uint32_t leader;
+		std::vector<uint32_t> members;      // 들어온 순서
+	};
+	struct PartyInvite
+	{
+		uint32_t inviter, target, partyId;
+		uint32_t expireAt;
+	};
+	void HandlePartyCreate(GamePlayer* p, uint32_t now);
+	void HandlePartyInvite(GamePlayer* p, uint32_t targetId, uint32_t now);
+	void HandlePartyReply(GamePlayer* p, uint32_t inviterId, uint8_t accept, uint32_t now);
+	void HandlePartyLeave(GamePlayer* p, uint32_t now);
+	void HandlePartyKick(GamePlayer* p, uint32_t targetId, uint32_t now);
+	uint32_t CreateRoomParty(GamePlayer* leader, uint32_t now);      // 디렉터리 생성 + 확정 + 방 파티 등록
+	void JoinRoomParty(GamePlayer* p, uint32_t partyId);             // 디렉터리 확정은 호출자가 끝낸 상태
+	void RemoveFromParty(GamePlayer* p, uint32_t now, bool kicked);
+	RoomParty* FindParty(uint32_t id);
+	void SendPartyInfo(RoomParty& party);
+	void SendPartyInfoTo(GamePlayer* p, RoomParty* party);
+	void SendPartyResult(GamePlayer* p, uint8_t code);
+	void UpdateParties(uint32_t now);
 	// 0 = 통과, >0 = 위반(ViolationKind, 부정 카운트), <0 = 정상 플레이에서도 생기는 거부(세지 않음)
 	int ValidateHit(GamePlayer* shooter, uint32_t shotSeq, uint8_t pellet, uint32_t targetId,
 	                float hx, float hz, uint32_t now, GamePlayer** outTarget, const WeaponDef** outWeapon);
@@ -75,7 +141,7 @@ private:
 	bool CoverOccupied(int coverId) const;
 
 	// 게임 규칙
-	void ChooseSpawn(float& outX, float& outZ);     // 주변 3x3 인원이 가장 적은 섹터 안 무작위 위치
+	void ChooseTestSpawn(float& outX, float& outZ);     // 테스트 모드: 지정 섹터 안 무작위 위치
 	void ChangeSector(GamePlayer* p, int nsx, int nsy);
 	void ApplyDamage(GamePlayer* shooter, GamePlayer* victim, uint32_t shotSeq, uint16_t damage, uint32_t now);
 	void Kill(GamePlayer* victim, GamePlayer* killer, uint32_t now);
@@ -116,7 +182,9 @@ private:
 	void SendTo(GamePlayer* p, Packet* netPacket);                 // Packet::NetAlloc() 패킷, 소유권 이전
 	void Multicast(const std::vector<unsigned long long>& handles, Packet* packet);   // Packet::Alloc() 패킷, 호출 후 Free
 	void CollectView(GamePlayer* center, GamePlayer* exclude, std::vector<GamePlayer*>& out) const;
-	void CollectViewOfSector(int sx, int sy, std::vector<unsigned long long>& out) const;
+	void CollectViewOfSector(int sx, int sy, std::vector<unsigned long long>& out) const;   // 관전자 포함
+	// 섹터 (sx,sy) 시야의 방송 대상: 플레이어 + 관전자 (exclude 제외)
+	void CollectRecipients(int sx, int sy, GamePlayer* exclude, std::vector<unsigned long long>& out) const;
 	void Handles(const std::vector<GamePlayer*>& players, std::vector<unsigned long long>& out) const;
 	void WriteCreateEntry(Packet* pkt, GamePlayer* p, uint8_t flags = 0) const;
 	void SendCreateList(GamePlayer* to, const std::vector<GamePlayer*>& list);
@@ -134,6 +202,35 @@ private:
 	const ObstacleMap& m_obstacles;
 
 	std::atomic<int> m_reserved{ 0 };
+	std::atomic<int> m_teamReserved[2]{ {0}, {0} };        // 진영별 예약(사람 + 더미)
+	std::atomic<int> m_teamHumanReserved[2]{ {0}, {0} };   // 진영별 예약(사람)
+
+	// v8 진영전 상태
+	War::TerritoryMap m_terr;
+	bool m_conn[2][War::REGIONS] = {};          // 진영별 연결 영토
+	float m_progress[War::REGIONS] = {};        // 0~100, 소유자 아닌 진영 쪽
+	uint8_t m_holdA[War::REGIONS] = {}, m_holdD[War::REGIONS] = {};   // 이번 틱 공격·수비 참여 인원
+	uint32_t m_isolateFlipAt[War::REGIONS] = {};    // 고립 → 넘어가는 시각 (0 = 고립 아님)
+	uint32_t m_lastEnemyProgress[War::REGIONS] = {};    // 상대가 게이지를 마지막으로 올린 시각
+	bool m_everEnemyProgress[War::REGIONS] = {};
+	std::vector<uint32_t> m_capParticipants[War::REGIONS];
+	std::vector<GamePlayer*> m_capHolders[War::REGIONS];    // 이번 틱 깃발 참여자 (스크래치)   // 게이지가 0에서 오른 뒤 공격 참여자
+	struct CaptureSent { uint8_t progress, holders, flags; uint32_t iso, unblock; };
+	CaptureSent m_capSent[War::REGIONS] = {};
+	uint32_t m_lastCaptureFlush = 0;
+	bool m_terrDirty = false;
+	uint8_t m_warState = 0;                     // 0 진행, 1 결과
+	uint8_t m_winner = War::NO_TEAM;
+	uint32_t m_warStateEnd = 0;
+	uint32_t m_warStart = 0;
+	uint32_t m_warId = 1;
+	int m_teamCount[2] = { 0, 0 };              // 방 안 진영 인원 (사람 + 더미)
+	int m_sentTeamCount[2] = { -1, -1 };
+	uint32_t m_lastTeamCountSend = 0;
+	uint32_t m_lastPartyPos = 0;
+	uint32_t m_lastPartyExpire = 0;
+	std::unordered_map<uint32_t, RoomParty> m_parties;
+	std::vector<PartyInvite> m_invites;
 	std::atomic<int> m_playerCount{ 0 };
 
 	std::unordered_map<unsigned long long, GamePlayer*> m_players;     // sessionHandle → player

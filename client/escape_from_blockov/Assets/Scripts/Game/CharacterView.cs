@@ -20,6 +20,9 @@ namespace Blockov.Game
         public bool IsDying { get; private set; }
         public float AimAngle { get; protected set; }    // 도, +X 기준 반시계
         public float LastDamageTime { get; private set; } = -10f;
+        /// <summary>v8 진영 (0 L, 1 R). 몸 색 = 진영색, 파티원은 연두 (game-spec 18.10)</summary>
+        public byte Team { get; private set; }
+        public bool IsPartyMember { get; private set; }
 
         public Vector2 PosXZ => new Vector2(transform.position.x, transform.position.z);
 
@@ -65,6 +68,26 @@ namespace Blockov.Game
             _baseColor = isLocal ? new Color(0.25f, 0.6f, 1f) : new Color(0.95f, 0.35f, 0.3f);
             ApplyColor(_baseColor);
             SetAim(0);
+        }
+
+        public void SetTeam(byte team, bool partyMember)
+        {
+            Team = team;
+            IsPartyMember = partyMember;
+            var c = partyMember ? GameSession.ColorParty : GameSession.TeamColor(team);
+            _baseColor = IsLocal ? Color.Lerp(c, Color.white, 0.25f) : c * 0.85f;
+            _baseColor.a = 1f;
+            if (!IsDying) ApplyColor(_baseColor);
+        }
+
+        /// <summary>v8 부활: 사망 연출을 되돌린다 (로컬 캐릭터는 오브젝트를 유지한다)</summary>
+        public void Revive()
+        {
+            IsDying = false;
+            transform.localScale = Vector3.one;
+            Hp = MaxHp;
+            LastDamageTime = -10f;
+            ApplyColor(_baseColor);
         }
 
         public void SetAim(float angleDeg)

@@ -2,7 +2,7 @@
 ////////////////////////////////////////////////////////////////////////
 // 입장 대기 Content (game-spec 7.1, 10.2)
 //  - 접속 직후 여기로 이동. PT_CS_ENTER_GAME을 10초 안에 받아야 한다.
-//  - 버전·이름 검증 → 방 예약(채우기 우선) → GamePlayer 생성 → Move_Content(room)
+//  - 버전·이름 검증 → 더미 토큰·파티 코드 → 방·진영 예약(채우기 우선) → GamePlayer 생성 → Move_Content(room)
 ////////////////////////////////////////////////////////////////////////
 #include <random>
 #include <unordered_map>
@@ -38,7 +38,7 @@ private:
 
 	void Reject(unsigned long long h, uint8_t result, uint32_t now);
 	void KickTimeout(unsigned long long h, uint32_t now);
-	BattleContent* ReserveRoom();
+	BattleContent* ReserveRoom(uint8_t team, bool isDummy, int onlyRoom, BattleContent::ReserveResult& outResult);
 
 	const GameConfig& m_cfg;
 	std::vector<BattleContent*> m_rooms;

@@ -15,7 +15,7 @@ WebGL 빌드 2.5D PvP 슈팅 게임(동시 50인) 클라이언트(`client/`)와 
   - Unity 에셋: `AssetDatabase.MoveAssetToTrash(path)`
 
 ## 구성 (2026-09-30)
-- 게임 명세: 프로젝트 문서 `claude/game-spec.md` (v0.16, 이 저장소의 `GAME_SPEC.md`는 사본). 프로토콜 v7 (진영전·파티 설계는 명세 18장, 구현 시 v8)
+- 게임 명세: 프로젝트 문서 `claude/game-spec.md` (v0.17, 이 저장소의 `GAME_SPEC.md`는 사본). 프로토콜 v8 (진영전·파티는 명세 18장)
 - 조작: 카메라 줌 `[` `]`은 디버그용(화면 안내 없음), 마우스 휠은 전체 맵(M) 줌 전용. 위치 표기는 구역 번호 1~100(`GameSession.RegionLabel`)
 - 더미 강도: `server/DummyClient/dummy_config.txt`의 `weakness_min/max`, `reaction_base_ms`, `aim_error_max_deg` (명세 17.5)
 - 실행: 저장소 최상단 `start_server.bat` [`build`] [`web`] / `stop_server.bat` (명세 17장). 게임 서버·게이트웨이·WebGL 웹서버를 한 번에 실행, `web`은 브라우저 열기

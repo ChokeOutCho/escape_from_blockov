@@ -63,6 +63,13 @@ void EntryContent::OnRecv(unsigned long long sessionHandle, char* payload, int p
 	uint32_t version = r.U32();
 	char16_t rawName[NAME_LEN];
 	r.Name(rawName, NAME_LEN);
+	uint8_t team = r.U8() ? 1 : 0;
+	uint8_t partyMode = r.U8();
+	char partyCode[PARTY_CODE_LEN];
+	for (int i = 0; i < PARTY_CODE_LEN; i++) partyCode[i] = (char)r.U8();
+	uint8_t token[DUMMY_TOKEN_LEN];
+	bool hasToken = false;
+	for (int i = 0; i < DUMMY_TOKEN_LEN; i++) { token[i] = r.U8(); if (token[i]) hasToken = true; }
 
 	if (version != GAME_PROTOCOL_VERSION)
 	{
@@ -70,29 +77,78 @@ void EntryContent::OnRecv(unsigned long long sessionHandle, char* payload, int p
 		return;
 	}
 
-	BattleContent* room = ReserveRoom();
+	// 더미 식별 (18.10): 토큰이 0이면 사람, 0이 아닌데 설정과 다르면 거부
+	bool isDummy = false;
+	if (hasToken)
+	{
+		uint8_t want[DUMMY_TOKEN_LEN] = {};
+		const std::string& t = m_cfg.dummyToken;
+		for (size_t i = 0; i < t.size() && i < (size_t)DUMMY_TOKEN_LEN; i++) want[i] = (uint8_t)t[i];
+		if (t.empty() || memcmp(want, token, DUMMY_TOKEN_LEN) != 0)
+		{
+			Reject(sessionHandle, ENTER_BAD_TOKEN, now);
+			return;
+		}
+		isDummy = true;
+	}
+	if (isDummy) partyMode = PARTY_MODE_SOLO;      // 더미는 파티를 쓰지 않는다
+
+	// 파티 참가: 파티의 방·진영으로 (18.9)
+	PartyDirectory& dir = PartyDirectory::Instance();
+	uint32_t partyId = 0;
+	int partyRoom = -1;
+	if (partyMode == PARTY_MODE_JOIN)
+	{
+		uint8_t partyTeam = 0;
+		PartyDirectory::Result pr = dir.ReserveJoin(partyCode, m_cfg.partyMax, partyRoom, partyTeam, partyId);
+		if (pr != PartyDirectory::OK)
+		{
+			Reject(sessionHandle, pr == PartyDirectory::FULL ? ENTER_PARTY_FULL : ENTER_PARTY_NOT_FOUND, now);
+			return;
+		}
+		team = partyTeam;
+	}
+
+	BattleContent::ReserveResult rr = BattleContent::RESERVE_ROOM_FULL;
+	BattleContent* room = ReserveRoom(team, isDummy, partyRoom, rr);
 	if (room == nullptr)
 	{
-		Reject(sessionHandle, ENTER_SERVER_FULL, now);
+		if (partyId) dir.CancelReserve(partyId, now);
+		Reject(sessionHandle, rr == BattleContent::RESERVE_TEAM_LOCKED ? ENTER_TEAM_LOCKED : ENTER_SERVER_FULL, now);
 		return;
+	}
+	if (partyMode == PARTY_MODE_CREATE)
+	{
+		char code[PartyDirectory::CODE_LEN];
+		partyId = dir.Create(room->RoomNo(), team, code);     // 만든 사람 자리 1개 예약
 	}
 
 	GamePlayer* player = new GamePlayer(sessionHandle);
 	NormalizeName(rawName, player->name, m_rng);
+	player->team = team;
+	player->isDummy = isDummy;
+	player->pendingPartyId = partyId;
 
 	if (!m_server->Move_Content(room, sessionHandle, player))
 	{
 		// 세션이 이미 끊김
-		room->Unreserve();
+		room->Unreserve(team, isDummy);
+		if (partyId) dir.CancelReserve(partyId, now);
 		delete player;
 	}
 }
 
-BattleContent* EntryContent::ReserveRoom()
+BattleContent* EntryContent::ReserveRoom(uint8_t team, bool isDummy, int onlyRoom, BattleContent::ReserveResult& outResult)
 {
-	// 채우기 우선: 방 번호 순으로 첫 번째 여유 방
+	// 채우기 우선: 방 번호 순으로 첫 번째 여유 방 (파티 참가는 그 파티의 방만)
+	outResult = BattleContent::RESERVE_ROOM_FULL;
 	for (BattleContent* room : m_rooms)
-		if (room->TryReserve()) return room;
+	{
+		if (onlyRoom >= 0 && room->RoomNo() != onlyRoom) continue;
+		BattleContent::ReserveResult res = room->TryReserve(team, isDummy);
+		if (res == BattleContent::RESERVE_OK) { outResult = res; return room; }
+		if (res == BattleContent::RESERVE_TEAM_LOCKED) outResult = res;
+	}
 	return nullptr;
 }
 

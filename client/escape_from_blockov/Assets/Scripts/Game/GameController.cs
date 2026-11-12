@@ -21,11 +21,16 @@ namespace Blockov.Game
         public CameraRig Rig { get; private set; }
         public ContainerManager Containers { get; private set; }
         public CoverManager Covers { get; private set; }
+        public TerritoryManager Territory { get; private set; }
+        public PartyManager Party { get; private set; }
+        /// <summary>v8 사망 중 관전 대상 (0 = 사망 지점, game-spec 18.4)</summary>
+        public uint SpectateTarget { get; private set; }
+        /// <summary>v8 고른 부활 거점 (255 = 본진 자동)</summary>
+        public int SelectedSpawn { get; private set; } = NetConst.SpawnPointBase;
         public IEnumerable<RemoteCharacter> RemoteCharacters => _remotes.Values;
         public IReadOnlyDictionary<uint, RemoteCharacter> Remotes => _remotes;
         public List<KillFeed> Feed { get; } = new List<KillFeed>();
         public float LastHitMarkerTime { get; private set; } = -10f;
-        public bool ShowDeathResult => GameSession.Death != null;
         public bool LocalDead { get; private set; }
         public bool Disconnected { get; private set; }
         /// <summary>M 키로 전체 맵 표시 토글</summary>
@@ -60,6 +65,7 @@ namespace Blockov.Game
             LocalView.Hp = GameSession.Hp;
             LocalView.MaxHp = GameSession.MaxHp;
             LocalView.WeaponId = GameSession.WeaponId;
+            LocalView.SetTeam(GameSession.MyTeam, false);
             Local = go.AddComponent<LocalPlayerController>();
             Local.Teleport(GameSession.SpawnX, GameSession.SpawnZ);
 
@@ -81,6 +87,10 @@ namespace Blockov.Game
             // 파괴 가능 엄폐물: 씬의 Covers(CoverManager). 없으면 만든다
             Covers = CoverManager.Instance != null ? CoverManager.Instance : FindAnyObjectByType<CoverManager>();
             if (Covers == null) Covers = new GameObject("Covers").AddComponent<CoverManager>();
+            // v8 진영전·파티 (game-spec 18장)
+            Territory = new GameObject("Territory").AddComponent<TerritoryManager>();
+            Party = GetComponent<PartyManager>();
+            if (Party == null) Party = gameObject.AddComponent<PartyManager>();
 
             // 스폰 이펙트 (본인)
             SpawnEffect.Play(new Vector2(GameSession.SpawnX, GameSession.SpawnZ));
@@ -109,6 +119,7 @@ namespace Blockov.Game
 #endif
             _hits.Update();
             _observerShots.RemoveAll(p => p == null);
+            if (LocalDead) UpdateSpectate();
             float now = Time.time;
             Feed.RemoveAll(f => now - f.Time > 6f);
         }
@@ -117,7 +128,6 @@ namespace Blockov.Game
         {
             if (s != NetworkManager.State.Disconnected) return;
             Disconnected = true;
-            if (ShowDeathResult) return;   // 결과창은 사용자가 닫을 때까지 유지
             var net = NetworkManager.Instance;
             GameSession.TitleMessage = "서버와의 연결이 끊어졌습니다." +
                 (net != null && !string.IsNullOrEmpty(net.LastError) ? $"\n({net.LastError})" : "");
@@ -168,7 +178,19 @@ namespace Blockov.Game
                 case PacketType.SC_FIRE: OnFire(r); break;
                 case PacketType.SC_DAMAGE: OnDamage(r); break;
                 case PacketType.SC_PLAYER_DIE: OnDie(r); break;
-                case PacketType.SC_DEATH_RESULT: OnDeathResult(r); break;
+                case PacketType.SC_DEATH_INFO: OnDeathInfo(r); break;
+                case PacketType.SC_RESPAWN: OnRespawn(r); break;
+                case PacketType.SC_SPECTATE: SpectateTarget = r.ReadUInt32(); break;
+                case PacketType.SC_TERRITORY: WarSession.ReadTerritory(r); break;
+                case PacketType.SC_CAPTURE_STATE: WarSession.ReadCaptureState(r); break;
+                case PacketType.SC_WAR_POINTS: WarSession.ReadWarPoints(r); break;
+                case PacketType.SC_TEAM_COUNT: WarSession.ReadTeamCount(r); break;
+                case PacketType.SC_WAR_RESULT: WarSession.ReadWarResult(r); break;
+                case PacketType.SC_WAR_RESET: WarSession.OnWarReset(r); SelectedSpawn = NetConst.SpawnPointBase; break;
+                case PacketType.SC_PARTY_INFO: if (Party != null) { Party.OnInfo(r); RefreshColors(); } break;
+                case PacketType.SC_PARTY_POS: if (Party != null) Party.OnPos(r); break;
+                case PacketType.SC_PARTY_INVITE: if (Party != null) Party.OnInvite(r); break;
+                case PacketType.SC_PARTY_RESULT: if (Party != null) Party.OnResult(r); break;
                 case PacketType.SC_SCORE:
                     GameSession.Score = r.ReadUInt32();
                     GameSession.Kills = r.ReadUInt16();
@@ -219,6 +241,7 @@ namespace Blockov.Game
                     _remotes[id] = rc;
                 }
                 rc.DisplayName = name;
+                rc.SetTeam((flags & NetConst.CreateFlagTeamR) != 0 ? GameSession.TeamR : GameSession.TeamL, Party != null && Party.IsMember(id));
                 rc.Hp = hp;
                 rc.MaxHp = maxHp;
                 rc.WeaponId = weapon;
@@ -358,17 +381,76 @@ namespace Blockov.Game
             }
         }
 
-        void OnDeathResult(PacketReader r)
+        ////////////////////////////////////////////////////////////////////
+        // v8 사망 · 부활 · 관전 (game-spec 18.4)
+        ////////////////////////////////////////////////////////////////////
+        void OnDeathInfo(PacketReader r)
         {
-            GameSession.Death = new DeathResult
+            GameSession.Death = new DeathInfo
             {
+                KillerId = r.ReadUInt32(),
                 KillerName = r.ReadName(),
-                FinalScore = r.ReadUInt32(),
-                Kills = r.ReadUInt32(),
-                SurvivalSec = r.ReadUInt32(),
+                RespawnAtMs = r.ReadUInt32(),
             };
             LocalDead = true;
+            SpectateTarget = 0;
             if (Local != null) Local.InputEnabled = false;
+            ShowMinimap = true;     // 전체 맵에서 부활 거점을 고른다
+        }
+
+        void OnRespawn(PacketReader r)
+        {
+            float x = r.ReadFloat(), z = r.ReadFloat();
+            ushort hp = r.ReadUInt16();
+            r.ReadByte();       // spawn point id
+            GameSession.Death = null;
+            GameSession.Hp = hp;
+            LocalDead = false;
+            SpectateTarget = 0;
+            if (LocalView != null) { LocalView.MaxHp = GameSession.MaxHp; LocalView.Revive(); LocalView.Hp = hp; }
+            if (Local != null) { Local.Teleport(x, z); Local.InputEnabled = true; }
+            if (Rig != null && LocalView != null) { Rig.Target = LocalView.transform; Rig.SnapTo(LocalView.transform.position); }
+            ShowMinimap = false;
+            SpawnEffect.Play(new Vector2(x, z));
+        }
+
+        public void SelectSpawn(int id)
+        {
+            SelectedSpawn = id;
+            NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_RESPAWN_SELECT).WriteByte((byte)id));
+        }
+
+        /// <summary>사망 중: ←/→로 살아있는 파티원 관전 (0 = 사망 지점). 카메라는 대상을 따라간다</summary>
+        void UpdateSpectate()
+        {
+            int step = 0;
+#if ENABLE_INPUT_SYSTEM
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            if (kb != null)
+            {
+                if (kb.rightArrowKey.wasPressedThisFrame) step = 1;
+                else if (kb.leftArrowKey.wasPressedThisFrame) step = -1;
+            }
+#endif
+            if (step != 0 && Party != null)
+            {
+                var cands = new List<uint> { 0 };
+                foreach (var m in Party.Members) if (m.Id != GameSession.MyPlayerId && m.Alive) cands.Add(m.Id);
+                int i = Mathf.Max(0, cands.IndexOf(SpectateTarget));
+                uint next = cands[(i + step + cands.Count) % cands.Count];
+                NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_SPECTATE).WriteUInt32(next));
+            }
+            if (Rig == null) return;
+            Transform t = LocalView != null ? LocalView.transform : null;
+            if (SpectateTarget != 0 && _remotes.TryGetValue(SpectateTarget, out var rc) && rc != null) t = rc.transform;
+            if (t != null && Rig.Target != t) Rig.Target = t;
+        }
+
+        /// <summary>파티 구성이 바뀌면 캐릭터 색(파티원 연두)을 다시 칠한다</summary>
+        void RefreshColors()
+        {
+            foreach (var kv in _remotes)
+                if (kv.Value != null) kv.Value.SetTeam(kv.Value.Team, Party.IsMember(kv.Key));
         }
 
         void OnRanking(PacketReader r)
@@ -383,6 +465,7 @@ namespace Blockov.Game
                     PlayerId = r.ReadUInt32(),
                     Name = r.ReadName(),
                     Score = r.ReadUInt32(),
+                    Team = r.ReadByte(),     // v8
                 });
             }
         }

@@ -1,11 +1,14 @@
 ////////////////////////////////////////////////////////////////////////
 // escape_from_blockov 더미 클라이언트 (스트레스 / 플레이 테스트)
 //
-//  대화형:  DummyClient.exe                 → 인원 수 입력 후 대시보드
-//  무인:    DummyClient.exe --count 1000 --duration 60 [--server 127.0.0.1:10301]
-//           [--config dummy_config.txt] [--leave] [--nofire]
+//  fill 모드 (기본, game-spec 18.10·18.16): 진영마다 총인원(사람 + 더미)을 team_capacity(100)로 유지
+//           DummyClient.exe [--duration 초]
+//  fixed 모드 (dummy_config mode: fixed, 또는 --count 지정): 인원을 직접 정함 (스트레스·테스트)
+//    대화형:  DummyClient.exe                 → 인원 수 입력 후 대시보드
+//    무인:    DummyClient.exe --count 1000 --duration 60 [--server 127.0.0.1:10301]
+//             [--config dummy_config.txt] [--leave] [--nofire]
 //
-//  키: [C] 인원 변경  [+]/[-] 100명 증감  [M] 사망 모드  [F] 사격  [Q] 종료
+//  키: [C] 인원 변경  [+]/[-] 100명 증감  [M] 사망 모드 (fixed 모드만)  [F] 사격  [Q] 종료
 ////////////////////////////////////////////////////////////////////////
 #include "Common.h"
 #include "Dummy.h"
@@ -34,6 +37,8 @@ std::atomic<bool> g_fireEnabled{ true };
 std::atomic<bool> g_reconnectMode{ true };
 std::atomic<int> g_connectTokens{ 0 };
 std::atomic<uint32_t> g_serverMapHash{ 0 };
+std::atomic<int> g_teamTotal[2]{ {-1}, {-1} };
+std::atomic<uint32_t> g_teamCountAt{ 0 };
 std::vector<std::u16string> g_names;
 
 namespace
@@ -63,6 +68,89 @@ namespace
 		if (n > g_cfg.maxDummies) n = g_cfg.maxDummies;
 		EnsureAllocated(n);
 		g_targetCount.store(n);
+	}
+
+	////////////////////////////////////////////////////////////////////
+	// v8 fill 모드 조절기 (game-spec 18.10): 1초마다 메인 스레드에서
+	//  - 서버 진영 총인원(SC_TEAM_COUNT) + 접속 중인 내 더미 - 끊는 중인 내 더미 < team_capacity → 대기 더미를 그 진영으로 접속
+	//  - 넘으면: 아직 접속 전인 더미를 취소하고, 부활 대기 중인 더미를 끊는다 (살아있는 더미는 끊지 않는다)
+	//  - 서버 집계를 모르면(게임 중인 내 더미가 없음) 진영마다 1명만 먼저 넣어 집계를 받는다
+	//  - 같은 진영을 조절한 뒤 1.5초는 다시 조절하지 않는다 (서버 집계 반영 대기)
+	////////////////////////////////////////////////////////////////////
+	uint32_t g_fillCooldown[2] = { 0, 0 };
+	int g_fillMine[2] = { 0, 0 };
+
+	void FillControl(uint32_t now)
+	{
+		if (!g_cfg.fillMode) return;
+		int n = g_allocated.load();
+		int pending[2] = { 0, 0 }, live[2] = { 0, 0 }, releasing[2] = { 0, 0 }, mine[2] = { 0, 0 };
+		std::vector<int> idle, pendingIdle[2], dead[2];
+		for (int i = 0; i < n; i++)
+		{
+			Dummy* d = g_dummies[i];
+			AcquireSRWLockShared(&d->lock);
+			int t = d->FillTeam();
+			NetState ns = d->Net();
+			GameState gs = d->Game();
+			bool rel = d->ReleasePending();
+			ReleaseSRWLockShared(&d->lock);
+			if (t < 0) { if (ns == NetState::Idle) idle.push_back(i); continue; }
+			mine[t]++;
+			if (rel || ns == NetState::Closing) releasing[t]++;
+			else if (ns == NetState::Connected && gs == GameState::Dead) { live[t]++; dead[t].push_back(i); }
+			else if (ns == NetState::Connected && gs == GameState::InGame) live[t]++;
+			else { pending[t]++; if (ns == NetState::Idle) pendingIdle[t].push_back(i); }
+		}
+		g_fillMine[0] = mine[0]; g_fillMine[1] = mine[1];
+		uint32_t at = g_teamCountAt.load();
+		bool fresh = at != 0 && TimeDiff(now, at) < 5000 && (live[0] + live[1]) > 0;
+		const int cap = std::max(0, g_cfg.teamCapacity);
+		auto activate = [&](int t, int count) {
+			for (int k = 0; k < count && !idle.empty(); k++)
+			{
+				Dummy* d = g_dummies[idle.back()];
+				idle.pop_back();
+				AcquireSRWLockExclusive(&d->lock);
+				d->SetFillTeam(t);
+				ReleaseSRWLockExclusive(&d->lock);
+			}
+		};
+		for (int t = 0; t < 2; t++)
+		{
+			if (TimeDiff(now, g_fillCooldown[t]) < 0) continue;
+			if (!fresh)
+			{
+				// 집계를 모름: 진영마다 1명만 넣어 SC_TEAM_COUNT를 받는다
+				if (mine[t] == 0 && cap > 0) { activate(t, 1); g_fillCooldown[t] = now + 1500; }
+				continue;
+			}
+			int effective = g_teamTotal[t].load() + pending[t] - releasing[t];
+			if (effective < cap)
+			{
+				activate(t, std::min(cap - effective, std::max(1, g_cfg.connectPerSec)));
+				g_fillCooldown[t] = now + 1500;
+			}
+			else if (effective > cap)
+			{
+				int excess = effective - cap;
+				for (size_t k = 0; k < pendingIdle[t].size() && excess > 0; k++, excess--)
+				{
+					Dummy* d = g_dummies[pendingIdle[t][k]];
+					AcquireSRWLockExclusive(&d->lock);
+					if (d->Net() == NetState::Idle) d->SetFillTeam(-1);
+					ReleaseSRWLockExclusive(&d->lock);
+				}
+				for (size_t k = 0; k < dead[t].size() && excess > 0; k++, excess--)
+				{
+					Dummy* d = g_dummies[dead[t][k]];
+					AcquireSRWLockExclusive(&d->lock);
+					d->RequestRelease();
+					ReleaseSRWLockExclusive(&d->lock);
+				}
+				g_fillCooldown[t] = now + 1500;
+			}
+		}
 	}
 
 	unsigned __stdcall LogicThread(void* arg)
@@ -203,12 +291,26 @@ namespace
 		Line("==================== escape_from_blockov DummyClient ====================");
 		Line(" Server %s:%d   Uptime %02u:%02u:%02u   protocol v%u", g_cfg.serverIp.c_str(), g_cfg.serverPort,
 		     uptimeSec / 3600, (uptimeSec / 60) % 60, uptimeSec % 60, GAME_PROTOCOL_VERSION);
-		Line(" [C] 인원 변경  [+]/[-] 100명  [M] 사망 모드  [F] 사격  [Q] 종료");
-		Line("");
-		Line(" [설정]    목표 %d명 (생성 %d)   사망 시: %s   사격: %s   맵: %s",
-		     g_targetCount.load(), g_allocated.load(),
-		     g_reconnectMode.load() ? "재접속" : "퇴장", g_fireEnabled.load() ? "ON" : "OFF",
-		     g_map.Loaded() ? "로드됨" : "없음(엄폐물 무시)");
+		if (g_cfg.fillMode)
+		{
+			Line(" [F] 사격  [Q] 종료   (fill 모드: 진영마다 총 %d명 유지)", g_cfg.teamCapacity);
+			Line("");
+			Line(" [설정]    fill 모드 (생성 %d)   사격: %s   점령: %s   맵: %s", g_allocated.load(), g_fireEnabled.load() ? "ON" : "OFF",
+			     g_cfg.capture ? "ON" : "OFF", g_map.Loaded() ? "로드됨" : "없음(엄폐물 무시)");
+			Line(" [진영]    서버 총인원 L %d / R %d (사람 + 더미)   내 더미 L %d / R %d   진영 한도 거부 %lld   넘쳐서 끊음 %lld",
+			     g_teamTotal[0].load(), g_teamTotal[1].load(), g_fillMine[0], g_fillMine[1],
+			     (long long)g_stats.teamLocked.load(), (long long)g_stats.fillReleased.load());
+		}
+		else
+		{
+			Line(" [C] 인원 변경  [+]/[-] 100명  [M] 사망 모드  [F] 사격  [Q] 종료");
+			Line("");
+			Line(" [설정]    fixed 모드 목표 %d명 (생성 %d)   사망 시: %s   사격: %s   맵: %s",
+			     g_targetCount.load(), g_allocated.load(),
+			     g_reconnectMode.load() ? "부활" : "퇴장", g_fireEnabled.load() ? "ON" : "OFF",
+			     g_map.Loaded() ? "로드됨" : "없음(엄폐물 무시)");
+			Line(" [진영]    서버 총인원 L %d / R %d   진영 한도 거부 %lld", g_teamTotal[0].load(), g_teamTotal[1].load(), (long long)g_stats.teamLocked.load());
+		}
 		{
 			uint32_t sh = g_serverMapHash.load();
 			if (sh != 0 && (!g_map.Loaded() || sh != g_map.Hash()))
@@ -234,6 +336,7 @@ namespace
 			Line("           누적 사격 %lld  명중보고 %lld  명중확인 %lld  사망 %lld   약함 평균 %.2f (%.1f~%.1f)   특수 무기 획득 %lld",
 			     cur.shots, cur.hitsReported, cur.hitsConfirmed, cur.deaths, nAll ? wc.weakSum / nAll : 0.0, g_cfg.weaknessMin, g_cfg.weaknessMax,
 			     (long long)g_stats.specialPickups.load());
+			Line(" [진영전]  점령 시도 %lld   부활 %lld", (long long)g_stats.captureHolds.load(), (long long)g_stats.respawns.load());
 		}
 		Line(" [검증]    위치보정 %.0f/s (누적 %lld)   킥: 타임아웃 %lld  잘못된패킷 %lld  치트의심 %lld  서버종료 %lld",
 		     rate(cur.corrections, prev.corrections), cur.corrections, cur.kicks[1], cur.kicks[2], cur.kicks[3], cur.kicks[4]);
@@ -253,7 +356,7 @@ namespace
 		int rmax = g_stats.rttMax.exchange(0);
 		auto rate = [&](long long a, long long b) { return (double)(a - b) / sec; };
 		printf("[%4us] game %d enter %d dead %d conn %d idle %d | recv %.0fKB/s %.0fpkt/s send %.0fKB/s %.0fpkt/s | rtt avg %lld max %d | "
-		       "shot %.0f/s hit %.0f/s confirm %.0f/s death %.0f/s roll %.0f/s | corr %lld kick %lld/%lld/%lld | full %lld fail %lld unexp %lld | log %lld/%lld/%lld | cpu %.1f%% mem %.0fMB\n",
+		       "shot %.0f/s hit %.0f/s confirm %.0f/s death %.0f/s roll %.0f/s | corr %lld kick %lld/%lld/%lld | full %lld fail %lld unexp %lld | log %lld/%lld/%lld | team L %d R %d mine %d/%d cap %lld | cpu %.1f%% mem %.0fMB\n",
 		       uptimeSec, st.inGame, st.entering, st.dead, st.connecting, st.idle,
 		       rate(cur.recvBytes, prev.recvBytes) / 1024.0, rate(cur.recvPkts, prev.recvPkts),
 		       rate(cur.sendBytes, prev.sendBytes) / 1024.0, rate(cur.sendPkts, prev.sendPkts),
@@ -261,7 +364,8 @@ namespace
 		       rate(cur.shots, prev.shots), rate(cur.hitsReported, prev.hitsReported), rate(cur.hitsConfirmed, prev.hitsConfirmed),
 		       rate(cur.deaths, prev.deaths), rate(cur.rolls, prev.rolls),
 		       cur.corrections, cur.kicks[1], cur.kicks[2], cur.kicks[3], cur.enterFull, cur.connectFail, cur.unexpected,
-		       g_eventLog.Count(EventLog::DISCONNECT), g_eventLog.Count(EventLog::CONNECT_FAIL), g_eventLog.Count(EventLog::ENTER_FAIL), cpu, mem);
+		       g_eventLog.Count(EventLog::DISCONNECT), g_eventLog.Count(EventLog::CONNECT_FAIL), g_eventLog.Count(EventLog::ENTER_FAIL),
+		       g_teamTotal[0].load(), g_teamTotal[1].load(), g_fillMine[0], g_fillMine[1], (long long)g_stats.captureHolds.load(), cpu, mem);
 		fflush(stdout);
 	}
 
@@ -384,6 +488,7 @@ int main(int argc, char** argv)
 		else g_cfg.serverIp = argServer;
 	}
 	if (argLeave) g_cfg.reconnectOnDeath = false;
+	if (argCount >= 0) g_cfg.fillMode = false;      // --count = fixed 모드
 	if (argNoFire) g_cfg.fire = false;
 	g_cfg.ioThreads = std::max(1, g_cfg.ioThreads);
 	g_cfg.logicThreads = std::max(1, g_cfg.logicThreads);
@@ -406,7 +511,8 @@ int main(int argc, char** argv)
 
 	// ---- 인원 ----
 	int count = argCount >= 0 ? argCount : g_cfg.count;
-	if (count <= 0 && !headless)
+	if (g_cfg.fillMode) count = 0;
+	if (count <= 0 && !headless && !g_cfg.fillMode)
 	{
 		char prompt[128];
 		snprintf(prompt, sizeof(prompt), "접속할 더미 수 (최대 %d): ", g_cfg.maxDummies);
@@ -417,8 +523,9 @@ int main(int argc, char** argv)
 	// ---- 비정상 이벤트 로그 ----
 	{
 		char header[256];
-		snprintf(header, sizeof(header), "server %s:%d, count %d, death_mode %s, fire %s, protocol v%u",
-		         g_cfg.serverIp.c_str(), g_cfg.serverPort, count, g_cfg.reconnectOnDeath ? "reconnect" : "leave", g_cfg.fire ? "on" : "off", GAME_PROTOCOL_VERSION);
+		snprintf(header, sizeof(header), "server %s:%d, mode %s (team %d), count %d, death_mode %s, fire %s, protocol v%u",
+		         g_cfg.serverIp.c_str(), g_cfg.serverPort, g_cfg.fillMode ? "fill" : "fixed", g_cfg.teamCapacity, count,
+		         g_cfg.reconnectOnDeath ? "respawn" : "leave", g_cfg.fire ? "on" : "off", GAME_PROTOCOL_VERSION);
 		if (g_eventLog.Open(header)) printf("event log: %s\n", g_eventLog.Path().c_str());
 		else printf("[경고] 로그 파일을 열 수 없음 (logs 폴더 권한 확인)\n");
 	}
@@ -431,11 +538,17 @@ int main(int argc, char** argv)
 	}
 	g_dummies.assign(g_cfg.maxDummies, nullptr);
 	SetTargetCount(count);
+	if (g_cfg.fillMode) EnsureAllocated(std::min(g_cfg.maxDummies, 2 * (g_cfg.teamCapacity + 40)));     // 진영 2개 + 끊는 중 여유
 	for (int t = 0; t < g_cfg.logicThreads; t++)
 		g_logicThreads.push_back((HANDLE)_beginthreadex(nullptr, 0, LogicThread, (void*)(intptr_t)t, 0, nullptr));
 
-	printf("DummyClient start: %s:%d, %d dummies, io %d, logic %d, %d conn/s\n",
-	       g_cfg.serverIp.c_str(), g_cfg.serverPort, count, g_cfg.ioThreads, g_cfg.logicThreads, g_cfg.connectPerSec);
+	if (g_cfg.fillMode)
+		printf("DummyClient start: %s:%d, fill mode (team %d), io %d, logic %d, %d conn/s\n",
+		       g_cfg.serverIp.c_str(), g_cfg.serverPort, g_cfg.teamCapacity, g_cfg.ioThreads, g_cfg.logicThreads, g_cfg.connectPerSec);
+	else
+		printf("DummyClient start: %s:%d, %d dummies, io %d, logic %d, %d conn/s\n",
+		       g_cfg.serverIp.c_str(), g_cfg.serverPort, count, g_cfg.ioThreads, g_cfg.logicThreads, g_cfg.connectPerSec);
+	uint32_t lastFill = 0;
 
 	uint32_t start = NowMs();
 	uint32_t lastDraw = start;
@@ -453,6 +566,7 @@ int main(int argc, char** argv)
 		Sleep(50);
 		uint32_t now = NowMs();
 		uint32_t up = (uint32_t)TimeDiff(now, start) / 1000;
+		if (TimeDiff(now, lastFill) >= 1000) { lastFill = now; FillControl(now); }
 
 		if (headless)
 		{
@@ -472,8 +586,9 @@ int main(int argc, char** argv)
 		{
 			int ch = _getch();
 			if (ch == 'q' || ch == 'Q') break;
-			else if (ch == 'm' || ch == 'M') g_reconnectMode = !g_reconnectMode.load();
 			else if (ch == 'f' || ch == 'F') g_fireEnabled = !g_fireEnabled.load();
+			else if (g_cfg.fillMode) {}     // fill 모드: 인원은 조절기가 정한다
+			else if (ch == 'm' || ch == 'M') g_reconnectMode = !g_reconnectMode.load();
 			else if (ch == '+') SetTargetCount(g_targetCount.load() + 100);
 			else if (ch == '-') SetTargetCount(g_targetCount.load() - 100);
 			else if (ch == 'c' || ch == 'C')
@@ -511,6 +626,7 @@ int main(int argc, char** argv)
 	// ---- 종료: 전원 퇴장 후 스레드 정리 ----
 	printf("\n종료 중... (연결 정리)\n");
 	g_targetCount = 0;
+	g_cfg.fillMode = false;     // fill 배정과 관계없이 전원 퇴장 (Tick: index < 0 → 끊음)
 	uint32_t waitStart = NowMs();
 	while (TimeDiff(NowMs(), waitStart) < 5000)
 	{

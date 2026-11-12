@@ -52,7 +52,8 @@ void Dummy::Send(PacketWriter& w)
 ////////////////////////////////////////////////////////////////////////
 void Dummy::Tick(uint32_t now)
 {
-	bool wanted = index < g_targetCount.load(std::memory_order_relaxed) && !m_retired;
+	// fill 모드: 조절기가 진영을 배정한 더미만, fixed 모드: 앞 번호부터 목표 인원까지 (game-spec 18.16)
+	bool wanted = g_cfg.fillMode ? (m_fillTeam >= 0) : (index < g_targetCount.load(std::memory_order_relaxed) && !m_retired);
 
 	if (net == NetState::Idle)
 	{
@@ -84,8 +85,23 @@ void Dummy::Tick(uint32_t now)
 		GameTick(now);
 		break;
 	case GameState::Dead:
-		// 서버가 death_disconnect_ms(3초) 뒤 끊는다. 너무 오래 걸리면 직접 끊는다
-		if (TimeDiff(now, m_deadAt) > 10000) g_net.Close(this, true, now, "dead but not disconnected by server in 10s");
+		// v8: 사망해도 연결 유지 → 서버가 respawn_ms 뒤 부활시킨다 (SC_RESPAWN).
+		// fill 모드에서 진영이 넘쳤거나, fixed 모드의 퇴장(death_mode leave)이면 부활 대기 중에 끊는다
+		if (m_fillRelease)
+		{
+			g_stats.fillReleased++;
+			m_fillTeam = -1;
+			m_fillRelease = false;
+			g_net.Close(this, true, now, "fill: team over capacity");
+		}
+		else if (m_retired) g_net.Close(this, true, now, "death_mode leave");
+		else if (TimeDiff(now, m_nextHeartbeat) >= 0)
+		{
+			// 사망 중에도 하트비트 유지
+			PacketWriter w(PT_CS_HEARTBEAT);
+			Send(w);
+			m_nextHeartbeat = now + HEARTBEAT_MS;
+		}
 		break;
 	default:
 		break;
@@ -101,9 +117,17 @@ void Dummy::OnConnected(uint32_t now)
 	m_enterDeadline = now + ENTER_TIMEOUT_MS;
 
 	lastKick = 0;
+	// 진영: fill = 조절기가 배정, fixed = team 설정(auto면 번호로 번갈아, TEAM_LOCKED 받으면 반대쪽)
+	if (g_cfg.fillMode && m_fillTeam >= 0) m_team = (uint8_t)m_fillTeam;
+	else if (g_cfg.fixedTeam >= 0) m_team = (uint8_t)g_cfg.fixedTeam;
+	else m_team = (uint8_t)((index + m_autoTeamFlip) & 1);
 	PacketWriter w(PT_CS_ENTER_GAME);
 	w.W32(GAME_PROTOCOL_VERSION);
 	w.WName16(Name16());
+	w.W8(m_team);
+	w.W8(PARTY_MODE_SOLO);
+	for (int i = 0; i < PARTY_CODE_LEN; i++) w.W8(0);
+	for (int i = 0; i < DUMMY_TOKEN_LEN; i++) w.W8(i < (int)g_cfg.dummyToken.size() ? (uint8_t)g_cfg.dummyToken[i] : 0);   // v8 더미 식별 (18.10)
 	Send(w);
 }
 
@@ -189,11 +213,14 @@ void Dummy::Die(uint32_t now)
 	game = GameState::Dead;
 	m_deadAt = now;
 	g_stats.deaths++;
-	if (!g_reconnectMode.load()) m_retired = true;
+	if (!g_cfg.fillMode && !g_reconnectMode.load()) m_retired = true;
 	m_vx = m_vz = 0;
-	m_remotes.clear();
+	// v8: 사망 중에도 관전자로 시야 방송을 받으므로 m_remotes는 유지한다 (부활 시 서버가 시야 차이만 보냄)
 	m_hits.clear();
 	m_targetId = 0;
+	m_capHolding = false;
+	m_objRegion = -1;
+	ChooseRespawnPoint();
 }
 
 void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
@@ -209,9 +236,18 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		if (result != ENTER_OK)
 		{
 			if (result == ENTER_SERVER_FULL) { g_stats.enterFull++; m_reconnectAt = now + 5000 + (uint32_t)RandInt(0, 2000); }
+			else if (result == ENTER_TEAM_LOCKED)
+			{
+				// 진영 한도 (18.10): fill 모드는 배정 해제(조절기가 다시 판단), fixed auto는 다음에 반대 진영
+				g_stats.teamLocked++;
+				if (g_cfg.fillMode) m_fillTeam = -1;
+				else if (g_cfg.fixedTeam < 0) m_autoTeamFlip ^= 1;
+				m_reconnectAt = now + 2000 + (uint32_t)RandInt(0, 2000);
+			}
 			else g_stats.enterOther++;
-			static const char* names[] = { "OK", "enter rejected: SERVER_FULL", "enter rejected: VERSION_MISMATCH", "enter rejected: INVALID_NAME" };
-			g_net.Close(this, false, now, result < 4 ? names[result] : "enter rejected: unknown result");
+			static const char* names[] = { "OK", "enter rejected: SERVER_FULL", "enter rejected: VERSION_MISMATCH", "enter rejected: INVALID_NAME",
+				"enter rejected: TEAM_LOCKED", "enter rejected: PARTY_NOT_FOUND", "enter rejected: PARTY_FULL", "enter rejected: BAD_TOKEN (dummy_token)" };
+			g_net.Close(this, false, now, result < 8 ? names[result] : "enter rejected: unknown result");
 			return;
 		}
 		m_myId = r.U32();
@@ -225,6 +261,7 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		r.Skip(NAME_LEN * 2);
 		uint32_t mapHash = r.U32();
 		if (r.Remain() >= 4) m_sprintMul = r.F();
+		if (r.Remain() >= 1) m_team = r.U8();      // v8
 		g_serverMapHash.store(mapHash);
 		static std::atomic<bool> s_mapWarned{ false };
 		if ((!g_map.Loaded() || mapHash != g_map.Hash()) && !s_mapWarned.exchange(true))
@@ -259,6 +296,10 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		m_airdrops.clear();
 		m_lootIgnore.clear();
 		ResetLoot();
+		ResetWarState();
+		m_terrKnown = false;
+		m_spawns.clear();
+		for (int i = 0; i < War::REGIONS; i++) m_hasFlag[i] = false;
 		return;
 	}
 	case PT_SC_WEAPON_DEFS:
@@ -346,7 +387,9 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 			r.Skip(NAME_LEN * 2);
 			RemotePlayer p;
 			p.x = r.F(); p.z = r.F(); p.vx = r.F(); p.vz = r.F();
-			r.F(); r.U16(); r.U16(); r.U8(); r.U8();   // aim, hp, maxHp, weapon, reserved
+			r.F(); r.U16(); r.U16(); r.U8();           // aim, hp, maxHp, weapon
+			uint8_t flags = r.U8();
+			p.team = (flags & CREATE_FLAG_TEAM_R) ? 1 : 0;
 			p.t = now;
 			if (r.Ok() && id != m_myId) m_remotes[id] = p;
 		}
@@ -368,9 +411,11 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		// 대상이 굴렀다: 도착점으로 옮기고, 그 대상에 대한 미보고 명중은 버린다 (되감기 검증에서 빗나감 → 부정 카운트 방지)
 		uint32_t id = r.U32();
 		r.F(); r.F();
+		auto it = m_remotes.find(id);
 		RemotePlayer p;
 		p.x = r.F(); p.z = r.F(); p.vx = 0; p.vz = 0;
 		p.t = now + 250;
+		p.team = it != m_remotes.end() ? it->second.team : (uint8_t)(m_team ^ 1);
 		if (!r.Ok() || id == m_myId) return;
 		m_remotes[id] = p;
 		m_hits.erase(std::remove_if(m_hits.begin(), m_hits.end(), [id](const PendingHit& h) { return h.targetId == id; }), m_hits.end());
@@ -379,10 +424,11 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 	case PT_SC_MOVE:
 	{
 		uint32_t id = r.U32();
-		RemotePlayer p;
+		auto it = m_remotes.find(id);
+		if (it == m_remotes.end()) return;      // CREATE 전 이동은 버린다 (진영을 모름)
+		RemotePlayer& p = it->second;
 		p.x = r.F(); p.z = r.F(); p.vx = r.F(); p.vz = r.F();
 		p.t = now;
-		if (r.Ok() && id != m_myId) m_remotes[id] = p;
 		return;
 	}
 	case PT_SC_POSITION_CORRECT:
@@ -390,6 +436,7 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		m_x = r.F(); m_z = r.F();
 		m_vx = m_vz = 0;
 		m_rolling = false;
+		m_capHolding = false;       // 위치가 바뀌었으면 서버가 점령 참여를 해제했을 수 있다 → 다시 접근
 		m_nextTurn = now;
 		m_forceMove = true;
 		g_stats.corrections++;
@@ -413,8 +460,91 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		return;
 	}
 	case PT_SC_DEATH_RESULT:
+	case PT_SC_DEATH_INFO:          // v8: 결과창 대신 사망 정보 (연결 유지)
 		Die(now);
 		return;
+	case PT_SC_RESPAWN:
+	{
+		m_x = r.F(); m_z = r.F();
+		if (!r.Ok()) return;
+		game = GameState::InGame;
+		g_stats.respawns++;
+		m_vx = m_vz = 0;
+		m_lastSentVx = m_lastSentVz = 0;
+		m_forceMove = true;
+		m_rolling = false;
+		m_rollReadyAt = now + 1000;
+		m_hits.clear();
+		m_targetId = 0;
+		m_lastTick = now;
+		m_nextTurn = now;
+		m_nextTargetScan = now + 300;
+		m_nextFire = now;
+		m_equipped = 2; m_specialId = 0; m_specialDur = 0; m_switchSent = false;
+		EquipFromInventory();
+		ResetLoot();
+		m_objRegion = -1;
+		m_capHolding = false;
+		m_nextObjPick = now;
+		return;
+	}
+	case PT_SC_TERRITORY:
+	{
+		uint8_t state = r.U8();
+		r.U8(); r.U32();            // winner, state end
+		uint8_t bits[13];
+		for (int i = 0; i < 13; i++) bits[i] = r.U8();
+		if (!r.Ok()) return;
+		m_terr.Unpack(bits);
+		m_terrKnown = true;
+		m_warResult = state != 0;
+		RecomputeConn();
+		if (m_warResult) ReleaseCaptureHold();
+		return;
+	}
+	case PT_SC_WAR_RESET:
+		ResetWarState();
+		return;
+	case PT_SC_WAR_POINTS:
+	{
+		uint8_t kind = r.U8();
+		int start = r.U8();
+		int n = r.U8();
+		if (kind == 2 && start == 0) m_spawns.clear();
+		for (int i = 0; i < n && r.Ok(); i++)
+		{
+			uint8_t reg = r.U8();
+			float x = r.F(), z = r.F();
+			if (!r.Ok() || reg >= War::REGIONS) break;
+			if (kind == 1) { m_hasFlag[reg] = true; m_flagX[reg] = x; m_flagZ[reg] = z; }
+			else m_spawns.push_back({ x, z, reg });
+		}
+		return;
+	}
+	case PT_SC_CAPTURE_STATE:
+	{
+		int n = r.U8();
+		for (int i = 0; i < n && r.Ok(); i++)
+		{
+			uint8_t reg = r.U8();
+			uint8_t prog = r.U8(), holders = r.U8(), flags = r.U8();
+			r.U32(); r.U32();
+			if (!r.Ok() || reg >= War::REGIONS) break;
+			m_capProgress[reg] = prog;
+			m_capAtt[reg] = (uint8_t)(holders >> 4);
+			m_capFlags[reg] = flags;
+		}
+		return;
+	}
+	case PT_SC_TEAM_COUNT:
+	{
+		int l = r.U16(), rr = r.U16();
+		if (!r.Ok()) return;
+		g_teamTotal[0].store(l);
+		g_teamTotal[1].store(rr);
+		g_teamCountAt.store(now ? now : 1);
+		return;
+	}
 	case PT_SC_KICK:
 	{
 		uint8_t reason = r.U8();
@@ -492,6 +622,7 @@ void Dummy::GameTick(uint32_t now)
 	{
 		// 교전: 대상 주위를 옆으로 돌며 조준·사격 (game-spec 17.5). 에어드랍 열기 대기는 처음부터 다시
 		if (m_lootStage == 2) { m_lootStage = 1; m_lootOpenSent = false; }
+		ReleaseCaptureHold();       // 깃발을 잡고 있었으면 놓고 싸운다 (18.16)
 		const RemotePlayer& t = it->second;
 		float age = std::min(TimeDiff(now, t.t), REMOTE_EXTRAPOLATE_MAX_MS) / 1000.0f;
 		float tx = t.x + t.vx * age, tz = t.z + t.vz * age;
@@ -526,6 +657,13 @@ void Dummy::GameTick(uint32_t now)
 
 	// 교전 중이 아니면 인식 거리 안의 에어드랍에서 특수 무기를 가져온다 (game-spec 17.5)
 	if (LootTick(now, dt))
+	{
+		SendMoveIfNeeded(now);
+		return;
+	}
+
+	// v8: 점령 가능 깃발로 가서 점령 / 공격받는 내 구역 수비 (18.16)
+	if (CaptureTick(now, dt))
 	{
 		SendMoveIfNeeded(now);
 		return;
@@ -608,6 +746,7 @@ void Dummy::SelectTarget(uint32_t now)
 	for (const auto& kv : m_remotes)
 	{
 		const RemotePlayer& p = kv.second;
+		if (p.team == m_team) continue;     // 아군은 쏘지 않는다 (18.10)
 		float age = std::min(TimeDiff(now, p.t), REMOTE_EXTRAPOLATE_MAX_MS) / 1000.0f;
 		float x = p.x + p.vx * age, z = p.z + p.vz * age;
 		float dx = x - m_x, dz = z - m_z;
@@ -934,4 +1073,165 @@ void Dummy::SendMoveIfNeeded(uint32_t now)
 	m_lastSentVz = m_vz;
 	m_lastSentAim = m_aim;
 	m_forceMove = false;
+}
+
+////////////////////////////////////////////////////////////////////////
+// v8 진영전 행동 (game-spec 18.16)
+//  - 교전 중이 아니면 점령 가능한 깃발(가까운 3곳 중 무작위)로 가서 capture_range 안에서 CS_CAPTURE 유지
+//  - 내 진영 구역이 공격받으면 defend_chance 확률로 그 깃발로 수비
+//  - 사망하면 가장 앞쪽(상대 본진에 가까운) 사용 가능 부활 거점 선택
+////////////////////////////////////////////////////////////////////////
+void Dummy::ResetWarState()
+{
+	ReleaseCaptureHold();
+	m_objRegion = -1;
+	m_nextObjPick = 0;
+	m_warResult = false;
+	for (int i = 0; i < War::REGIONS; i++) { m_capProgress[i] = 0; m_capAtt[i] = 0; m_capFlags[i] = 0; }
+}
+
+void Dummy::ReleaseCaptureHold()
+{
+	if (!m_capHolding) return;
+	m_capHolding = false;
+	if (net != NetState::Connected) return;
+	PacketWriter w(PT_CS_CAPTURE);
+	w.W8(0);
+	w.W8(0);
+	Send(w);
+}
+
+void Dummy::PickObjective(uint32_t now)
+{
+	m_nextObjPick = now + 3000 + (uint32_t)RandInt(0, 2000);
+	m_objRegion = -1;
+	m_objDefend = false;
+	if (!m_terrKnown) return;
+	const uint8_t me = m_team;
+
+	// 수비: 공격받는 내 구역 중 가장 가까운 곳 (400m 이내)
+	if (Rand01() < g_cfg.defendChance)
+	{
+		float best = 400.0f * 400.0f;
+		for (int r = 0; r < War::REGIONS; r++)
+		{
+			if (!m_hasFlag[r] || m_terr.owner[r] != me || m_capAtt[r] == 0 || m_capProgress[r] == 0) continue;
+			float d2 = (m_flagX[r] - m_x) * (m_flagX[r] - m_x) + (m_flagZ[r] - m_z) * (m_flagZ[r] - m_z);
+			if (d2 < best) { best = d2; m_objRegion = r; m_objDefend = true; }
+		}
+		if (m_objRegion >= 0) return;
+	}
+	// 공격: 점령 가능 깃발 중 가까운 3곳에서 무작위 (전선에 고르게 퍼지도록)
+	struct C { float d2; int r; };
+	C c[3]; int n = 0;
+	for (int r = 0; r < War::REGIONS; r++)
+	{
+		if (!m_hasFlag[r] || !m_terr.CapturableBy(me, r, m_conn[me])) continue;
+		float d2 = (m_flagX[r] - m_x) * (m_flagX[r] - m_x) + (m_flagZ[r] - m_z) * (m_flagZ[r] - m_z);
+		if (n < 3) c[n++] = { d2, r };
+		else
+		{
+			int w = 0;
+			for (int i = 1; i < 3; i++) if (c[i].d2 > c[w].d2) w = i;
+			if (d2 < c[w].d2) c[w] = { d2, r };
+		}
+	}
+	if (n > 0) m_objRegion = c[RandInt(0, n - 1)].r;
+}
+
+bool Dummy::MoveToward(uint32_t now, float dt, float tx, float tz)
+{
+	float dx = tx - m_x, dz = tz - m_z;
+	float d = sqrtf(dx * dx + dz * dz);
+	if (d < 0.01f) return false;
+	if (TimeDiff(now, m_detourUntil) >= 0)
+	{
+		float sp = m_moveSpeed * (d > 30.0f ? m_sprintMul : 1.0f);
+		float step = std::min(sp, d / std::max(dt, 0.01f));     // 목표를 지나치지 않게
+		m_vx = dx / d * step;
+		m_vz = dz / d * step;
+	}
+	m_aim = ToAim(m_vx, m_vz);
+	if (!MoveStep(dt))
+	{
+		float side = Rand01() < 0.5f ? 1.0f : -1.0f;
+		float a = atan2f(dz, dx) + side * (PI_F * 0.5f + (Rand01() - 0.5f) * 0.8f);
+		m_vx = cosf(a) * m_moveSpeed;
+		m_vz = sinf(a) * m_moveSpeed;
+		m_detourUntil = now + 600 + (uint32_t)RandInt(0, 600);
+		m_forceMove = true;
+	}
+	return true;
+}
+
+// 깃발 이동·점령 중이면 true (배회하지 않음)
+bool Dummy::CaptureTick(uint32_t now, float dt)
+{
+	if (!g_cfg.capture || !m_terrKnown || m_warResult) { ReleaseCaptureHold(); return false; }
+
+	// 목표가 더 이상 유효하지 않으면 (점령 완료·인접 깨짐·수비 끝) 다시 고른다
+	if (m_objRegion >= 0)
+	{
+		int r = m_objRegion;
+		bool valid = m_objDefend ? (m_terr.owner[r] == m_team && (m_capProgress[r] > 0 || m_capHolding))
+		                         : m_terr.CapturableBy(m_team, r, m_conn[m_team]);
+		if (!valid) { ReleaseCaptureHold(); m_objRegion = -1; m_nextObjPick = now; }
+	}
+	if (m_objRegion < 0 || (!m_capHolding && TimeDiff(now, m_nextObjPick) >= 0))
+	{
+		int prev = m_objRegion;
+		PickObjective(now);
+		if (m_objRegion != prev) ReleaseCaptureHold();
+	}
+	if (m_objRegion < 0) return false;
+
+	float fx = m_flagX[m_objRegion], fz = m_flagZ[m_objRegion];
+	float dx = fx - m_x, dz = fz - m_z;
+	float d = sqrtf(dx * dx + dz * dz);
+	float holdDist = std::max(0.5f, g_cfg.captureRange - 1.0f);
+	if (d > holdDist)
+	{
+		ReleaseCaptureHold();
+		MoveToward(now, dt, fx, fz);
+		return true;
+	}
+	// 도착: 먼저 멈춤을 보내고(이번 틱), 다음 틱에 F 유지 시작 - 정지 패킷이 시작 뒤에 도착하면 서버가 이동으로 보고 해제한다
+	if (m_vx != 0 || m_vz != 0) { m_vx = m_vz = 0; m_forceMove = true; return true; }
+	if (!m_capHolding && TimeDiff(now, m_lastMoveSend) >= MOVE_MIN_MS)
+	{
+		PacketWriter w(PT_CS_CAPTURE);
+		w.W8(1);
+		w.W8((uint8_t)m_objRegion);
+		Send(w);
+		m_capHolding = true;
+		g_stats.captureHolds++;
+	}
+	return true;
+}
+
+void Dummy::ChooseRespawnPoint()
+{
+	if (net != NetState::Connected) return;
+	int best = -1;
+	int bestCol = -1;
+	for (int i = 0; i < (int)m_spawns.size() && i < 255; i++)
+	{
+		int r = m_spawns[i].region;
+		if (r >= War::REGIONS || m_terr.owner[r] != m_team) continue;
+		if (!War::IsBase(r) && (!m_conn[m_team][r] || (m_capFlags[r] & (CAPTURE_FLAG_ISOLATED | CAPTURE_FLAG_SPAWN_BLOCKED)) || m_capAtt[r] > 0)) continue;
+		int col = m_team == War::TEAM_L ? War::RegionX(r) : (War::RC - 1 - War::RegionX(r));     // 상대 본진 쪽일수록 큼
+		if (col > bestCol || (col == bestCol && Rand01() < 0.5f)) { bestCol = col; best = i; }
+	}
+	PacketWriter w(PT_CS_RESPAWN_SELECT);
+	w.W8(best >= 0 ? (uint8_t)best : SPAWN_POINT_BASE);
+	Send(w);
+}
+
+std::string Dummy::DebugState() const
+{
+	char buf[200];
+	snprintf(buf, sizeof(buf), "#%d team %d pos (%.1f,%.1f) v (%.1f,%.1f) terr %d flags %d obj %d%s hold %d remotes %zu target %u",
+		index, m_team, m_x, m_z, m_vx, m_vz, m_terrKnown ? 1 : 0, (int)std::count(m_hasFlag, m_hasFlag + War::REGIONS, true),
+		m_objRegion, m_objDefend ? "(def)" : "", m_capHolding ? 1 : 0, m_remotes.size(), m_targetId);
+	return buf;
 }

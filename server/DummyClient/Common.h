@@ -19,6 +19,7 @@
 #include "DummyConfig.h"
 #include "../GameServer/GameProtocol.h"
 #include "../GameServer/ObstacleMap.h"
+#include "../GameServer/Territory.h"
 
 // NetLib 와이어 헤더: | Code(0x77) | Len(2) | RandKey(0) | CheckSum(0) | Payload |
 const uint8_t NET_HEADER_CODE = 0x77;
@@ -39,6 +40,7 @@ struct Stats
 	std::atomic<long long> corrections{ 0 };
 	std::atomic<long long> kicks[5]{};          // [1]타임아웃 [2]잘못된 패킷 [3]치트 의심 [4]서버 종료
 	std::atomic<long long> shots{ 0 }, hitsReported{ 0 }, hitsConfirmed{ 0 }, deaths{ 0 }, kills{ 0 }, rolls{ 0 }, specialPickups{ 0 };
+	std::atomic<long long> captureHolds{ 0 }, respawns{ 0 }, teamLocked{ 0 }, fillReleased{ 0 };    // v8
 	std::atomic<long long> rttSum{ 0 }, rttCount{ 0 };
 	std::atomic<int> rttMax{ 0 };
 
@@ -59,6 +61,8 @@ extern std::atomic<bool> g_fireEnabled;
 extern std::atomic<bool> g_reconnectMode;   // true: 사망 시 재접속, false: 퇴장
 extern std::atomic<int> g_connectTokens;    // 초당 접속 수 제한용 토큰
 extern std::atomic<uint32_t> g_serverMapHash;  // SC_ENTER_GAME의 서버 맵 해시 (대시보드에서 더미 맵과 비교)
+extern std::atomic<int> g_teamTotal[2];        // v8 SC_TEAM_COUNT: 서버 진영 총인원 (사람 + 더미, -1 = 모름)
+extern std::atomic<uint32_t> g_teamCountAt;    // 마지막 SC_TEAM_COUNT 수신 시각 (로컬 ms, 0 = 없음)
 
 inline bool TakeConnectToken()
 {

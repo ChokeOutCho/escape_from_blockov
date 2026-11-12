@@ -59,6 +59,8 @@ namespace Blockov.Game
         public float RollCooldown01 => Mathf.Clamp01((_rollReadyAt - Time.time) / GameSession.RollCooldown);
         /// <summary>붕대 사용 진행률 (사용 중이 아니면 -1)</summary>
         public float BandageProgress => _usingBandage ? Mathf.Clamp01((Time.time - _bandageStart) / GameSession.BandageSeconds) : -1f;
+        /// <summary>마지막 발사 시각 (Time.time) — 사격하면 깃발 점령 참여가 풀린다 (18.3)</summary>
+        public float LastFireTime { get; private set; } = -10f;
 
         void Awake()
         {
@@ -144,7 +146,7 @@ namespace Blockov.Game
             {
                 mouseScreen = mouse.position.ReadValue();
                 var gcx = GameController.Instance;
-                fireHeld = InputEnabled && mouse.leftButton.isPressed && !GameHUD.IsPointerOverUi(mouseScreen)
+                fireHeld = InputEnabled && mouse.leftButton.isPressed && !GameHUD.IsPointerOverUi(mouseScreen) && !PartyManager.IsPointerOverUi(mouseScreen)
                            && !(gcx != null && gcx.ShowMinimap);     // 전체 맵이 열려 있으면 사격 안 함 (휠 줌·드래그)
             }
 #endif
@@ -307,6 +309,7 @@ namespace Blockov.Game
             if (w == null) return;
             if (GameSession.Equipped == GameSession.SlotSpecial && w.Durability > 0 && GameSession.SpecialDurability == 0) return;
             CancelBandage();
+            LastFireTime = Time.time;
             _nextFireTime = Time.time + w.FireIntervalMs / 1000f;
             _shotSeq++;
             var net = NetworkManager.Instance;

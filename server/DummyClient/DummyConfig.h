@@ -49,6 +49,16 @@ struct DummyConfig
 	bool loot = true;
 	int airdropOpenMs = 2000;           // 서버 airdrop_open_ms
 
+	// v8 진영전 (game-spec 18.16)
+	//  mode: fill = 진영마다 총인원(사람 + 더미)을 team_capacity로 유지 (기본), fixed = 인원을 직접 정함 (스트레스·테스트)
+	bool fillMode = true;
+	int teamCapacity = 100;             // 서버 team_capacity
+	std::string dummyToken = "blockov-dummy";   // 서버 dummy_token과 같아야 한다 (16자 이하)
+	int fixedTeam = -1;                 // fixed 모드 진영: -1 auto(번갈아), 0 left, 1 right
+	bool capture = true;                // 점령 가능 깃발로 가서 점령
+	float defendChance = 0.5f;          // 내 구역이 공격받으면 수비하러 갈 확률
+	float captureRange = 3.0f;          // 서버 capture_range
+
 	// 서버와 같은 엄폐물 맵 (없으면 엄폐물 무시하고 이동 → 위치 보정이 늘어난다)
 	std::string obstacleMap = "../../map/obstacles.bmp";
 
@@ -127,5 +137,12 @@ private:
 		else if (k == "loot") loot = (v == "true" || v == "1");
 		else if (k == "airdrop_open_ms") airdropOpenMs = n;
 		else if (k == "obstacle_map") obstacleMap = v;
+		else if (k == "mode") fillMode = (v != "fixed");
+		else if (k == "team_capacity") teamCapacity = n;
+		else if (k == "dummy_token") dummyToken = v.substr(0, 16);
+		else if (k == "team") fixedTeam = (v == "left") ? 0 : (v == "right" ? 1 : -1);
+		else if (k == "capture") capture = ToBool(v);
+		else if (k == "defend_chance") defendChance = fl;
+		else if (k == "capture_range") captureRange = fl;
 	}
 };

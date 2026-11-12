@@ -71,6 +71,10 @@ namespace Blockov.Game
             var broken = new Color(0.36f, 0.2f, 0.16f);
             _mpbBroken.SetColor(BaseColorId, broken);
             _mpbBroken.SetColor(ColorId, broken);
+            // v8: 진영 빨강과 겹치지 않게 멀쩡한 상자도 갈색 계열 (18.10)
+            var intact = new Color(0.62f, 0.43f, 0.25f);
+            _mpbIntact.SetColor(BaseColorId, intact);
+            _mpbIntact.SetColor(ColorId, intact);
 
             for (int id = 0; id < n; id++)
             {
@@ -83,6 +87,7 @@ namespace Blockov.Game
                     var box = GameObject.CreatePrimitive(PrimitiveType.Cube);
                     Destroy(box.GetComponent<Collider>());
                     box.GetComponent<Renderer>().sharedMaterial = mat;
+                    box.GetComponent<Renderer>().SetPropertyBlock(_mpbIntact);
                     box.transform.SetParent(root, false);
                     // 부모 y 스케일 = 높이 → 자식은 높이 1 기준 (아래 면이 지면)
                     box.transform.localPosition = new Vector3(r.X + r.W * 0.5f, 0.5f, r.Z + r.H * 0.5f);
@@ -154,7 +159,7 @@ namespace Blockov.Game
             {
                 var rend = c.GetComponent<Renderer>();
                 if (s.Destroyed) rend.SetPropertyBlock(_mpbBroken);
-                else rend.SetPropertyBlock(null);
+                else rend.SetPropertyBlock(_mpbIntact);
             }
         }
 

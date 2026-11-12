@@ -119,6 +119,7 @@ enum ViolationKind : uint8_t
 	VIOL_HIT_FAKE_SHOT, VIOL_HIT_WEAPON, VIOL_HIT_PELLET, VIOL_HIT_PIERCE, VIOL_HIT_DUP, VIOL_HIT_SELF,
 	VIOL_HIT_VALUE, VIOL_HIT_RANGE, VIOL_HIT_ANGLE, VIOL_HIT_POSITION, VIOL_HIT_WALL,
 	VIOL_ROLL_DIR, VIOL_SLOT, VIOL_ITEM,
+	VIOL_CAPTURE_VALUE, VIOL_PARTY_VALUE,
 	VIOL_KIND_COUNT
 };
 
@@ -131,6 +132,7 @@ inline const char* ViolationName(uint8_t k)
 		"hit:no-shot(future-seq)", "hit:weapon", "hit:pellet", "hit:pierce", "hit:dup-target", "hit:self",
 		"hit:value", "hit:range", "hit:angle", "hit:position", "hit:wall",
 		"roll:dir", "switch:slot", "take:item",
+		"capture:value", "party:value",
 	};
 	return k < VIOL_KIND_COUNT ? names[k] : "?";
 }
@@ -156,12 +158,28 @@ public:
 	uint8_t weaponId = 0;
 
 	uint32_t score = 0;
-	uint32_t kills = 0;
+	uint32_t kills = 0;		// 처치 수
 	uint32_t scoreReachedTick = 0;
 	uint32_t enterTime = 0;
 	uint32_t lastRecv = 0;
 	uint32_t deadTime = 0;
-	bool disconnecting = false;     // 킥/사망 후 끊기 예약됨 → 입력 무시
+	bool disconnecting = false;     // 킥 후 끊기 예약됨 → 입력 무시
+
+	// v8 진영전 (game-spec 18장)
+	uint8_t team = 0;               // 0 L, 1 R
+	bool isDummy = false;           // 더미 토큰으로 들어옴 (다른 플레이어에게는 보내지 않음)
+	uint32_t partyId = 0;           // 0 = 없음
+	uint32_t pendingPartyId = 0;    // EntryContent가 디렉터리 자리를 예약해 둔 파티 (OnEnter에서 확정)
+	int captureRegion = -1;         // 점령 참여 중인 구역 (-1 = 없음)
+	float captureX = 0, captureZ = 0;   // 점령 시작 위치 (0.3m 넘게 움직이면 해제)
+	float contribAccum = 0;         // 점령 기여 누적 (10%마다 점수)
+	float contribTotal = 0;         // 전쟁 동안 기여 합 (통계)
+	uint32_t capturesDone = 0;      // 점령 완료 참여 수 (통계)
+	uint32_t respawnAt = 0;         // 사망 중: 부활 시각
+	uint8_t spawnPointId = 255;     // 고른 부활 거점 (255 = 본진)
+	uint32_t spectateTarget = 0;    // 사망 중 관전 대상 (0 = 사망 지점)
+	int obsX = -1, obsY = -1;       // 사망 중 관전 기준 섹터 (관전자로 등록된 섹터)
+	int deathSx = -1, deathSy = -1; // 사망한 섹터
 
 	int sectorX = -1, sectorY = -1;
 

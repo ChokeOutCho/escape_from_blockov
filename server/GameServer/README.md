@@ -15,6 +15,9 @@ escape_from_blockov 게임 서버 (명세 `GAME_SPEC.md`). NetLib(`../ContentEch
 | `GameServer.*` | NetLib_Server 상속. Entry 1개 + Battle N개 등록, 접속 시 Entry로 이동 |
 | `EntryContent.*` | CS_ENTER_GAME 대기(10초), 버전·이름 검증, 방 예약(채우기 우선), GamePlayer 생성 후 방으로 이동 |
 | `BattleContent.*` | 방 1개: 입장 시퀀스, 스폰, 이동 검증, 사격·피격(되감기) 검증, 사망·점수·랭킹, 섹터 시야, 아이템·가방·에어드랍(예고), 파괴 가능 엄폐물 상태, 타임아웃 |
+| `BattleWar.cpp` | v8 진영전(game-spec 18장): 영토·깃발 점령·고립·부활·관전·전쟁 결과/초기화·파티·`SC_WAR_POINTS`·진영 인원 |
+| `Territory.h` | `War::TerritoryMap` 영토 소유·연결 BFS·점령 가능·승리 판정·비트 압축 |
+| `PartyDirectory.h` | 서버 전역 파티 코드·인원·입장 예약 (뮤텍스, Entry와 방이 함께 사용) |
 | `GamePlayer.h` | 플레이어 상태, 위치 이력(64), 사격 기록(64), 위반 카운터 |
 | `SectorMap.h` | 30x30 섹터(50m) 그리드, 반경 r 시야 조회 |
 | `ObstacleMap.*` | 엄폐물 BMP(벽·낮은 엄폐물·파괴 가능 엄폐물) 로더, 이동·총알 판정. NetLib 의존 없음(DummyClient도 사용) |
@@ -31,3 +34,10 @@ escape_from_blockov 게임 서버 (명세 `GAME_SPEC.md`). NetLib(`../ContentEch
 | `test/obs` 10502 | `node test/obstacle_test.js run 127.0.0.1 10502` |
 | `test/cover` 10503 | `node test/cover_test.js run 127.0.0.1 10503` (맵: `node test/cover_test.js make test/cover/cover_map.bmp`) |
 | `test/spawn` 10504 | `node test/cover_test.js spawn 127.0.0.1 10504` |
+| `test/war` 10505 | `node test/war_test.js run 127.0.0.1 10505` (맵: `node test/war_test.js make test/war/war_map.bmp`) — 진영전 점령·고립·부활·관전·아군 사격 |
+| `test/war_win` 10508 | `node test/war_test.js win 127.0.0.1 10508` — 승리·전쟁 초기화 (`test_territory`로 승리 직전 영토) |
+| `test/party` 10506 | `node test/party_test.js 127.0.0.1 10506` — 파티 코드·초대·파티장·추방·위치 |
+| `test/fill` 10507 | `node test/fill_test.js 127.0.0.1 10507` — 더미 토큰·진영 한도 |
+| `test/fill2` 10509 | 더미 `fill` 모드 확인용 (`../DummyClient/test/linux_harness.cpp`) |
+
+v8 공용 패킷 모듈은 `test/v8lib.js`. 기존 테스트도 v8 입장(54B)으로 갱신되어 있다.

@@ -1,10 +1,10 @@
-# escape_from_blockov 게임 명세서 v0.16
+# escape_from_blockov 게임 명세서 v0.17
 
-> 작성일: 2026-11-11
+> 작성일: 2026-11-12
 > 대상: Unity 6000.6.3f1 클라이언트(`client/escape_from_blockov`), NetLib 기반 게임 서버(`server/GameServer`), WS↔TCP 게이트웨이(`server/gateway`), 더미 클라이언트(`server/DummyClient`)
 > 선행 문서: `server/ContentEchoServer/CONTENT_SERVER_LIBRARY.md`, 맵 섹터 규격(`claude/map-sector-spec.md`)
 > 이 문서는 **현재 동작**을 기술한다. 버전별 변경 내역은 맨 끝 「변경 이력」에만 짧게 남긴다.
-> **v0.16 예정 변경**: 개인전 → 100대100 진영전 + 파티. 설계는 **18장**(구현 전). 구현되면 각 장에 합친다.
+> **v0.17**: 개인전 → 100대100 진영전 + 파티를 **구현**했다(프로토콜 v8). 진영전 규칙은 **18장**이 기준이며, 3~17장의 개인전 서술과 충돌하면 18장을 따른다(각 장으로 합치는 정리는 남은 작업). 설계와 달라진 점은 18.18.
 
 ---
 
@@ -16,7 +16,7 @@
 | 진입 흐름 | 로비 없음. 타이틀에서 이름 입력 → 즉시 방 배정 → 전투 |
 | 방 구성 | 다중 방 자동 배정. 방 = `BattleContent` 인스턴스. 정원 `room_capacity` 300, 방 4개 |
 | 전송 | WebSocket 단일(에디터/Standalone 포함). 서버까지는 게이트웨이가 WS↔TCP 중계 |
-| 패킷 | NetHeader 5B + 페이로드 ≤ 512B, 암호화 없음(Code 119만 검사), 프로토콜 v7 |
+| 패킷 | NetHeader 5B + 페이로드 ≤ 512B, 암호화 없음(Code 119만 검사), 프로토콜 v8 |
 | 하트비트 | 서버 타임아웃 3분, 클라 60초마다 `CS_HEARTBEAT` |
 | 레이턴시 | `CS_PING`/`SC_PONG`(2초)으로 RTT 측정·시각 동기화, 화면 좌상단 표시 |
 | 이동 | 클라 권위 + 서버 검증(속도·맵 경계·엄폐물). 위반 시 위치 보정. Shift 달리기 ×1.5 |
@@ -34,7 +34,7 @@
 | 점수/랭킹 | 킬 시 +1 + floor(피해자 점수 × 0.5). 방 내 상위 3명 우상단 표시 |
 | 닉네임 | 1~12자(UTF-16), 양끝 공백 제거, 중복 허용, 비면 `Guest####`. 식별은 서버 발급 PlayerID |
 | 교전 밀도 | 넓은 맵에 드문 교전은 의도된 설계 |
-| **예정 (18장)** | 100대100 진영전(구역 깃발 점령·끝없는 전쟁·30초 부활, 방 1개를 더미로 상시 200명 유지), 파티(코드 6자, 최대 4명), 프로토콜 v8 |
+| **진영전 (18장)** | 100대100 진영전(구역 깃발 점령·끝없는 전쟁·30초 부활, 방 1개를 더미로 상시 200명 유지), 파티(코드 6자, 최대 4명), 프로토콜 v8. 위 표의 방 구성·사망·점수·스폰·에어드랍 위치는 18장 규칙으로 바뀌었다 |
 
 ---
 
@@ -1034,7 +1034,7 @@ UI는 IMGUI(`UiKit`). 한글 표시를 위해 `Assets/Resources/Fonts/NotoSansKR
 | 항목 | 내용 |
 |---|---|
 | 구현 | Node.js 18+ 내장 모듈만 사용(외부 패키지 없음). WebSocket 핸드셰이크·프레임 파서 직접 구현 |
-| 실행 | `node index.js`. 환경변수 `GW_PORT`(8080) `GW_HOST` `GAME_HOST`(127.0.0.1) `GAME_PORT`(10301) `MAX_MSG`(4096) `MAX_PER_IP`(3) `ALLOWED_ORIGINS`(쉼표 구분, 비우면 전체 허용) `TRUST_XFF`(앞단 프록시 있을 때만 1) |
+| 실행 | `node index.js`. 환경변수 `GW_PORT`(8080) `GW_HOST` `GAME_HOST`(127.0.0.1) `GAME_PORT`(10301) `MAX_MSG`(4096) `MAX_PER_IP`(8) `ALLOWED_ORIGINS`(쉼표 구분, 비우면 전체 허용) `TRUST_XFF`(앞단 프록시 있을 때만 1) |
 | 매핑 | WS 연결 1개 ↔ TCP 연결 1개. 한쪽 종료 시 다른 쪽도 종료. TCP 연결 전 도착한 메시지는 대기 후 전달 |
 | 데이터 | 바이너리 프레임만 허용(텍스트 → 1003 종료), 단편화 재조립, ping→pong, close 처리, 마스크 없는 클라 프레임 거부. TCP 수신 청크는 그대로 WS 메시지 1개로 전송 |
 | 보안 | `Origin` 화이트리스트, WS 메시지 최대 4KB, IP당 동시 연결 수 제한. TLS(wss)는 앞단에서 종단 |
@@ -1162,7 +1162,7 @@ UI는 IMGUI(`UiKit`). 한글 표시를 위해 `Assets/Resources/Fonts/NotoSansKR
 **주의**
 - 공유기 WAN IP와 "내 IP 확인" 결과가 다르면 CGNAT → 포트포워딩 불가(터널·클라우드 필요).
 - 공인 IP는 바뀔 수 있다(공유기 DDNS 사용 가능).
-- 외부에 여는 포트는 8090 하나. 웹서버는 `Builds/WebGL` 밖 요청을 거부(403)하고 GET/HEAD만 허용. 8080·10301은 포워딩하지 않는다. IP당 동시 접속 3개(`MAX_PER_IP`).
+- 외부에 여는 포트는 8090 하나. 웹서버는 `Builds/WebGL` 밖 요청을 거부(403)하고 GET/HEAD만 허용. 8080·10301은 포워딩하지 않는다. IP당 동시 접속 8개(`MAX_PER_IP`, 같은 집·PC방의 4인 파티 2개).
 - 평문 http/ws. 공개 운영 시 도메인 + HTTPS(리버스 프록시 TLS 종단, `wss://domain/ws`).
 - Brotli 압축 빌드는 http에서 Unity 로더가 JS로 해제한다(첫 로딩이 약간 느림).
 
@@ -1195,10 +1195,10 @@ UI는 IMGUI(`UiKit`). 한글 표시를 위해 `Assets/Resources/Fonts/NotoSansKR
 
 ---
 
-## 18. 진영전 · 파티 (v0.16 설계, 구현 전)
+## 18. 진영전 · 파티 (v0.17 구현)
 
-> 이 장은 **결정된 설계**다. 아직 구현되지 않았으며, 구현되면 내용을 해당 장(3·4·6·7·8·10·12·17장)에 합치고 이 장을 지운다. 그 전까지 다른 장은 현재 동작(개인전)을 기술한다.
-> 구현 시 프로토콜 v8. 이 장과 다른 장이 충돌하면 구현 후의 동작은 이 장을 따른다.
+> 이 장은 **구현된 동작**이다(프로토콜 v8, 서버·더미·클라). 3~17장의 개인전 서술과 충돌하면 이 장을 따른다. 내용을 해당 장(3·4·6·7·8·10·12·17장)에 합치고 이 장을 줄이는 정리는 남은 작업이다.
+> 설계 단계(v0.16)와 달라진 점은 18.18에 모았다.
 
 ### 18.1 개요
 
@@ -1288,9 +1288,9 @@ UI는 IMGUI(`UiKit`). 한글 표시를 위해 `Assets/Resources/Fonts/NotoSansKR
 - **깃발 검증**: 본진을 뺀 80구역마다 정확히 1개. 없으면 서버가 구역 중심에서 가장 가까운 빈 칸에 두고, 여러 개면 id 순 첫 번째만 쓴다. 본진 구역의 깃발은 무시한다(모두 게임 로그 경고, 대시보드 `[Map]` 줄에 깃발 수).
 - **부활 거점 검증**: 본진 열마다 3개 이상(입장·초기화 때 진영 100명이 나뉘도록). 모자라면 본진 `cy 1, 4, 7` 구역 중 거점이 없는 곳의 중심에 만든다(경고).
 - id는 엄폐물과 같은 규칙(z·x 오름차순으로 처음 만나는 묶음부터 0)으로 종류별로 매긴다. 서버·클라 동일.
-- **해시**: 칸 값에 깃발 4, 부활 거점 5를 추가. 마커가 없는 기존 맵은 해시가 그대로다.
+- **해시**: 칸 값에 깃발 **4**, 부활 거점 **8**을 추가(아래 2비트가 0이라 종류 판정은 빈 칸). 마커가 없는 기존 맵은 해시가 그대로다. 예시 맵(깃발 80·부활 거점 32) 해시 `0x18F808B7`.
 - **팔레트**: `map/obstacles.bmp`의 4비트 전용 팔레트(현재 13색 사용)에 파랑·초록 2색을 넣는다(15색).
-- **임포터**: `obstacle_map.bytes` 버전 3 — 기존 내용 + 깃발 목록 `{x, z float, region u8}` + 부활 거점 목록 `{x, z float, region u8}`. 깃발 오브젝트는 씬 `Flags`(새 `FlagManager`)가 실행 시 만든다.
+- **위치 전달**: 깃발·부활 거점 목록은 서버가 입장 시 `SC_WAR_POINTS`(18.12)로 보낸다(서버가 대체 생성한 지점까지 정확히 일치). 클라 임포터는 마커 칸을 해시에만 넣고 빈 칸으로 바꾼다(`obstacle_map.bytes` 형식은 버전 2 그대로, 로그에 마커 칸 수). 깃발 오브젝트는 `TerritoryManager`가 실행 시 만든다.
 - **예시 맵**: `generate_example_map.py`가 본진을 뺀 80구역에 깃발 1개(구역 중심 근처 빈 칸), 부활 거점은 본진 열마다 3개(`cy 1, 4, 7`)와 그 밖에 3구역마다 1개를 찍는다.
 - `ObstacleMap.h/.cpp`는 계속 NetLib 의존 없이 둔다(더미가 깃발 위치를 쓴다).
 
@@ -1390,10 +1390,11 @@ UI는 IMGUI(`UiKit`). 한글 표시를 위해 `Assets/Resources/Fonts/NotoSansKR
 | 3134 | SC_PARTY_RESULT | 본인 | BYTE Code(0 OK, 1 대상 없음, 2 대상 파티 있음, 3 가득 참, 4 권한 없음, 5 거절, 6 시간 초과, 7 추방됨) | 3 |
 | 3135 | SC_SPECTATE | 본인 | UINT32 TargetId (0 = 사망 지점) | 6 |
 | 3136 | SC_TEAM_COUNT | 방 전체 | WORD TotalL, WORD TotalR (더미 포함 진영 총인원) | 6 |
+| 3137 | SC_WAR_POINTS | 본인(입장 시) | BYTE Kind(1 깃발, 2 부활 거점), BYTE Start, BYTE Count, {BYTE Region, float X, Z}[n]. 목록 순서 = 서버 id. 종류별로 Start 0부터 나눠 보내고, 받는 쪽은 Start 0에서 목록을 비운다 | 5 + 9n |
 
 - `SC_CAPTURE_STATE`는 바뀐 구역만 `capture_state_interval_ms`(250ms)마다 모아 보낸다. 입장 시퀀스에는 기본값(게이지 0, 플래그 0)이 아닌 구역 전부(42개 넘으면 분할).
 - `SC_TEAM_COUNT`는 진영 인원이 바뀌면 방 틱 끝에 최소 1초 간격으로 병합해 방송한다(더미 프로세스의 조절 근거, 18.10).
-- **입장 시퀀스**(v8): `SC_ENTER_GAME` → `SC_PLAYER_COUNT` → `SC_TEAM_COUNT` → `SC_WEAPON_DEFS` → `SC_INVENTORY` → `SC_TERRITORY` → `SC_CAPTURE_STATE` → `SC_PARTY_INFO`(파티 있으면) → `SC_CREATE_CHARACTERS` → `SC_CONTAINER_CREATE` → `SC_AIRDROP` → `SC_AIRDROP_FORECAST` → `SC_COVER_STATE` → `SC_RANKING_TOP3`.
+- **입장 시퀀스**(v8): `SC_ENTER_GAME` → `SC_PLAYER_COUNT` → `SC_TEAM_COUNT` → `SC_WEAPON_DEFS` → `SC_INVENTORY` → `SC_TERRITORY` → `SC_WAR_POINTS`(깃발 → 부활 거점) → `SC_CAPTURE_STATE` → `SC_CREATE_CHARACTERS` → `SC_CONTAINER_CREATE` → `SC_AIRDROP` → `SC_AIRDROP_FORECAST` → `SC_COVER_STATE` → `SC_RANKING_TOP3` → `SC_PARTY_INFO`(파티 있으면, 시퀀스 직후).
 - **사망 중 수신**: DEAD 상태에서는 `CS_RESPAWN_SELECT`, `CS_SPECTATE`, 파티 패킷, `CS_PING`, `CS_HEARTBEAT`만 처리하고, 그 밖의 **알려진 타입**(죽는 순간 오던 `CS_MOVE`·`CS_FIRE`·`CS_HIT_REPORT`·`CS_CAPTURE` 등)은 위반으로 세지 않고 무시한다. 알 수 없는 타입·길이 불일치는 그대로 킥(11.4).
 - 트래픽 추정(방 200~240명): 접전 구역 약 20개가 모두 바뀌어도 `SC_CAPTURE_STATE` 243B × 4Hz × 240명 ≈ 233 KB/s, `SC_PARTY_POS` 75B × 1Hz × 240명 ≈ 18 KB/s. 이동·사격 팬아웃(15장)에 비해 작다.
 - **본진 혼잡**: 입장과 전쟁 초기화 때 한 진영 100명이 본진 거점(3개 이상)에 나뉘어 나타난다. 거점 하나의 3×3에 30명 이상이 모이면 15장 추정(50명 1.1 MB/s)에 가까운 순간 부하가 생긴다. 열린 이슈 11의 측정 항목이다.
@@ -1429,10 +1430,12 @@ UI는 IMGUI(`UiKit`). 한글 표시를 위해 `Assets/Resources/Fonts/NotoSansKR
 | airdrop_flag_offset_min / airdrop_flag_offset_max | 10 / 25 | 18.8 |
 | party_max / party_code_ttl_ms / party_invite_ms / party_pos_interval_ms | 4 / 60000 / 10000 / 1000 | 18.9 |
 | capture_state_interval_ms | 250 | 18.12 |
+| test_territory | (비움) | 테스트 모드 전용 시작 영토: 100글자 `L`/`R`(r = cy×10+cx 순서, 본진 열은 무시). 길이가 100이 아니면 무시 |
 
 - `death_disconnect_ms`는 폐지. 클라는 `capture_range`·`respawn_ms`를 `GameSession` 상수로도 가진다(16장 열린 이슈 10과 같은 방식).
 - `maxofsession`은 방 1개 기준 `240 + 여유`로 줄여도 된다.
-- **게이트웨이** `MAX_PER_IP` 3 → **8**(같은 집·PC방에서 4인 파티 2개까지, 14.1·17.4 갱신 대상).
+- **게이트웨이** `MAX_PER_IP` 3 → **8**(같은 집·PC방에서 4인 파티 2개까지, 14.1·17.4 반영).
+- 현재 `game_config.txt`: `room_count` 1, `room_capacity` 240, `maxofsession` 600, `dummy_token` `blockov-dummy`(더미 `dummy_config.txt`와 같은 값).
 
 ### 18.15 클라이언트 (변경)
 
@@ -1440,14 +1443,14 @@ UI는 IMGUI(`UiKit`). 한글 표시를 위해 `Assets/Resources/Fonts/NotoSansKR
 |---|---|
 | Title | 진영 선택(왼쪽/오른쪽), 파티 버튼 3종·코드 입력칸, 결과 코드 4~7 메시지(`TEAM_LOCKED`는 반대 진영 입장 안내) |
 | `GameSession` | 진영, 파티, 영토 상태, 구역 좌표 ↔ 인덱스 변환 |
-| `TerritoryManager` (신규) | `SC_TERRITORY`/`SC_CAPTURE_STATE` 반영, 연결·고립·점령 가능 계산, 바닥 오버레이·전선 빛 띠 |
-| `FlagManager` (신규) | 씬 `Flags`, 깃발 오브젝트·게이지 원, F 점령 입력(`CS_CAPTURE`). F 대상 선택은 `ContainerManager`와 함께 "범위 안 가장 가까운 하나"(18.3) |
+| `WarSession` (신규, 정적) | `SC_TERRITORY`/`SC_CAPTURE_STATE`/`SC_WAR_POINTS`/`SC_TEAM_COUNT`/`SC_WAR_RESULT` 반영, 연결 BFS·점령 가능·부활 거점 사용 가능 계산(서버와 같은 규칙) |
+| `TerritoryManager` (신규) | 바닥 오버레이(10×10 텍스처)·전선 빛 띠·깃발 오브젝트(깃대·깃발·바닥 원·게이지 원)·영토 알림. F 점령 입력(`CS_CAPTURE`)과 F 대상 선택("범위 안 가장 가까운 하나", 18.3)은 `ContainerManager`가 한다 |
 | `PartyManager` + 파티 패널(P) | 파티 상태, 초대 창, 우클릭 메뉴, 파티원 HUD, 화살표 |
-| `RespawnUI` (`DeathResultUI` 대체) | 18.4 |
+| 부활 대기 화면 (`GameHUD.DrawRespawnPanel`, 결과창 대체) | 18.4. 전체 맵을 자동으로 열고 초록 거점을 클릭해 고른다 |
 | `Projectile` | 충돌 대상 = 적 진영 목록만 |
 | `ContainerManager` | 에어드랍 월드 안 예고 표시(18.8) |
 | `CoverManager` | 파괴 가능 엄폐물 색을 갈색 계열로(18.10) |
-| `CameraRig` | 관전 대상 추적 |
+| `CameraRig` | 관전 대상 추적(`GameController.UpdateSpectate`가 대상을 바꿈) |
 | 전체 맵 | 18.11 |
 | 조작 | P 파티 패널, 우클릭 플레이어 메뉴, 사망 중 ←/→ 관전 대상. 하단 조작 안내에 P·우클릭 추가 |
 
@@ -1462,17 +1465,40 @@ UI는 IMGUI(`UiKit`). 한글 표시를 위해 `Assets/Resources/Fonts/NotoSansKR
 - 패킷 파싱(`Dummy.cpp`) v8 반영, 대시보드에 진영별 총인원·자기 더미 수·점령 횟수 추가.
 - 키 추가: `mode`(fill | fixed), `dummy_token`, `team`(fixed 모드: auto | left | right), `capture`(true), `defend_chance`(0.5).
 
-### 18.17 테스트 (추가 예정)
+### 18.17 테스트
 
-- `test/war_test.js` + `test/war`(짧은 `capture_base_ms`·`respawn_ms`·`isolate_flip_ms`, 작은 테스트 BMP): 인접 조건·백도어 거부, 다인원 속도·인원 차 상한, 수비 되돌림·정지·방치 감소, F 대상 선택(깃발 옆 가방), 고립 카운트다운·취소·넘어감, 부활 거점 차단 3종, 사망 중 패킷 무시, 관전 시야·부활 시 시야 전환, 승리·초기화, 아군 명중 거부.
-- `test/party_test.js`: 코드 생성·참가·가득 참·없음, 코드 참가와 초대 수락 동시(5명 방지), 진영 정원, 초대·수락·거절·만료, 파티장 위임·추방, 코드 만료, 파티 위치·HP 방송.
-- `test/fill_test.js`: 더미 토큰(맞음·틀림·없음), 진영 한도(사람 100·전체 120), 사람 입장 후 대기 더미 해제로 100 복귀.
-- 대규모: 더미 200명(`fill` 모드)으로 BattleContent 틱 시간 측정(`PROFILING`) — 16장 열린 이슈 11의 판단 근거.
+Linux 스텁 빌드(`GAME_STUB_NETLIB`) + Node 봇으로 검증한다. 각 테스트는 자기 설정 폴더에서 서버를 띄운 뒤 `node <테스트>.js`(필요하면 `make`로 테스트 BMP 생성). 전체 199개 검사 통과.
 
+| 파일 | 설정 폴더 · 포트 | 내용 |
+|---|---|---|
+| `v8lib.js` | – | v8 패킷 읽기·쓰기 공용 모듈 |
+| `war_test.js` | `test/war` · 10505 (`war_map.bmp`, 짧은 `capture_base_ms`·`respawn_ms`·`isolate_flip_ms`·`spawn_block_ms` 8000) | 인접 조건·백도어 거부, 다인원 속도·인원 차 상한, 수비 되돌림·정지·방치 감소, F 대상(깃발 옆 가방), 고립 카운트다운·취소·넘어감, 부활 거점 차단 3종, 사망 중 패킷 무시, 관전 시야·부활 시 시야 전환, 아군 명중 거부, 점수 |
+| `war_test.js win` | `test/war_win` · 10508 (`test_territory`로 승리 직전 영토) | 승리 판정·`SC_WAR_RESULT`·초기화(`SC_WAR_RESET`, 영토·점수 리셋) |
+| `party_test.js` | `test/party` · 10506 | 코드 생성·참가·가득 참·없음, 코드 참가와 초대 수락 동시(5명 방지), 진영 정원, 초대·수락·거절·만료, 파티장 위임·추방, 코드 만료, 파티 위치·HP 방송 |
+| `fill_test.js` | `test/fill` · 10507 (`team_human_max` 2, `team_hard_max` 3으로 축소) | 더미 토큰(맞음·틀림·없음), 진영 한도(사람·전체), `SC_TEAM_COUNT` |
+| 더미 `fill` 모드 확인용 | `test/fill2` · 10509 (한도 5/5) | 아래 더미 하네스와 함께 사용 |
+| 기존 `bot_test`·`item_test`·`cover_test`·`obstacle_test`·`wander_bot`·`ws_enter_test` | 기존 폴더 | v8 입장(54B)으로 갱신. `item_test`의 에어드랍 위치 검사는 접전 구역(테스트 스폰 섹터 13,13) 기준 |
+
+- 더미: `server/DummyClient/test/linux_harness.cpp`(+ `test/shim/*.h`)로 Linux에서 더미 로직을 서버와 함께 돌린다. 확인: 점령 진행, 위치 보정 0·킥 0, `fill` 모드에서 사람 입장 후 대기 더미 해제 → 100 복귀.
+- 남은 측정: Windows에서 더미 200명(`fill`)으로 BattleContent 틱 시간(`PROFILING`) — 열린 이슈 11의 판단 근거.
+
+### 18.18 설계(v0.16)와 달라진 점
+
+| 항목 | 설계 | 구현 |
+|---|---|---|
+| 부활 거점 칸 해시 값 | 5 | **8** (깃발 4). 아래 2비트 = 0이라 종류 판정이 빈 칸과 같다 |
+| 깃발·거점 위치 전달 | 임포터 `obstacle_map.bytes` 버전 3 | 서버가 입장 시 `SC_WAR_POINTS`(3137)로 보냄. 서버가 대체 생성한 지점도 그대로 전달된다 |
+| 클라 구성 | `FlagManager`, `RespawnUI` | 깃발 표시는 `TerritoryManager`, F 점령 입력은 `ContainerManager`, 부활 대기 화면은 `GameHUD`. 영토 상태는 정적 `WarSession` |
+| 아군 탄 충돌 | 클라가 진영별 목록으로 나눠 검사 | 원격 캐릭터를 돌며 같은 진영이면 건너뜀(결과 같음) |
+| 테스트 모드 스폰 | – | `test_mode`에서 입장·부활은 테스트 섹터. 단, 고른 부활 거점(본진 아님)이 사용 가능하면 그 거점 |
+| 테스트 시작 영토 | – | `test_territory`(18.14) |
+| `SC_PARTY_INFO` 순서 | 입장 시퀀스 중간 | 시퀀스 끝(`SC_RANKING_TOP3` 뒤) |
+| 점령 기여 점수 | 10%마다 +1 | 같음. 부동소수 오차로 9.99%가 되지 않게 0.01 여유를 두고 센다 |
 
 ---
 
 ## 변경 이력
+- v0.17 (2026-11-12): 18장 진영전·파티 구현(서버·더미·클라, 프로토콜 v8). 설계와 다른 점: 부활 거점 해시 값 8, 깃발·거점 위치를 `SC_WAR_POINTS`(3137)로 전달, 클라 `WarSession`/`TerritoryManager`/`PartyManager`, `test_territory`·테스트 모드 부활 규칙, 게이트웨이 IP당 8. 테스트 `war`·`party`·`fill`(18.17).
 - v0.16 (2026-11-11): 100대100 진영전·파티 설계 추가(18장, 구현 전): 구역 깃발 점령(상하좌우 인접·백도어 불가, F 유지 10초·인원당 +50%, 수비도 F, 방치 감소), 고립 영토 30초 뒤 넘어감, 끝없는 전쟁(상대 본진 앞 열 전부 점령 시 승리 → 15초 결과 → 초기화), 30초 부활·부활 거점(본진 + 약 3구역에 1개, BMP 초록)·부활 차단 3종·파티원 관전, 깃발(BMP 파랑), 에어드랍을 접전 구역에 투하·월드 안 예고 표시, 아군 사격 없음, 처치·점령 기여 점수, 타이틀 진영 선택·진영 잠금, 파티(코드 6자·최대 4명·우클릭 초대·파티장·추방·위치 항상 표시), 프로토콜 v8 패킷. 섹터 멀티스레드는 열린 이슈 11로 미룸. 검수 반영: 깃발은 본진 제외 80개, F는 범위 안 가장 가까운 대상 하나, 점령 인원 차는 실제 인원으로 구한 뒤 ±4로 자름, 방 1개 + 더미가 진영 100명 상시 유지(토큰 식별, 진영 최대 120), `SC_TEAM_COUNT`·랭킹 진영·파티원 HP/부활 시각 추가, 파티 정원 경합 방지, 사망 중 수신·시야 규칙, 파괴 가능 엄폐물 갈색, 게이트웨이 IP당 8, 15장 스폰 표·3.3 참조 수정.
 - v0.15 (2026-10-01): 상대 체력 바가 명중해도 줄지 않던 문제 수정, 파괴된 엄폐물은 바닥 잔해만 남고 지나갈 수 있음(이동 판정이 파괴 상태를 따름), 낮은 엄폐물 가시성 개선(밝은 베이지 사선 줄무늬·높이 1.1m), 다른 플레이어·엄폐물 체력 표시는 마우스로 가리킬 때만, 붕대 소리, 스폰 이펙트 흰색·1.5배, 화면 밖 에어드랍 방향 화살표, 에어드랍 최대 7개.
 - v0.14 (2026-10-01): 크래시 덤프(서버·더미, `dumps/`), 스폰을 주변 인원 최소 섹터의 무작위 위치로(고정 스폰 제거), 스폰 이펙트, 효과음(발사·명중·피격·처치·엄폐물·스폰, 거리 감쇠), 파괴 가능한 엄폐물(BMP 빨강, 체력 10~100, 반 블럭·30초 재생·게이지, 예시 맵 3,000개), 에어드랍 1분 주기·30초 전 예고(전체 맵 위치·남은 초)·공지에서 위치 제거, 조작 안내에서 `[` `]` 제거. 프로토콜 v7.

@@ -32,14 +32,15 @@ namespace Blockov.Game
         public uint PlayerId;
         public string Name;
         public uint Score;
+        public byte Team;       // v8
     }
 
-    public sealed class DeathResult
+    /// <summary>v8 사망 정보 (SC_DEATH_INFO): 연결은 유지되고 RespawnAtMs(서버 시각)에 부활 (game-spec 18.4)</summary>
+    public sealed class DeathInfo
     {
+        public uint KillerId;
         public string KillerName;
-        public uint FinalScore;
-        public uint Kills;
-        public uint SurvivalSec;
+        public double RespawnAtMs;
     }
 
     /// <summary>
@@ -49,6 +50,20 @@ namespace Blockov.Game
     public static class GameSession
     {
         public static string RequestedName = "";
+        /// <summary>v8 타이틀에서 고른 진영(0 L, 1 R)·파티 모드·코드</summary>
+        public static byte RequestedTeam;
+        public static PartyMode RequestedPartyMode = PartyMode.Solo;
+        public static string RequestedPartyCode = "";
+
+        /// <summary>v8 내 진영 (SC_ENTER_GAME.Team). 0 = 왼쪽(L, 파랑), 1 = 오른쪽(R, 빨강)</summary>
+        public static byte MyTeam;
+        public const byte TeamL = 0, TeamR = 1;
+        public static string TeamName(byte t) => t == TeamL ? "왼쪽" : "오른쪽";
+        public static readonly UnityEngine.Color ColorL = new UnityEngine.Color(0.3f, 0.6f, 1f);
+        public static readonly UnityEngine.Color ColorR = new UnityEngine.Color(1f, 0.33f, 0.3f);
+        public static readonly UnityEngine.Color ColorParty = new UnityEngine.Color(0.55f, 0.95f, 0.35f);
+        public static UnityEngine.Color TeamColor(byte t) => t == TeamL ? ColorL : ColorR;
+        public const float CaptureRange = 3f;         // 서버 capture_range (18.3)
 
         public static uint MyPlayerId;
         public static string MyName = "";
@@ -71,7 +86,8 @@ namespace Blockov.Game
 
         public static readonly Dictionary<byte, WeaponDef> Weapons = new Dictionary<byte, WeaponDef>();
         public static readonly List<RankEntry> Top3 = new List<RankEntry>();
-        public static DeathResult Death;
+        /// <summary>사망 중이면 사망 정보 (부활하면 null)</summary>
+        public static DeathInfo Death;
 
         /// <summary>타이틀에 표시할 메시지 (입장 실패, 연결 끊김 사유 등)</summary>
         public static string TitleMessage;
@@ -94,6 +110,7 @@ namespace Blockov.Game
             MyName = r.ReadName();
             MapHash = r.ReadUInt32();
             SprintMultiplier = r.ReadFloat();
+            MyTeam = r.Remaining >= 1 ? r.ReadByte() : (byte)0;     // v8
 
             var net = NetworkManager.Instance;
             net.Clock.InitFromServerTime(serverTime, net.LocalTimeMsExact);
@@ -109,6 +126,7 @@ namespace Blockov.Game
             SpecialWeaponId = 0;
             SpecialDurability = 0;
             Bandages = 0;
+            WarSession.Reset();
         }
 
         public static void ReadWeaponDefs(PacketReader r)

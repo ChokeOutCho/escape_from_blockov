@@ -24,6 +24,16 @@ namespace MapConst
 		if (s >= SectorCount) s = SectorCount - 1;
 		return s;
 	}
+
+	// 구역 (game-spec 3.4, 18.2): 섹터 3x3 = 150m, 10x10. 인덱스 r = cy*10 + cx (왼쪽 아래 (0,0))
+	const int RegionSectors = 3;
+	const int RegionCount = 10;                  // 10 x 10
+	const int Regions = RegionCount * RegionCount;
+	const float RegionSize = SectorSize * RegionSectors;   // 150
+	inline int RegionOfSector(int sx, int sy) { return (sy / RegionSectors) * RegionCount + sx / RegionSectors; }
+	inline int RegionOfPos(float x, float z) { return RegionOfSector(ToSector(x), ToSector(z)); }
+	inline float RegionCenterX(int r) { return ((r % RegionCount) + 0.5f) * RegionSize; }
+	inline float RegionCenterZ(int r) { return ((r / RegionCount) + 0.5f) * RegionSize; }
 }
 
 ////////////////////////////////////////////////////////////////////////
@@ -33,7 +43,10 @@ namespace MapConst
 //  - 어두운 픽셀(밝기 < 64)  : WALL  → 이동·총알 차단
 //  - 중간 밝기(64 ~ 223)     : LOW   → 이동만 차단 (총알 통과)
 //  - 밝은 픽셀(>= 224)       : EMPTY
-//  셀 값(해시 대상): EMPTY 0, LOW 1, WALL 2, DEST 3 + level*16
+//  - 파랑(B>=150, R<=100, G<=100): FLAG  → 점령 깃발 위치 (빈 칸) (18.7)
+//  - 초록(G>=150, R<=100, B<=100): SPAWN → 부활 거점 위치 (빈 칸)
+//  판정 순서: 파괴 가능(빨강) → 깃발(파랑) → 부활 거점(초록) → 밝기
+//  셀 값(해시 대상): EMPTY 0, LOW 1, WALL 2, DEST 3 + level*16, FLAG 4, SPAWN 8 (하위 2비트 = 종류 → 마커 칸은 EMPTY)
 //  파괴 가능 엄폐물 1개 = 같은 셀 값으로 상하좌우 이어진 칸 묶음. id는 z→x 순서로 처음 만나는 묶음부터 0,1,2...
 //  (클라 ObstacleMapImporter와 같은 규칙·같은 해시)
 //  1/4/8/24/32bpp 비압축 BMP 지원 (그림판 저장 형식)
@@ -42,6 +55,15 @@ class ObstacleMap
 {
 public:
 	enum : uint8_t { EMPTY = 0, LOW = 1, WALL = 2, DEST = 3 };
+	enum : uint8_t { CELL_FLAG = 4, CELL_SPAWN = 8 };     // 마커 셀 값 (종류는 EMPTY)
+
+	// 진영전 지점 (game-spec 18.7): 깃발(본진 제외 구역마다 1개)·부활 거점
+	struct WarPoint
+	{
+		float x, z;
+		uint8_t region;
+		bool generated;             // BMP에 없어서 서버가 만든 지점
+	};
 
 	struct Cover
 	{
@@ -99,6 +121,15 @@ public:
 	// (x,z) 근처에서 반경 r 원이 비어 있는 위치 탐색 (나선형, 최대 maxDist)
 	bool FindFree(float& x, float& z, float r, float maxDist) const;
 
+	// 진영전 지점 확정 (LoadBmp 성공 여부와 관계없이 1번 호출). 경고 문장을 warnings에 넣는다
+	//  - 깃발: 본진(cx 0, 9)을 뺀 80구역마다 1개. 없으면 구역 중심 근처 빈 칸, 여러 개면 id 순 첫 번째, 본진 깃발은 무시
+	//  - 부활 거점: BMP 지점 전부 + 본진 열마다 3개 이상(모자라면 cy 1,4,7 구역 중심에 생성)
+	void FinalizeWarPoints(std::vector<std::string>& warnings);
+	// 구역 r의 깃발 (본진이면 nullptr)
+	const WarPoint* FlagOfRegion(int r) const { return (r >= 0 && r < MapConst::Regions && m_flagOf[r] >= 0) ? &m_flags[m_flagOf[r]] : nullptr; }
+	const std::vector<WarPoint>& Flags() const { return m_flags; }
+	const std::vector<WarPoint>& SpawnPoints() const { return m_spawns; }
+
 	uint32_t Hash() const { return m_hash; }
 	int WallCells() const { return m_wall; }
 	int LowCells() const { return m_low; }
@@ -109,12 +140,16 @@ public:
 private:
 	void ComputeHash();
 	void BuildCovers();
+	void CollectMarkers(uint8_t cellValue, std::vector<WarPoint>& out) const;
 
 	bool m_loaded = false;
 	std::vector<uint8_t> m_cells;           // 셀 값 (하위 2비트 = 종류, DEST는 상위 4비트 = level)
 	std::vector<uint16_t> m_coverOf;        // 엄폐물 id + 1 (0 = 없음)
 	std::vector<Cover> m_covers;
 	std::vector<uint32_t> m_coverCells;
+	std::vector<WarPoint> m_flags;          // 깃발 (FlagOfRegion으로 조회)
+	int m_flagOf[MapConst::Regions] = {};
+	std::vector<WarPoint> m_spawns;
 	uint32_t m_hash = 0;
 	int m_wall = 0, m_low = 0, m_dest = 0, m_imgW = 0, m_imgH = 0;
 };

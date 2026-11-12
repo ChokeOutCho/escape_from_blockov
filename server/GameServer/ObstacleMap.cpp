@@ -1,6 +1,7 @@
 #include "ObstacleMap.h"
 #include <fstream>
 #include <iterator>
+#include <cstdio>
 
 ////////////////////////////////////////////////////////////////////////
 // ObstacleMap
@@ -18,6 +19,8 @@ namespace
 			int level = 1 + (r - 150) * 9 / 105;
 			return (uint8_t)(ObstacleMap::DEST + level * 16);
 		}
+		if (b >= 150 && r <= 100 && g <= 100) return ObstacleMap::CELL_FLAG;
+		if (g >= 150 && r <= 100 && b <= 100) return ObstacleMap::CELL_SPAWN;
 		int lum = (299 * r + 587 * g + 114 * b) / 1000;
 		if (lum < 64) return ObstacleMap::WALL;
 		if (lum < 224) return ObstacleMap::LOW;
@@ -251,4 +254,113 @@ bool ObstacleMap::FindFree(float& x, float& z, float r, float maxDist) const
 		}
 	}
 	return false;
+}
+
+// 같은 셀 값으로 상하좌우 이어진 칸 묶음 = 지점 1개, 위치 = 칸 중심 평균. z→x 순서로 처음 만나는 묶음부터
+void ObstacleMap::CollectMarkers(uint8_t cellValue, std::vector<WarPoint>& out) const
+{
+	out.clear();
+	if (!m_loaded) return;
+	const int W = MapConst::WorldCells;
+	std::vector<uint8_t> seen((size_t)W * W, 0);
+	std::vector<uint32_t> stack;
+	for (int z = 0; z < W; z++)
+		for (int x = 0; x < W; x++)
+		{
+			size_t i = (size_t)z * W + x;
+			if (m_cells[i] != cellValue || seen[i]) continue;
+			double sx = 0, sz = 0;
+			int n = 0;
+			seen[i] = 1;
+			stack.clear();
+			stack.push_back((uint32_t)i);
+			while (!stack.empty())
+			{
+				uint32_t cur = stack.back(); stack.pop_back();
+				int cx = (int)(cur % W), cz = (int)(cur / W);
+				sx += cx + 0.5; sz += cz + 0.5; n++;
+				const int nx[4] = { cx + 1, cx - 1, cx, cx }, nz[4] = { cz, cz, cz + 1, cz - 1 };
+				for (int k = 0; k < 4; k++)
+				{
+					if (nx[k] < 0 || nz[k] < 0 || nx[k] >= W || nz[k] >= W) continue;
+					size_t j = (size_t)nz[k] * W + nx[k];
+					if (m_cells[j] != cellValue || seen[j]) continue;
+					seen[j] = 1;
+					stack.push_back((uint32_t)j);
+				}
+			}
+			WarPoint p{};
+			p.x = (float)(sx / n);
+			p.z = (float)(sz / n);
+			p.region = (uint8_t)MapConst::RegionOfPos(p.x, p.z);
+			p.generated = false;
+			out.push_back(p);
+		}
+}
+
+void ObstacleMap::FinalizeWarPoints(std::vector<std::string>& warnings)
+{
+	const int RC = MapConst::RegionCount;
+	char buf[160];
+	std::vector<WarPoint> raw;
+
+	// 깃발
+	CollectMarkers(CELL_FLAG, raw);
+	m_flags.clear();
+	for (int r = 0; r < MapConst::Regions; r++) m_flagOf[r] = -1;
+	int ignoredBase = 0, duplicates = 0, generated = 0;
+	for (const WarPoint& p : raw)
+	{
+		int cx = p.region % RC;
+		if (cx == 0 || cx == RC - 1) { ignoredBase++; continue; }
+		if (m_flagOf[p.region] >= 0) { duplicates++; continue; }
+		m_flagOf[p.region] = (int)m_flags.size();
+		m_flags.push_back(p);
+	}
+	for (int r = 0; r < MapConst::Regions; r++)
+	{
+		int cx = r % RC;
+		if (cx == 0 || cx == RC - 1 || m_flagOf[r] >= 0) continue;
+		WarPoint p{};
+		p.x = MapConst::RegionCenterX(r);
+		p.z = MapConst::RegionCenterZ(r);
+		FindFree(p.x, p.z, 1.5f, 60.0f);
+		p.region = (uint8_t)r;
+		p.generated = true;
+		m_flagOf[r] = (int)m_flags.size();
+		m_flags.push_back(p);
+		generated++;
+	}
+	if (generated && m_loaded) { snprintf(buf, sizeof(buf), "[map] %d regions have no flag -> generated at region center", generated); warnings.push_back(buf); }
+	if (duplicates) { snprintf(buf, sizeof(buf), "[map] %d extra flags ignored (one flag per region)", duplicates); warnings.push_back(buf); }
+	if (ignoredBase) { snprintf(buf, sizeof(buf), "[map] %d flags in base columns ignored", ignoredBase); warnings.push_back(buf); }
+
+	// 부활 거점
+	CollectMarkers(CELL_SPAWN, m_spawns);
+	if (m_spawns.size() > 250) { snprintf(buf, sizeof(buf), "[map] too many spawn points (%d) -> first 250 used", (int)m_spawns.size()); warnings.push_back(buf); m_spawns.resize(250); }
+	int added = 0;
+	for (int baseCx : { 0, RC - 1 })
+	{
+		int have = 0;
+		bool rowHas[MapConst::RegionCount] = {};
+		for (const WarPoint& p : m_spawns)
+			if (p.region % RC == baseCx) { have++; rowHas[p.region / RC] = true; }
+		const int rows[] = { 1, 4, 7, 0, 2, 3, 5, 6, 8, 9 };
+		for (int k = 0; k < 10 && have < 3; k++)
+		{
+			int cy = rows[k];
+			if (rowHas[cy]) continue;
+			WarPoint p{};
+			p.region = (uint8_t)(cy * RC + baseCx);
+			p.x = MapConst::RegionCenterX(p.region);
+			p.z = MapConst::RegionCenterZ(p.region);
+			FindFree(p.x, p.z, 1.5f, 60.0f);
+			p.generated = true;
+			m_spawns.push_back(p);
+			rowHas[cy] = true;
+			have++;
+			added++;
+		}
+	}
+	if (added && m_loaded) { snprintf(buf, sizeof(buf), "[map] base spawn points missing -> generated %d", added); warnings.push_back(buf); }
 }

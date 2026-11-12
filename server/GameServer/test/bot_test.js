@@ -2,13 +2,16 @@
 // 사용: node bot_test.js [host] [port]
 //  서버는 test/test_config 설정(스폰 1개, 짧은 타임아웃)으로 띄워야 한다.
 'use strict';
+
+// v8: 진영 번갈아 배정 (A=L, B=R, C=L ...). 사격 시나리오는 서로 다른 진영이어야 피해가 들어간다
+let __teamSeq = 0; const nextTeam = () => (__teamSeq++) % 2;
 const net = require('net');
 const HOST = process.argv[2] || '127.0.0.1';
 const PORT = parseInt(process.argv[3] || '10301', 10);
 
 const T = { CS_ENTER_GAME: 3000, CS_MOVE: 3001, CS_FIRE: 3002, CS_HIT_REPORT: 3003, CS_PING: 3004, CS_HEARTBEAT: 3005,
   SC_ENTER_GAME: 3100, SC_WEAPON_DEFS: 3101, SC_CREATE: 3102, SC_DELETE: 3103, SC_MOVE: 3104, SC_CORRECT: 3105,
-  SC_FIRE: 3106, SC_DAMAGE: 3107, SC_DIE: 3108, SC_DEATH_RESULT: 3109, SC_SCORE: 3110, SC_RANK: 3111, SC_KICK: 3112, SC_PONG: 3113, SC_PLAYER_COUNT: 3114 };
+  SC_FIRE: 3106, SC_DAMAGE: 3107, SC_DIE: 3108, SC_DEATH_RESULT: 3109, SC_DEATH_INFO: 3127, SC_RESPAWN: 3128, SC_TEAM_COUNT: 3136, SC_SCORE: 3110, SC_RANK: 3111, SC_KICK: 3112, SC_PONG: 3113, SC_PLAYER_COUNT: 3114 };
 const NAMES = Object.fromEntries(Object.entries(T).map(([k, v]) => [v, k]));
 
 let failures = 0;
@@ -43,9 +46,12 @@ function parse(p) {
     case T.SC_FIRE: Object.assign(m, { shooter: p.readUInt32LE(2), seq: p.readUInt32LE(6) }); break;
     case T.SC_DAMAGE: Object.assign(m, { attacker: p.readUInt32LE(2), victim: p.readUInt32LE(6), seq: p.readUInt32LE(10), dmg: p.readUInt16LE(14), hp: p.readUInt16LE(16) }); break;
     case T.SC_DIE: Object.assign(m, { victim: p.readUInt32LE(2), killer: p.readUInt32LE(6) }); break;
+    case T.SC_DEATH_INFO: Object.assign(m, { killer: p.readUInt32LE(2), killerName: readName(p, 6), respawnAt: p.readUInt32LE(30) }); break;
+    case T.SC_RESPAWN: Object.assign(m, { x: p.readFloatLE(2), z: p.readFloatLE(6), hp: p.readUInt16LE(10), spawn: p[12] }); break;
+    case T.SC_TEAM_COUNT: Object.assign(m, { l: p.readUInt16LE(2), r: p.readUInt16LE(4) }); break;
     case T.SC_DEATH_RESULT: Object.assign(m, { killerName: readName(p, 2), score: p.readUInt32LE(26), kills: p.readUInt32LE(30), sec: p.readUInt32LE(34) }); break;
     case T.SC_SCORE: Object.assign(m, { score: p.readUInt32LE(2), kills: p.readUInt16LE(6) }); break;
-    case T.SC_RANK: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 33; m.list.push({ rank: p[o], id: p.readUInt32LE(o + 1), name: readName(p, o + 5), score: p.readUInt32LE(o + 29) }); } break;
+    case T.SC_RANK: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 34; m.list.push({ rank: p[o], id: p.readUInt32LE(o + 1), name: readName(p, o + 5), score: p.readUInt32LE(o + 29), team: p[o + 33] }); } break;
     case T.SC_KICK: m.reason = p[2]; break;
     case T.SC_PONG: Object.assign(m, { client: p.readUInt32LE(2), server: p.readUInt32LE(6) }); break;
   }
@@ -79,7 +85,7 @@ class Bot {
     }
     return null;
   }
-  async enter(name) { this.send(new W(T.CS_ENTER_GAME).u32(7).name(name)); this.me = await this.wait(T.SC_ENTER_GAME); return this.me; }
+  async enter(name, team = nextTeam()) { this.team = team; this.send(new W(T.CS_ENTER_GAME).u32(8).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0)); this.me = await this.wait(T.SC_ENTER_GAME); return this.me; }
   now() { return Date.now() - this.t0; }
 }
 
@@ -90,7 +96,7 @@ class Bot {
   check(ea && ea.result === 0, 'A SC_ENTER_GAME OK');
   check(ea && ea.myName === '홍길동', `이름 정규화 (공백 제거) → "${ea && ea.myName}"`);
   check(ea && ea.hp === 100 && Math.abs(ea.speed - 12) < 1e-4 && ea.weapon === 1, 'HP/속도/무기 초기값');
-  check(ea && ea.len === 65 && Math.abs(ea.sprint - 1.2) < 1e-4, `SC_ENTER_GAME 65B, 달리기 배율 ${ea && ea.sprint}`);
+  check(ea && ea.len === 66 && Math.abs(ea.sprint - 1.2) < 1e-4, `SC_ENTER_GAME 66B(v8), 달리기 배율 ${ea && ea.sprint}`);
   const wd = await a.wait(T.SC_WEAPON_DEFS);
   check(wd && wd.count === 3 && wd.len === 3 + 36 * 3 && wd.first.damage === 20 && Math.abs(wd.first.range - 32) < 1e-4 && Math.abs(wd.first.speed - 100) < 1e-4, `SC_WEAPON_DEFS v6 (3종, 36B 항목, 권총 사거리 32·탄속 100) len ${wd && wd.len}`);
   const pc1 = await a.wait(T.SC_PLAYER_COUNT);
@@ -165,13 +171,14 @@ class Bot {
   const die = await a.wait(T.SC_DIE);
   check(die && die.victim === eb.id && die.killer === ea.id, 'SC_PLAYER_DIE');
   const sc = await a.wait(T.SC_SCORE);
-  check(sc && sc.score === 1 && sc.kills === 1, `SC_SCORE (+1) → ${sc && sc.score}`);
-  const dr = await b.wait(T.SC_DEATH_RESULT);
-  check(dr && dr.killerName === '홍길동', 'SC_DEATH_RESULT 처치자 이름');
-  const rk = await a.wait(T.SC_RANK, m => m.list.length === 1 && m.list[0].id === ea.id && m.list[0].score === 1, 1500);
-  check(rk !== null, 'SC_RANKING_TOP3 갱신 (A 1점)');
-  await sleep(3500);
-  check(b.closed, '사망 3초 후 서버가 끊음');
+  check(sc && sc.score === 10 && sc.kills === 1, `SC_SCORE (처치 +10) → ${sc && sc.score}`);
+  const dr = await b.wait(T.SC_DEATH_INFO);
+  check(dr && dr.killer === ea.id && dr.killerName === '홍길동', 'SC_DEATH_INFO 처치자 (v8: 결과창 대신)');
+  const rk = await a.wait(T.SC_RANK, m => m.list.length >= 1 && m.list[0].id === ea.id && m.list[0].score === 10 && m.list[0].team === 0, 1500);
+  check(rk !== null, 'SC_RANKING_TOP3 갱신 (A 10점, 진영 L)');
+  const rsp = await b.wait(T.SC_RESPAWN, () => true, 4500);
+  check(!b.closed && rsp && rsp.hp === 100, `사망해도 연결 유지 → respawn_ms 뒤 SC_RESPAWN (hp ${rsp && rsp.hp})`);
+  b.s.destroy();
   const pc3 = await a.wait(T.SC_PLAYER_COUNT, m => m.total === 1, 1500);
   check(pc3 !== null, 'B 연결 해제 → A가 SC_PLAYER_COUNT 1 수신 (방송)');
 
@@ -195,9 +202,9 @@ class Bot {
 
   console.log('== 오류 처리');
   const v = new Bot('V'); await v.connect();
-  v.send(new W(T.CS_ENTER_GAME).u32(1).name('old'));
+  v.send(new W(T.CS_ENTER_GAME).u32(1).name('old').u8(0).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0));
   const ev = await v.wait(T.SC_ENTER_GAME);
-  check(ev && ev.result === 2 && ev.len === 65, "버전 불일치 → Result 2 (65B)");
+  check(ev && ev.result === 2 && ev.len === 66, "버전 불일치 → Result 2 (66B)");
   await sleep(1300); check(v.closed, '거절 1초 후 끊김');
 
   const k = new Bot('K'); await k.connect(); await k.enter('Kick');

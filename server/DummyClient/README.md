@@ -33,7 +33,18 @@ MSBuild DummyClient.sln /p:Configuration=Release /p:Platform=x64
 | `F` | 사격 켜기/끄기 (끄면 배회만 → 이동 트래픽만 측정) |
 | `Q` | 종료 (모든 연결 정리 후 요약 출력) |
 
-## 더미 행동
+## v8 진영전 (game-spec 18.10, 18.16)
+
+- **fill 모드**(기본, `mode: fill`): 진영마다 총인원(사람 + 더미, `SC_TEAM_COUNT`)을 `team_capacity`(100)로 유지한다. 모자라면 그 진영으로 새 더미를 접속시키고, 넘으면 **부활 대기 중인 자기 더미**부터 끊는다(살아 있는 더미는 끊지 않음). 사람이 들어오면 잠깐 100을 넘었다가 더미가 죽는 대로 100으로 돌아온다. 인원 입력·`C`/`+`/`-`/`M`은 쓰지 않는다.
+- **fixed 모드**(`mode: fixed`): 이전처럼 인원을 직접 정한다(스트레스·테스트용). 진영은 `team`(auto | left | right).
+- 입장 시 `CS_ENTER_GAME`에 `dummy_token`과 진영을 싣는다. 서버 `game_config.txt`의 `dummy_token`과 같아야 한다(틀리면 `BAD_TOKEN`).
+- 사망하면 연결을 유지하고 서버의 30초 부활을 기다린다. 부활 거점은 사용 가능한 것 중 상대 본진에 가장 가까운 것.
+- 아군은 교전·명중 보고 대상에서 뺀다. 교전 중이 아니면 가장 가까운 점령 가능 깃발로 가서 3m 안에서 `CS_CAPTURE`를 유지하고(적이 보이면 해제하고 교전), 내 구역이 공격받으면 `defend_chance` 확률로 수비하러 간다.
+- 파티 초대는 무시한다(시간 초과), 관전은 쓰지 않는다.
+- 대시보드에 진영별 총인원·자기 더미 수·점령 참여·`TEAM_LOCKED`·fill 해제 수가 나온다.
+- Linux 확인용 하네스: `test/linux_harness.cpp` + `test/shim/*.h`(서버 스텁과 함께 빌드).
+
+## 더미 행동 (개인전 시절 기본 동작, 진영전에서도 교전·이동·구르기·에어드랍은 같다)
 
 1. 접속 → `CS_ENTER_GAME`(이름: `dummy_names.txt` 300개를 섞어 번호 순으로, 더미가 더 많으면 목록 이름 + 번호. 파일이 없으면 `Dummy<번호>`. 서버는 더미와 사람을 구분하지 않는다) → 입장 후 핑 3회(200ms)로 서버 시각 동기화, 이후 2초마다 핑
 2. **배회**: 무작위 방향으로 2~6초씩 이동(`sprint_chance` 확률로 달리기). 서버와 같은 `obstacles.bmp`로 벽·낮은 엄폐물을 피한다(0.25m 단위 충돌 검사)
@@ -61,7 +72,7 @@ MSBuild DummyClient.sln /p:Configuration=Release /p:Platform=x64
 | io_threads / logic_threads | 4 / 4 | IOCP 워커 / AI 틱 스레드 |
 | tick_ms | 50 | AI 틱 간격 |
 | connect_per_sec | 300 | 초당 신규 접속 수 (서버 accept 폭주 방지) |
-| death_mode | reconnect | `reconnect` 또는 `leave` |
+| death_mode | reconnect | 개인전용 `reconnect` 또는 `leave`. v8 진영전에서는 쓰지 않음(부활 대기) |
 | reconnect_delay_ms | 2000 | 사망 후 재접속 대기 |
 | fire | true | 사격 여부 |
 | engage_range | 60 | 교전 거리 (무기 사거리-2 와 작은 값) |
@@ -77,6 +88,11 @@ MSBuild DummyClient.sln /p:Configuration=Release /p:Platform=x64
 | roll_wander_chance | 0.1 | 배회 중 쿨타임마다 구르기 확률 (진행 방향) |
 | roll_cooldown_ms / roll_ms / roll_speed_mult | 3000 / 250 / 3.0 | 서버 `game_config.txt`와 같게 |
 | obstacle_map | ../../map/obstacles.bmp | 서버와 같은 엄폐물 맵 |
+| mode | fill | `fill`(진영 100명 유지) 또는 `fixed` |
+| team_capacity | 100 | fill 모드 진영 목표 총인원 |
+| dummy_token | blockov-dummy | 서버 `dummy_token`과 같은 값 (16자 이하) |
+| team | auto | fixed 모드 진영: `auto` / `left` / `right` |
+| capture / defend_chance / capture_range | true / 0.5 / 3.0 | 깃발 점령 사용 / 수비하러 갈 확률 / 서버 `capture_range` |
 
 ## 비정상 이벤트 로그 (`logs/dummy_YYYYMMDD_HHMMSS.log`)
 

@@ -210,7 +210,7 @@ namespace Blockov.Game
             var gridLine = new Color32(74, 83, 69, 255);
             var low = new Color32(222, 205, 150, 255);
             var wall = new Color32(20, 22, 26, 255);
-            var dest = new Color32(170, 60, 50, 255);
+            var dest = new Color32(140, 95, 55, 255);     // v8: 진영 빨강과 겹치지 않게 갈색 (18.10)
             float scale = (float)px / Size;
             // 섹터(50m)마다 격자선 (전체 맵에 섹터 번호를 함께 표시)
             var sectorOf = new int[px];

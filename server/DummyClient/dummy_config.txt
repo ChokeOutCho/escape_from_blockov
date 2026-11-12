@@ -2,6 +2,14 @@
     "server_ip": "127.0.0.1",
     "server_port": 10301,
 
+    "mode": "fill",
+    "team_capacity": 100,
+    "dummy_token": "blockov-dummy",
+    "team": "auto",
+    "capture": true,
+    "defend_chance": 0.5,
+    "capture_range": 3.0,
+
     "count": 0,
     "max_dummies": 20000,
     "io_threads": 4,
@@ -9,7 +17,7 @@
     "tick_ms": 50,
     "connect_per_sec": 300,
 
-    "death_mode": "reconnect",
+    "death_mode": "respawn",
     "reconnect_delay_ms": 2000,
 
     "fire": true,

@@ -2,6 +2,9 @@
 // 사용: node item_test.js [host] [port]
 //  서버는 test/item 설정(스폰 1개, 에어드랍 3초 주기, 가방 8초)으로 띄워야 한다.
 'use strict';
+
+// v8: 진영 번갈아 배정 (A=L, B=R, C=L ...). 사격 시나리오는 서로 다른 진영이어야 피해가 들어간다
+let __teamSeq = 0; const nextTeam = () => (__teamSeq++) % 2;
 const net = require('net');
 const HOST = process.argv[2] || '127.0.0.1';
 const PORT = parseInt(process.argv[3] || '10502', 10);
@@ -82,8 +85,9 @@ class Bot {
     return null;
   }
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
-  async enter(name) {
-    this.send(new W(T.CS_ENTER_GAME).u32(7).name(name));
+  async enter(name, team = nextTeam()) {
+    this.team = team;
+    this.send(new W(T.CS_ENTER_GAME).u32(8).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0));
     this.me = await this.wait(T.SC_ENTER_GAME);
     this.x = this.me.x; this.z = this.me.z; this.id = this.me.id;
     const sent = this.now(); this.send(new W(T.CS_PING).u32(sent));
@@ -243,10 +247,11 @@ class Bot {
   const ad1 = adImm;
   check(ad1 && ad1.sx === Math.floor(ad1.x / 50) && ad1.sy === Math.floor(ad1.z / 50), '섹터 번호가 위치와 일치');
   const asx = Math.floor(a.x / 50), asy = Math.floor(a.z / 50);
-  check(ad1 && Math.max(Math.abs(ad1.sx - asx), Math.abs(ad1.sy - asy)) <= 2, `첫 에어드랍은 인원이 있는 묶음 (A 섹터 ${asx},${asy})`);
+  check(ad1 && Math.max(Math.abs(ad1.sx - asx), Math.abs(ad1.sy - asy)) <= 2, `첫 에어드랍은 인원이 있는 접전 구역 깃발 근처 (A 섹터 ${asx},${asy})`);
   // test/item: 주기 3초, 인원 1명당 1개(airdrop_players_per 1), 최대 2 → 지금쯤 2개
   const ad2 = await a.wait(T.SC_AIRDROP, m => m.isNew === 1 && m.id !== ad1.id, 4000);
-  check(ad2 && Math.max(Math.abs(ad2.sx - ad1.sx), Math.abs(ad2.sy - ad1.sy)) >= 3, `두 번째 에어드랍은 다른 묶음 (${ad2 && ad2.sx},${ad2 && ad2.sy})`);
+  const reg = (m) => Math.floor(m.sy / 3) * 10 + Math.floor(m.sx / 3);
+  check(ad2 && reg(ad2) !== reg(ad1) && [4, 5].includes(Math.floor(ad2.sx / 3)), `두 번째 에어드랍은 다른 접전 구역 (v8, 섹터 ${ad2 && ad2.sx},${ad2 && ad2.sy})`);
   check(c.all.some(m => m.type === T.SC_AIRDROP && m.id === ad2.id), '같은 방의 C도 에어드랍 수신 (방 전체)');
   check((await a.wait(T.SC_AIRDROP, m => m.isNew === 1, 3500)) === null, '최대(2)에 도달하면 다음 회차 건너뜀');
   const d = new Bot('D'); await d.connect(); await d.enter('Delta');

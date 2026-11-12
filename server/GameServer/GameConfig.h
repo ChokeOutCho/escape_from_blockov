@@ -27,7 +27,6 @@ struct GameConfig
 	int viewSectorRadius = 1;
 	int enterTimeoutMs = 10000;
 	int heartbeatTimeoutMs = 180000;
-	int deathDisconnectMs = 3000;
 	float moveSpeed = 12.0f;
 	float characterRadius = 0.5f;
 	int maxHp = 100;
@@ -57,11 +56,38 @@ struct GameConfig
 	int bagOpenMs = 1000;
 	int airdropOpenMs = 2000;
 
+	// v8 진영전 (game-spec 18장)
+	int teamCapacity = 100;           // 더미가 맞추는 진영 목표 인원
+	int teamHumanMax = 100;           // 진영당 사람 최대
+	int teamHardMax = 120;            // 진영당 최대 (사람 + 더미)
+	std::string dummyToken;           // 더미 식별 토큰 (비면 더미 기능 끔, 16자 이하)
+	float captureRange = 3.0f;
+	int captureBaseMs = 10000;        // 1명 점령 시간
+	float captureExtraMult = 0.5f;    // 1명 늘 때마다 속도 +50%
+	int captureMaxHolders = 4;        // 인원 차 상한
+	float captureDecayPerSec = 1.0f;  // 아무도 잡지 않을 때 게이지 감소 (%/초)
+	int isolateFlipMs = 30000;
+	int respawnMs = 30000;
+	int spawnBlockMs = 30000;
+	float spawnRadius = 8.0f;
+	int warResultMs = 15000;
+	int scoreKill = 10;
+	int scoreCapturePer10 = 1;
+	int scoreCaptureDone = 20;
+	float airdropFlagOffsetMin = 10.0f;
+	float airdropFlagOffsetMax = 25.0f;
+	int partyMax = 4;
+	int partyCodeTtlMs = 60000;
+	int partyInviteMs = 10000;
+	int partyPosIntervalMs = 1000;
+	int captureStateIntervalMs = 250;
+
 	// 테스트 모드: 모든 플레이어를 한 섹터(test_spawn_sector_x/y, 기본 0,0)에 스폰
 	bool testMode = false;
 	int testSpawnSectorX = 0;
 	int testSpawnSectorY = 0;
 	int testSpawnRadius = -1;         // 테스트 모드 스폰 범위: -1 = 섹터 전체, 0 = 섹터 중심, >0 = 중심에서 반경 (m)
+	std::string testTerritory;        // 테스트 모드 시작 영토: 100글자 'L'/'R' (r = cy*10+cx 순서, 본진 열은 무시)
 
 	bool Load(const char* path)
 	{
@@ -122,7 +148,6 @@ private:
 		else if (k == "view_sector_radius") viewSectorRadius = n;
 		else if (k == "enter_timeout_ms") enterTimeoutMs = n;
 		else if (k == "heartbeat_timeout_ms") heartbeatTimeoutMs = n;
-		else if (k == "death_disconnect_ms") deathDisconnectMs = n;
 		else if (k == "move_speed") moveSpeed = fl;
 		else if (k == "character_radius") characterRadius = fl;
 		else if (k == "max_hp") maxHp = n;
@@ -148,9 +173,34 @@ private:
 		else if (k == "interact_range") interactRange = fl;
 		else if (k == "bag_open_ms") bagOpenMs = n;
 		else if (k == "airdrop_open_ms") airdropOpenMs = n;
+		else if (k == "team_capacity") teamCapacity = n;
+		else if (k == "team_human_max") teamHumanMax = n;
+		else if (k == "team_hard_max") teamHardMax = n;
+		else if (k == "dummy_token") dummyToken = v.substr(0, 16);
+		else if (k == "capture_range") captureRange = fl;
+		else if (k == "capture_base_ms") captureBaseMs = n;
+		else if (k == "capture_extra_mult") captureExtraMult = fl;
+		else if (k == "capture_max_holders") captureMaxHolders = n;
+		else if (k == "capture_decay_per_sec") captureDecayPerSec = fl;
+		else if (k == "isolate_flip_ms") isolateFlipMs = n;
+		else if (k == "respawn_ms") respawnMs = n;
+		else if (k == "spawn_block_ms") spawnBlockMs = n;
+		else if (k == "spawn_radius") spawnRadius = fl;
+		else if (k == "war_result_ms") warResultMs = n;
+		else if (k == "score_kill") scoreKill = n;
+		else if (k == "score_capture_per10") scoreCapturePer10 = n;
+		else if (k == "score_capture_done") scoreCaptureDone = n;
+		else if (k == "airdrop_flag_offset_min") airdropFlagOffsetMin = fl;
+		else if (k == "airdrop_flag_offset_max") airdropFlagOffsetMax = fl;
+		else if (k == "party_max") partyMax = n;
+		else if (k == "party_code_ttl_ms") partyCodeTtlMs = n;
+		else if (k == "party_invite_ms") partyInviteMs = n;
+		else if (k == "party_pos_interval_ms") partyPosIntervalMs = n;
+		else if (k == "capture_state_interval_ms") captureStateIntervalMs = n;
 		else if (k == "test_mode") testMode = ToBool(v);
 		else if (k == "test_spawn_sector_x") testSpawnSectorX = n;
 		else if (k == "test_spawn_sector_y") testSpawnSectorY = n;
 		else if (k == "test_spawn_radius") testSpawnRadius = n;
+		else if (k == "test_territory") testTerritory = v;
 	}
 };

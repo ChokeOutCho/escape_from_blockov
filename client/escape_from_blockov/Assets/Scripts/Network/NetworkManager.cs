@@ -62,6 +62,9 @@ namespace Blockov.Net
         float _nextPingTime;
         int _pingBurstLeft;
         string _pendingName;
+        byte _pendingTeam;
+        PartyMode _pendingPartyMode;
+        string _pendingPartyCode = "";
 
         public uint LocalTimeMs => (uint)_clock.ElapsedMilliseconds;
         public double LocalTimeMsExact => _clock.Elapsed.TotalMilliseconds;
@@ -106,8 +109,14 @@ namespace Blockov.Net
 #endif
         }
 
-        public void Connect(string playerName)
+        public void Connect(string playerName) => Connect(playerName, 0, PartyMode.Solo, "");
+
+        /// <summary>v8: 진영(0 L, 1 R)·파티 모드·파티 코드와 함께 입장 (game-spec 18.9, 18.10)</summary>
+        public void Connect(string playerName, byte team, PartyMode partyMode, string partyCode)
         {
+            _pendingTeam = team;
+            _pendingPartyMode = partyMode;
+            _pendingPartyCode = (partyCode ?? "").Trim().ToUpperInvariant();
             if (CurrentState != State.Disconnected) return;
             _ws?.Dispose();
             _ws = WebSocketFactory.Create();
@@ -190,7 +199,13 @@ namespace Blockov.Net
             SetState(State.Entering);
             var w = new PacketWriter(PacketType.CS_ENTER_GAME)
                 .WriteUInt32(NetConst.ProtocolVersion)
-                .WriteName(_pendingName);
+                .WriteName(_pendingName)
+                .WriteByte(_pendingTeam)                    // v8 진영
+                .WriteByte((byte)_pendingPartyMode);
+            var code = new byte[NetConst.PartyCodeLength];
+            for (int i = 0; i < code.Length && i < _pendingPartyCode.Length; i++) code[i] = (byte)_pendingPartyCode[i];
+            w.WriteFixedBytes(code, NetConst.PartyCodeLength);
+            w.WriteFixedBytes(new byte[NetConst.DummyTokenLength], NetConst.DummyTokenLength);   // 사람은 0
             _ws.Send(w.ToPacket());
         }
 

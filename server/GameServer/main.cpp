@@ -100,6 +100,11 @@ int main()
 			       obstacles.DestCells(), (int)obstacles.Covers().size(), obstacles.Hash());
 		else
 			printf("[warn] obstacle map %s not loaded: %s → 엄폐물 없이 실행\n", cfg.obstacleMapFile.c_str(), err.c_str());
+		// 진영전 깃발·부활 거점 (18.7)
+		std::vector<std::string> warn;
+		obstacles.FinalizeWarPoints(warn);
+		for (auto& w : warn) { printf("%s\n", w.c_str()); GameLog("%s", w.c_str()); }
+		printf("war points: flags %d, spawn points %d\n", (int)obstacles.Flags().size(), (int)obstacles.SpawnPoints().size());
 	}
 
 	if (cfg.roomCount + 1 > cfg.workerThreads - 2)
@@ -183,8 +188,9 @@ int main()
 		     sys.GetTotalSendKBps(), sys.GetTotalRecvKBps());
 #endif
 		Line("");
-		Line(" [Map]       %s: %s  wall %d  low %d  cover %d  hash 0x%08X", cfg.obstacleMapFile.c_str(),
-		     obstacles.Loaded() ? "loaded" : "NOT LOADED", obstacles.WallCells(), obstacles.LowCells(), (int)obstacles.Covers().size(), obstacles.Hash());
+		Line(" [Map]       %s: %s  wall %d  low %d  cover %d  flag %d  spawn %d  hash 0x%08X", cfg.obstacleMapFile.c_str(),
+		     obstacles.Loaded() ? "loaded" : "NOT LOADED", obstacles.WallCells(), obstacles.LowCells(), (int)obstacles.Covers().size(),
+		     (int)obstacles.Flags().size(), (int)obstacles.SpawnPoints().size(), obstacles.Hash());
 		Line("------------------------------- log -----------------------------------");
 		{
 			auto logs = GameLogBuffer::Instance().Tail(10);

@@ -1,6 +1,7 @@
 # 예시 엄폐물 맵 생성기 (4비트 16색 BMP, 1500x1500, 1픽셀 = 1m x 1m)
 #   검정 = 벽(이동·총알 차단), 회색 = 낮은 엄폐물(이동만 차단), 흰색 = 빈 곳
 #   빨강 계열 = 파괴 가능한 엄폐물 (R 150~255, G·B 40 → 체력 10~100, game-spec 3.3)
+#   파랑 = 진영전 깃발 (본진을 뺀 80구역마다 1개), 초록 = 부활 거점 (본진 열마다 3개 + 그 밖 약 3구역에 1개, game-spec 18.7)
 #   기본 배치는 예전과 같은 시드로 만들고(예전 스폰 49곳 주변 반경 16m 비움 포함), 그 위에 파괴 가능한 엄폐물을 더한다.
 # 사용: python generate_example_map.py [out=obstacles.bmp] [seed=20260930] [destructibles=3000]
 import sys, os, random, struct
@@ -154,15 +155,47 @@ while placed < crates_target and tries < crates_target * 100:
 
 objects = count_objects()
 
+# 진영전 지점 (game-spec 18.7): 구역 150m, r = cy*10 + cx. 깃발은 구역 중심, 부활 거점은 중심에서 자기 본진 쪽 30m.
+#  주변 3x3 칸이 모두 빈 곳인 가장 가까운 칸에 찍는다 (원래 빈 칸이므로 이동·총알 판정은 그대로)
+REGION = 150
+marks = {}          # (x, z) -> 'flag' | 'spawn'
+def free_near(x, z, r=40):
+    best = None
+    for d in range(0, r):
+        for dz in range(-d, d + 1):
+            for dx in range(-d, d + 1):
+                if max(abs(dx), abs(dz)) != d: continue
+                px, pz = x + dx, z + dz
+                if px < 3 or pz < 3 or px >= N - 3 or pz >= N - 3: continue
+                if (px, pz) in marks: continue
+                if (grid[pz - 2:pz + 3, px - 2:px + 3] == EMPTY).all(): return px, pz
+    return None
+flags = spawn_pts = 0
+for cy in range(10):
+    for cx in range(10):
+        ccx, ccz = cx * REGION + REGION // 2, cy * REGION + REGION // 2
+        base = cx in (0, 9)
+        if not base:
+            p = free_near(ccx, ccz)
+            if p: marks[p] = 'flag'; flags += 1
+        # 부활 거점: 본진 cy 1·4·7, 그 밖은 (cx + 2*cy) % 3 == 0 인 구역
+        if (base and cy in (1, 4, 7)) or (not base and (cx + 2 * cy) % 3 == 0):
+            toward = -30 if cx <= 4 else 30
+            p = free_near(ccx + (0 if base else toward), ccz)
+            if p: marks[p] = 'spawn'; spawn_pts += 1
+
 # 4비트 BMP 저장 (팔레트: 0 검정 = 벽, 1 회색 = 낮은 엄폐물, 2 흰색 = 빈 곳, 3~12 빨강 R 150~255 = 파괴 가능 level 1~10)
 #  그림판에서 편집 후 저장할 때는 '24비트 비트맵'으로 저장할 것 (16색으로 저장하면 기본 팔레트로 바뀌어 빨강 단계가 사라짐)
 DEST_R = [150, 162, 174, 186, 198, 210, 222, 234, 246, 255]
-pal = [(0, 0, 0), (128, 128, 128), (255, 255, 255)] + [(r, 40, 40) for r in DEST_R] + [(255, 255, 255)] * 3
+#  13 파랑 = 깃발, 14 초록 = 부활 거점 (game-spec 18.7)
+pal = [(0, 0, 0), (128, 128, 128), (255, 255, 255)] + [(r, 40, 40) for r in DEST_R] + [(0, 0, 255), (0, 200, 0), (255, 255, 255)]
 idx = np.full((N, N), 2, dtype=np.uint8)
 idx[grid == WALL] = 0
 idx[grid == LOW] = 1
 d = grid == DEST
 idx[d] = 2 + level[d]
+for (mx, mz), kind in marks.items():
+    idx[mz, mx] = 13 if kind == 'flag' else 14
 rows = idx[::1]                                   # bottom-up: 파일의 첫 행 = z 0 (맵 남쪽)
 packed = ((rows[:, 0::2] << 4) | rows[:, 1::2]).astype(np.uint8)   # N/2 bytes/row
 stride = ((N * 4 + 31) // 32) * 4                 # 행은 4바이트 정렬 (1500 → 752)
@@ -174,4 +207,5 @@ with open(out, "wb") as f:
     f.write(struct.pack("<IiiHHIIiiII", 40, N, N, 1, 4, 0, stride * N, 2835, 2835, 16, 16))
     for r, g, b in pal: f.write(struct.pack("<BBBB", b, g, r, 0))
     f.write(packed.tobytes())
+print(f"war points: flags {flags}, spawn points {spawn_pts}")
 print(f"{out}: wall {(grid == WALL).sum()} cells, low {(grid == LOW).sum()} cells, destructible {(grid == DEST).sum()} cells / {objects} objects (wall-converted {converted}, crates {placed})")

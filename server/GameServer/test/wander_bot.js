@@ -1,13 +1,13 @@
 // [테스트 전용] 떠돌이 봇: 입장 → 원을 그리며 이동 → 보이는 첫 상대에게 사격·피격 보고
-// 사용: node wander_bot.js host port name durationSec [shoot=1]
+// 사용: node wander_bot.js host port name durationSec [shoot=1] [team=0|1]
 'use strict';
 const net = require('net');
-const [HOST, PORT, NAME, DUR, SHOOT] = [process.argv[2] || '127.0.0.1', +(process.argv[3] || 10301), process.argv[4] || 'Bot', +(process.argv[5] || 30), (process.argv[6] || '1') === '1'];
+const [HOST, PORT, NAME, DUR, SHOOT, TEAM] = [process.argv[2] || '127.0.0.1', +(process.argv[3] || 10301), process.argv[4] || 'Bot', +(process.argv[5] || 30), (process.argv[6] || '1') === '1', +(process.argv[7] || 0) ? 1 : 0];
 function pk(type, fill) { const b = Buffer.alloc(128); b.writeUInt16LE(type, 0); const n = fill ? fill(b, 2) : 2; const p = b.subarray(0, n); return Buffer.concat([Buffer.from([0x77, p.length & 255, p.length >> 8, 0, 0]), p]); }
 const s = net.connect(PORT, HOST);
 let buf = Buffer.alloc(0), me = null, x = 0, z = 0, cx = 0, cz = 0, t0 = Date.now(), offset = 0, others = new Map(), seq = 0, mseq = 0, dead = false;
 const now = () => Date.now() - t0;
-s.on('connect', () => s.write(pk(3000, (b, o) => { b.writeUInt32LE(6, o); o += 4; for (let i = 0; i < 12; i++) { b.writeUInt16LE(i < NAME.length ? NAME.charCodeAt(i) : 0, o); o += 2; } return o; })));
+s.on('connect', () => s.write(pk(3000, (b, o) => { b.writeUInt32LE(8, o); o += 4; for (let i = 0; i < 12; i++) { b.writeUInt16LE(i < NAME.length ? NAME.charCodeAt(i) : 0, o); o += 2; } b[o] = TEAM; return o + 24; })));
 s.on('data', d => {
   buf = Buffer.concat([buf, d]);
   while (buf.length >= 5) {

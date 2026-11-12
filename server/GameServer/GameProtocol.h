@@ -8,14 +8,14 @@
 ////////////////////////////////////////////////////////////////////////
 #include <cstdint>
 
-const uint32_t GAME_PROTOCOL_VERSION = 7;   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그
+const uint32_t GAME_PROTOCOL_VERSION = 8;   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티 (game-spec 18장)
 const int NAME_LEN = 12;                // WCHAR Name[12] (UTF-16LE, 24B)
 
 // 접두사 PT_: windows.h의 SC_MOVE/SC_CLOSE 등(WM_SYSCOMMAND) 매크로와 충돌을 피하기 위함
 enum en_GAME_PACKET_TYPE : uint16_t
 {
 	// C -> S
-	PT_CS_ENTER_GAME = 3000,   // UINT32 ProtocolVersion, WCHAR Name[12]                                   (30B)
+	PT_CS_ENTER_GAME = 3000,   // UINT32 ProtocolVersion, WCHAR Name[12], BYTE Team, BYTE PartyMode, char PartyCode[6], BYTE DummyToken[16] (54B)
 	PT_CS_MOVE = 3001,         // float PosX,PosZ,VelX,VelZ,AimAngle, UINT16 MoveSeq                       (24B)
 	PT_CS_FIRE = 3002,         // UINT32 ShotSeq, BYTE WeaponID, float OX,OZ,DX,DZ, UINT32 ViewTimeMs, BYTE SpreadSeed, BYTE _r (29B)
 	PT_CS_HIT_REPORT = 3003,   // BYTE Count, {UINT32 ShotSeq, BYTE Pellet, UINT32 TargetID(또는 0x80000000|CoverId), float HX,HZ}[n] (3+17n)
@@ -26,6 +26,15 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	PT_CS_USE_BANDAGE = 3008,  // -                                                                        (2B)
 	PT_CS_OPEN_CONTAINER = 3009,// UINT32 ContainerId                                                      (6B)
 	PT_CS_TAKE_ITEM = 3010,    // UINT32 ContainerId, BYTE Item(1 특수 무기, 3 붕대)                       (7B)
+	// v8 진영전·파티 (game-spec 18.12)
+	PT_CS_CAPTURE = 3011,      // BYTE Begin(1 시작 / 0 끝), BYTE Region                                   (4B)
+	PT_CS_RESPAWN_SELECT = 3012,// BYTE SpawnPointId (255 = 본진)                                          (3B)
+	PT_CS_SPECTATE = 3013,     // UINT32 TargetId (0 = 사망 지점)                                          (6B)
+	PT_CS_PARTY_CREATE = 3014, // -                                                                        (2B)
+	PT_CS_PARTY_INVITE = 3015, // UINT32 TargetId                                                          (6B)
+	PT_CS_PARTY_INVITE_REPLY = 3016, // UINT32 InviterId, BYTE Accept                                      (7B)
+	PT_CS_PARTY_LEAVE = 3017,  // -                                                                        (2B)
+	PT_CS_PARTY_KICK = 3018,   // UINT32 TargetId                                                          (6B)
 
 	// S -> C
 	PT_SC_ENTER_GAME = 3100,
@@ -53,10 +62,24 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	PT_SC_COVER_HP = 3122,      // WORD CoverId, BYTE Hp                                                   (5B)
 	PT_SC_COVER_STATE = 3123,   // BYTE Count, {WORD CoverId, BYTE Destroyed, UINT32 DestroyedAtMs, WORD RegenSec}[n] (3+9n)
 	PT_SC_AIRDROP_FORECAST = 3124, // UINT32 DropAtMs, BYTE Count, {float X,Z}[n]                          (7+8n)
+	// v8 진영전·파티 (game-spec 18.12)
+	PT_SC_TERRITORY = 3125,     // BYTE WarState, BYTE Winner, UINT32 StateEndMs, BYTE Owner[13]           (21B)
+	PT_SC_CAPTURE_STATE = 3126, // BYTE Count, {BYTE Region, BYTE Progress, BYTE Holders, BYTE Flags, UINT32 IsolateFlipMs, UINT32 SpawnUnblockMs}[n] (3+12n)
+	PT_SC_DEATH_INFO = 3127,    // UINT32 KillerId, WCHAR KillerName[12], UINT32 RespawnAtMs              (34B)
+	PT_SC_RESPAWN = 3128,       // float X,Z, WORD Hp, BYTE SpawnPointId                                  (13B)
+	PT_SC_WAR_RESULT = 3129,    // BYTE Winner, UINT32 DurationSec, {UINT32 Id, WCHAR Name[12], UINT32 Score}[2] (71B)
+	PT_SC_WAR_RESET = 3130,     // UINT32 WarId                                                           (6B)
+	PT_SC_PARTY_INFO = 3131,    // char Code[6], UINT32 LeaderId, BYTE Count, {UINT32 Id, WCHAR Name[12], WORD Hp, BYTE Alive}[n] (13+31n)
+	PT_SC_PARTY_POS = 3132,     // BYTE Count, {UINT32 Id, float X,Z, WORD Hp, UINT32 RespawnAtMs}[n]     (3+18n)
+	PT_SC_PARTY_INVITE = 3133,  // UINT32 InviterId, WCHAR InviterName[12]                                (30B)
+	PT_SC_PARTY_RESULT = 3134,  // BYTE Code                                                              (3B)
+	PT_SC_SPECTATE = 3135,      // UINT32 TargetId                                                        (6B)
+	PT_SC_TEAM_COUNT = 3136,    // WORD TotalL, WORD TotalR                                               (6B)
+	PT_SC_WAR_POINTS = 3137,    // BYTE Kind(1 깃발, 2 부활 거점), BYTE Start, BYTE Count, {BYTE Region, float X,Z}[n] (5+9n)
 };
 
 // 고정 길이 페이로드 크기 (Type 포함). 수신 검증에 사용
-const int LEN_CS_ENTER_GAME = 30;
+const int LEN_CS_ENTER_GAME = 54;      // v8
 const int LEN_CS_MOVE = 24;
 const int LEN_CS_FIRE = 29;
 const int LEN_CS_HIT_REPORT_HEAD = 3;
@@ -69,6 +92,16 @@ const int LEN_CS_SWITCH_WEAPON = 3;
 const int LEN_CS_USE_BANDAGE = 2;
 const int LEN_CS_OPEN_CONTAINER = 6;
 const int LEN_CS_TAKE_ITEM = 7;
+const int LEN_CS_CAPTURE = 4;
+const int LEN_CS_RESPAWN_SELECT = 3;
+const int LEN_CS_SPECTATE = 6;
+const int LEN_CS_PARTY_CREATE = 2;
+const int LEN_CS_PARTY_INVITE = 6;
+const int LEN_CS_PARTY_INVITE_REPLY = 7;
+const int LEN_CS_PARTY_LEAVE = 2;
+const int LEN_CS_PARTY_KICK = 6;
+const int DUMMY_TOKEN_LEN = 16;
+const int PARTY_CODE_LEN = 6;
 
 // 목록형 패킷의 패킷당 최대 항목 수 (512B 한도)
 const int MAX_CREATE_PER_PACKET = 9;    // 3 + 54*9 = 489
@@ -79,7 +112,11 @@ const int MAX_CONTAINER_DELETE_PER_PACKET = 127;
 const int MAX_COVER_STATE_PER_PACKET = 56;          // 3 + 9*56 = 507
 const uint32_t HIT_TARGET_COVER = 0x80000000u;      // CS_HIT_REPORT TargetID 최상위 비트 = 파괴 가능 엄폐물
 const uint8_t CREATE_FLAG_SPAWN = 0x01;             // SC_CREATE_CHARACTERS Flags: 방금 스폰
-const int LEN_SC_ENTER_GAME = 65;      // v4 (MapHash, SprintMultiplier 포함)
+const uint8_t CREATE_FLAG_TEAM_R = 0x02;            // SC_CREATE_CHARACTERS Flags: 진영 (0 L, 1 R) (v8)
+const int LEN_SC_ENTER_GAME = 66;      // v8 (Team 포함)
+const int MAX_CAPTURE_STATE_PER_PACKET = 42;        // 3 + 12*42 = 507
+const int MAX_WAR_POINTS_PER_PACKET = 56;           // 5 + 9*56 = 509
+const uint8_t SPAWN_POINT_BASE = 255;               // CS_RESPAWN_SELECT / SC_RESPAWN: 본진 거점 자동 선택
 const int LEN_SC_PLAYER_COUNT = 6;
 
 enum en_ENTER_RESULT : uint8_t
@@ -88,6 +125,10 @@ enum en_ENTER_RESULT : uint8_t
 	ENTER_SERVER_FULL = 1,
 	ENTER_VERSION_MISMATCH = 2,
 	ENTER_INVALID_NAME = 3,
+	ENTER_TEAM_LOCKED = 4,
+	ENTER_PARTY_NOT_FOUND = 5,
+	ENTER_PARTY_FULL = 6,
+	ENTER_BAD_TOKEN = 7,
 };
 
 enum en_KICK_REASON : uint8_t
@@ -117,3 +158,28 @@ enum en_CONTAINER_TYPE : uint8_t
 	CONTAINER_BAG = 1,
 	CONTAINER_AIRDROP = 2,
 };
+
+// v8 파티 모드 (CS_ENTER_GAME.PartyMode)
+enum en_PARTY_MODE : uint8_t
+{
+	PARTY_MODE_SOLO = 0,
+	PARTY_MODE_CREATE = 1,
+	PARTY_MODE_JOIN = 2,
+};
+
+// v8 SC_PARTY_RESULT.Code
+enum en_PARTY_RESULT : uint8_t
+{
+	PARTY_RES_OK = 0,
+	PARTY_RES_NO_TARGET = 1,
+	PARTY_RES_TARGET_HAS_PARTY = 2,
+	PARTY_RES_FULL = 3,
+	PARTY_RES_NO_PERMISSION = 4,
+	PARTY_RES_DECLINED = 5,
+	PARTY_RES_TIMEOUT = 6,
+	PARTY_RES_KICKED = 7,
+};
+
+// v8 SC_CAPTURE_STATE.Flags
+const uint8_t CAPTURE_FLAG_ISOLATED = 0x01;
+const uint8_t CAPTURE_FLAG_SPAWN_BLOCKED = 0x02;

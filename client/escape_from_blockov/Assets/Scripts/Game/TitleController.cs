@@ -12,8 +12,11 @@ namespace Blockov.Game
     {
         public const string ArenaScene = "TestArena";
         const string PrefName = "blockov.name";
+        const string PrefTeam = "blockov.team";
 
         string _name = "";
+        byte _team;
+        string _code = "";
         bool _loading;
         float _connectStart;
 
@@ -21,6 +24,8 @@ namespace Blockov.Game
         {
             try { _name = PlayerPrefs.GetString(PrefName, ""); } catch { _name = ""; }
             if (string.IsNullOrEmpty(_name)) _name = GameSession.RequestedName ?? "";
+            try { _team = (byte)Mathf.Clamp(PlayerPrefs.GetInt(PrefTeam, 0), 0, 1); } catch { _team = 0; }
+            _code = GameSession.RequestedPartyMode == PartyMode.Join ? GameSession.RequestedPartyCode ?? "" : "";
 
             var net = NetworkManager.Instance;
             if (net != null)
@@ -47,21 +52,31 @@ namespace Blockov.Game
             WebTextInput.Poll();
 #if ENABLE_INPUT_SYSTEM
             var kb = UnityEngine.InputSystem.Keyboard.current;
-            if (kb != null && kb.enterKey.wasPressedThisFrame && !WebTextInput.IsOpen) StartGame();
+            if (kb != null && kb.enterKey.wasPressedThisFrame && !WebTextInput.IsOpen) StartGame(PartyMode.Solo);
 #endif
         }
 
-        void StartGame()
+        // v8: 혼자 / 파티 만들고 / 코드로 파티 참가 (game-spec 18.9). 참가는 파티의 진영으로 들어간다
+        void StartGame(PartyMode mode)
         {
             var net = NetworkManager.Instance;
             if (net == null || _loading || net.CurrentState != NetworkManager.State.Disconnected) return;
             _name = (_name ?? "").Trim();
             if (_name.Length > NetConst.NameLength) _name = _name.Substring(0, NetConst.NameLength);
-            try { PlayerPrefs.SetString(PrefName, _name); PlayerPrefs.Save(); } catch { }
+            _code = (_code ?? "").Trim().ToUpperInvariant();
+            if (mode == PartyMode.Join && _code.Length != NetConst.PartyCodeLength)
+            {
+                GameSession.TitleMessage = "파티 코드 6자를 입력하세요.";
+                return;
+            }
+            try { PlayerPrefs.SetString(PrefName, _name); PlayerPrefs.SetInt(PrefTeam, _team); PlayerPrefs.Save(); } catch { }
             GameSession.RequestedName = _name;
+            GameSession.RequestedTeam = _team;
+            GameSession.RequestedPartyMode = mode;
+            GameSession.RequestedPartyCode = mode == PartyMode.Join ? _code : "";
             GameSession.TitleMessage = null;
             _connectStart = Time.unscaledTime;
-            net.Connect(_name);
+            net.Connect(_name, _team, mode, GameSession.RequestedPartyCode);
         }
 
         void OnEnterGame(PacketReader r, EnterResult result)
@@ -73,6 +88,9 @@ namespace Blockov.Game
                     EnterResult.ServerFull => "서버가 가득 찼습니다. 잠시 후 다시 시도해 주세요.",
                     EnterResult.VersionMismatch => "클라이언트 버전이 서버와 다릅니다. 페이지를 새로고침해 주세요.",
                     EnterResult.InvalidName => "사용할 수 없는 이름입니다.",
+                    EnterResult.TeamLocked => $"{GameSession.TeamName(GameSession.RequestedTeam)} 진영이 가득 찼습니다. 잠시 후 다시 시도하거나 {GameSession.TeamName((byte)(1 - GameSession.RequestedTeam))} 진영으로 입장하세요.",
+                    EnterResult.PartyNotFound => "파티 코드를 찾을 수 없습니다.",
+                    EnterResult.PartyFull => "파티가 가득 찼습니다 (최대 4명).",
                     _ => "입장 실패: " + result,
                 };
                 return;
@@ -103,8 +121,8 @@ namespace Blockov.Game
             var titleStyle = new GUIStyle(UiKit.Title) { fontSize = Mathf.Min(UiKit.Title.fontSize, Mathf.RoundToInt(w / 14f)) };
             UiKit.ShadowLabel(new Rect(0, y, w, UiKit.Px(80)), "ESCAPE FROM BLOCKOV", titleStyle, new Color(0.95f, 0.8f, 0.3f));
             y += UiKit.Px(90);
-            GUI.Label(new Rect(0, y, w, UiKit.Px(30)), "2.5D PvP 슈팅 · 처치하고 점수를 빼앗아 상위 3위에 오르세요", UiKit.LabelCenter);
-            y += UiKit.Px(80);
+            GUI.Label(new Rect(0, y, w, UiKit.Px(30)), "2.5D 100 대 100 진영전 · 깃발을 점령해 상대 본진까지 밀어내세요", UiKit.LabelCenter);
+            y += UiKit.Px(60);
 
             var net = NetworkManager.Instance;
             bool busy = _loading || (net != null && net.CurrentState != NetworkManager.State.Disconnected);
@@ -128,12 +146,42 @@ namespace Blockov.Game
                 GUI.SetNextControlName("name");
                 _name = GUI.TextField(fieldRect, _name ?? "", NetConst.NameLength, UiKit.Field);
             }
-            y += fh + UiKit.Px(16);
+            y += fh + UiKit.Px(14);
 
-            if (GUI.Button(new Rect(cx - fw / 2, y, fw, UiKit.Px(56)), busy ? "접속 중..." : "시작", UiKit.Button))
-                StartGame();
+            // 진영 선택 (18.10)
+            GUI.Label(new Rect(cx - fw / 2, y, fw, UiKit.Px(28)), "진영", UiKit.Label);
+            y += UiKit.Px(30);
+            float half = (fw - UiKit.Px(10)) / 2;
+            for (byte t = 0; t < 2; t++)
+            {
+                var tr = new Rect(cx - fw / 2 + t * (half + UiKit.Px(10)), y, half, UiKit.Px(46));
+                var c = GameSession.TeamColor(t);
+                UiKit.Rect(tr, _team == t ? new Color(c.r, c.g, c.b, 0.85f) : new Color(c.r * 0.35f, c.g * 0.35f, c.b * 0.35f, 0.9f));
+                if (GUI.Button(tr, $"{(_team == t ? "▶ " : "")}{GameSession.TeamName(t)} ({(t == 0 ? "파랑" : "빨강")})", UiKit.Sized(UiKit.Button, 18))) _team = t;
+            }
+            y += UiKit.Px(58);
+
+            if (GUI.Button(new Rect(cx - fw / 2, y, half, UiKit.Px(54)), busy ? "접속 중..." : "혼자 시작", UiKit.Button))
+                StartGame(PartyMode.Solo);
+            if (GUI.Button(new Rect(cx - fw / 2 + half + UiKit.Px(10), y, half, UiKit.Px(54)), busy ? "접속 중..." : "파티 만들고 시작", UiKit.Sized(UiKit.Button, 18)))
+                StartGame(PartyMode.Create);
+            y += UiKit.Px(66);
+
+            // 파티 코드로 참가 (파티의 진영으로 들어간다)
+            var codeRect = new Rect(cx - fw / 2, y, half, UiKit.Px(48));
+            if (WebTextInput.Supported)
+            {
+                if (GUI.Button(codeRect, string.IsNullOrEmpty(_code) ? "<color=#888888>파티 코드 입력</color>" : _code, new GUIStyle(UiKit.Field) { richText = true }) && !WebTextInput.IsOpen)
+                    WebTextInput.Open("파티 코드 (6자)", _code, NetConst.PartyCodeLength, v => { if (v != null) _code = v.Trim().ToUpperInvariant(); });
+            }
+            else
+            {
+                _code = GUI.TextField(codeRect, _code ?? "", NetConst.PartyCodeLength, UiKit.Field).ToUpperInvariant();
+            }
+            if (GUI.Button(new Rect(cx - fw / 2 + half + UiKit.Px(10), y, half, UiKit.Px(48)), "파티 참가", UiKit.Sized(UiKit.Button, 18)))
+                StartGame(PartyMode.Join);
             GUI.enabled = true;
-            y += UiKit.Px(76);
+            y += UiKit.Px(66);
 
             string status = null;
             if (net == null) status = "<color=#ff6b6b>NetworkManager가 없습니다 (Title 씬 구성 확인)</color>";

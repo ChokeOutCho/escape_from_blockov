@@ -4,7 +4,7 @@
 // - 바이트를 해석하지 않고 그대로 중계 (클라 -> 서버: WS 메시지 페이로드 그대로, 서버 -> 클라: TCP 청크 = WS 메시지 1개)
 // - 텍스트 프레임 거부, 메시지 최대 크기 제한, IP당 동시 연결 수 제한, Origin 화이트리스트(옵션), ping/pong/close 처리
 //
-// 환경변수: GW_HOST(0.0.0.0, 127.0.0.1이면 이 PC에서만 접속 가능) GW_PORT(8080) GAME_HOST(127.0.0.1) GAME_PORT(10301) MAX_MSG(4096) MAX_PER_IP(3)
+// 환경변수: GW_HOST(0.0.0.0, 127.0.0.1이면 이 PC에서만 접속 가능) GW_PORT(8080) GAME_HOST(127.0.0.1) GAME_PORT(10301) MAX_MSG(4096) MAX_PER_IP(8, 파티·PC방 공유 IP 대비)
 //          ALLOWED_ORIGINS(쉼표 구분, 비우면 전부 허용) TRUST_XFF(1이면 X-Forwarded-For를 클라 IP로 사용: 앞단 프록시가 있을 때만)
 
 'use strict';
@@ -17,7 +17,7 @@ const GW_PORT = parseInt(process.env.GW_PORT || '8080', 10);
 const GAME_HOST = process.env.GAME_HOST || '127.0.0.1';
 const GAME_PORT = parseInt(process.env.GAME_PORT || '10301', 10);
 const MAX_MSG = parseInt(process.env.MAX_MSG || '4096', 10);
-const MAX_PER_IP = parseInt(process.env.MAX_PER_IP || '3', 10);
+const MAX_PER_IP = parseInt(process.env.MAX_PER_IP || '8', 10);
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
 const TRUST_XFF = process.env.TRUST_XFF === '1';
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';

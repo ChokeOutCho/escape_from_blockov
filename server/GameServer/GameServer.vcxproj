@@ -29,12 +29,15 @@
     <ClInclude Include="EntryContent.h" />
     <ClInclude Include="BattleContent.h" />
     <ClInclude Include="GameServer.h" />
+    <ClInclude Include="Territory.h" />
+    <ClInclude Include="PartyDirectory.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
     <ClCompile Include="GameServer.cpp" />
     <ClCompile Include="EntryContent.cpp" />
     <ClCompile Include="BattleContent.cpp" />
+    <ClCompile Include="BattleWar.cpp" />
     <ClCompile Include="GameData.cpp" />
     <ClCompile Include="ObstacleMap.cpp" />
     <ClCompile Include="..\ContentEchoServer\NetLib\NetLib_Server.cpp" />

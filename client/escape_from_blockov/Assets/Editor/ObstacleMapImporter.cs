@@ -88,6 +88,13 @@ namespace Blockov.EditorTools
             var sw = System.Diagnostics.Stopwatch.StartNew();
             byte[] cells = ReadBmp(bmpPath, out int imgW, out int imgH);
             uint hash = Fnv1a(cells);
+            // v8: 깃발(4)·부활 거점(8) 칸은 해시에만 쓰고 빈 칸으로 (위치는 서버가 SC_WAR_POINTS로 보낸다, game-spec 18.7)
+            int flagCells = 0, spawnCells = 0;
+            for (long i = 0; i < cells.LongLength; i++)
+            {
+                if (cells[i] == CellFlag) { cells[i] = ObstacleMap.Empty; flagCells++; }
+                else if (cells[i] == CellSpawn) { cells[i] = ObstacleMap.Empty; spawnCells++; }
+            }
             var coverOf = BuildCovers(cells, out var coverHp);
             var rects = MergeRects(cells, coverOf);
             long wallCells = 0, lowCells = 0, destCells = 0;
@@ -177,7 +184,7 @@ namespace Blockov.EditorTools
             EditorSceneManager.SaveScene(scene);
 
             return $"[ObstacleMap] {bmpPath} ({imgW}x{imgH}) → wall {wallCells}, low {lowCells}, destructible {destCells} cells ({coverHp.Count} covers), {rects.Count} rects, " +
-                   $"{meshes.Count} chunks, hash 0x{hash:X8}, {sw.ElapsedMilliseconds}ms";
+                   $"{meshes.Count} chunks, flag cells {flagCells}, spawn cells {spawnCells}, hash 0x{hash:X8}, {sw.ElapsedMilliseconds}ms";
         }
 
         static Scene EnsureArenaOpen()
@@ -205,6 +212,8 @@ namespace Blockov.EditorTools
         // BMP (서버 ObstacleMap::LoadBmp와 동일 규칙)
         ////////////////////////////////////////////////////////////////////
         /// <summary>셀 값: Empty 0, Low 1, Wall 2, Dest 3 + level*16 (level 1~10, 체력 = level*10)</summary>
+        public const byte CellFlag = 4, CellSpawn = 8;     // v8 진영전 마커 (해시 값, 종류는 빈 칸)
+
         public static byte Classify(byte r, byte g, byte b)
         {
             if (r >= 150 && g <= 100 && b <= 100)
@@ -212,6 +221,8 @@ namespace Blockov.EditorTools
                 int level = 1 + (r - 150) * 9 / 105;
                 return (byte)(ObstacleMap.Dest + level * 16);
             }
+            if (b >= 150 && r <= 100 && g <= 100) return CellFlag;      // 파랑 = 깃발
+            if (g >= 150 && r <= 100 && b <= 100) return CellSpawn;     // 초록 = 부활 거점
             int lum = (299 * r + 587 * g + 114 * b) / 1000;
             if (lum < 64) return ObstacleMap.Wall;
             if (lum < 224) return ObstacleMap.Low;

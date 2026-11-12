@@ -12,7 +12,33 @@
 class SectorMap
 {
 public:
-	SectorMap() : m_cells(MapConst::SectorCount * MapConst::SectorCount) {}
+	SectorMap() : m_cells(MapConst::SectorCount * MapConst::SectorCount), m_obs(MapConst::SectorCount * MapConst::SectorCount) {}
+
+	// 관전자 (v8, game-spec 18.4): 사망 중인 플레이어. 방송은 받지만 시야 조회(ForEachInView) 대상은 아니다
+	void AddObserver(GamePlayer* p, int sx, int sy)
+	{
+		p->obsX = sx;
+		p->obsY = sy;
+		m_obs[Index(sx, sy)].push_back(p);
+	}
+	void RemoveObserver(GamePlayer* p)
+	{
+		if (p->obsX < 0) return;
+		auto& v = m_obs[Index(p->obsX, p->obsY)];
+		auto it = std::find(v.begin(), v.end(), p);
+		if (it != v.end()) { *it = v.back(); v.pop_back(); }
+		p->obsX = p->obsY = -1;
+	}
+	template <typename Fn>
+	void ForEachObserverInView(int cx, int cy, int r, Fn fn) const
+	{
+		for (int y = cy - r; y <= cy + r; y++)
+			for (int x = cx - r; x <= cx + r; x++)
+			{
+				if (!InRange(x, y)) continue;
+				for (GamePlayer* p : m_obs[Index(x, y)]) fn(p);
+			}
+	}
 
 	void Add(GamePlayer* p, int sx, int sy)
 	{
@@ -63,4 +89,5 @@ public:
 private:
 	static int Index(int sx, int sy) { return sy * MapConst::SectorCount + sx; }
 	std::vector<std::vector<GamePlayer*>> m_cells;
+	std::vector<std::vector<GamePlayer*>> m_obs;
 };

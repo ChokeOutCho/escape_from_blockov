@@ -18,6 +18,7 @@
     <ClInclude Include="EventLog.h" />
     <ClInclude Include="..\GameServer\GameProtocol.h" />
     <ClInclude Include="..\GameServer\ObstacleMap.h" />
+    <ClInclude Include="..\GameServer\Territory.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />

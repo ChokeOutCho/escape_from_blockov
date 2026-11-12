@@ -44,15 +44,38 @@ BattleContent::~BattleContent()
 	for (auto& kv : m_players) delete kv.second;
 }
 
-bool BattleContent::TryReserve()
+BattleContent::ReserveResult BattleContent::TryReserve(uint8_t team, bool isDummy)
 {
+	team = team ? 1 : 0;
 	int prev = m_reserved.fetch_add(1);
 	if (prev >= m_cfg.roomCapacity)
 	{
 		m_reserved.fetch_sub(1);
-		return false;
+		return RESERVE_ROOM_FULL;
 	}
-	return true;
+	// 진영 한도 (18.10): 전체 team_hard_max, 사람은 team_human_max
+	if (m_teamReserved[team].fetch_add(1) >= m_cfg.teamHardMax)
+	{
+		m_teamReserved[team].fetch_sub(1);
+		m_reserved.fetch_sub(1);
+		return RESERVE_TEAM_LOCKED;
+	}
+	if (!isDummy && m_teamHumanReserved[team].fetch_add(1) >= m_cfg.teamHumanMax)
+	{
+		m_teamHumanReserved[team].fetch_sub(1);
+		m_teamReserved[team].fetch_sub(1);
+		m_reserved.fetch_sub(1);
+		return RESERVE_TEAM_LOCKED;
+	}
+	return RESERVE_OK;
+}
+
+void BattleContent::Unreserve(uint8_t team, bool isDummy)
+{
+	team = team ? 1 : 0;
+	m_reserved.fetch_sub(1);
+	m_teamReserved[team].fetch_sub(1);
+	if (!isDummy) m_teamHumanReserved[team].fetch_sub(1);
 }
 
 void BattleContent::OnBegin()
@@ -63,7 +86,9 @@ void BattleContent::OnBegin()
 	m_lastCoverCheck = m_lastUpdateTime;
 	m_airdropActive = false;    // 빈 방에 첫 플레이어가 들어오면 시작 (6.4)
 	m_forecastActive = false;
-	GameLog("[room %d] begin (tick %dms, capacity %d)", m_roomNo, m_cfg.battleTickMs, m_cfg.roomCapacity);
+	ResetTerritory(m_lastUpdateTime);
+	GameLog("[room %d] begin (tick %dms, capacity %d, team %d/%d human/%d hard)", m_roomNo, m_cfg.battleTickMs, m_cfg.roomCapacity,
+		m_cfg.teamCapacity, m_cfg.teamHumanMax, m_cfg.teamHardMax);
 }
 
 ////////////////////////////////////////////////////////////////////////
@@ -76,7 +101,8 @@ void BattleContent::OnEnter(unsigned long long sessionHandle, void* completionKe
 	if (p == nullptr || p->sessionHandle != sessionHandle)
 	{
 		// 비정상. 예약은 EntryContent가 잡아둔 것이므로 여기서 해제
-		m_reserved.fetch_sub(1);
+		if (p) Unreserve(p->team, p->isDummy);
+		else m_reserved.fetch_sub(1);
 		m_server->Disconnect(sessionHandle);
 		return;
 	}
@@ -101,7 +127,10 @@ void BattleContent::OnEnter(unsigned long long sessionHandle, void* completionKe
 	CancelBandage(p);
 	p->lastMovedTime = now;
 	p->openContainerId = 0;
-	ChooseSpawn(p->x, p->z);
+	p->captureRegion = -1;
+	p->spawnPointId = SPAWN_POINT_BASE;
+	uint8_t spawnId = SPAWN_POINT_BASE;
+	ChooseSpawnFor(p, now, true, p->x, p->z, spawnId);    // 입장 = 본진 거점 (18.4)
 	p->vx = p->vz = 0;
 	p->aim = 0;
 	p->RecordHistory(now);
@@ -109,8 +138,18 @@ void BattleContent::OnEnter(unsigned long long sessionHandle, void* completionKe
 	m_players[sessionHandle] = p;
 	m_byId[p->playerId] = p;
 	m_playerCount.store((int)m_players.size());
+	m_teamCount[p->team]++;
 	s_online.fetch_add(1);
 	m_sectors.Add(p, MapConst::ToSector(p->x), MapConst::ToSector(p->z));
+
+	// 파티 (18.9): EntryContent가 디렉터리 자리를 예약해 두었으면 확정
+	if (p->pendingPartyId)
+	{
+		uint32_t pid = p->pendingPartyId;
+		p->pendingPartyId = 0;
+		PartyDirectory::Instance().Confirm(pid);
+		JoinRoomParty(p, pid);
+	}
 
 	SendEnterSequence(p);
 
@@ -124,15 +163,10 @@ void BattleContent::OnEnter(unsigned long long sessionHandle, void* completionKe
 	}
 
 	// 주변에 신규 1명 알림 (스폰 플래그 → 스폰 이펙트)
-	std::vector<GamePlayer*> view;
-	CollectView(p, p, view);
-	if (!view.empty())
-	{
-		std::vector<unsigned long long> hs;
-		Handles(view, hs);
-		Packet* pkt = BuildCreateOne(p, CREATE_FLAG_SPAWN);
-		Multicast(hs, pkt);
-	}
+	std::vector<unsigned long long> hs;
+	CollectRecipients(p->sectorX, p->sectorY, p, hs);
+	if (!hs.empty()) Multicast(hs, BuildCreateOne(p, CREATE_FLAG_SPAWN));
+	if (p->partyId) { RoomParty* party = FindParty(p->partyId); if (party) SendPartyInfo(*party); }
 }
 
 void BattleContent::SendEnterSequence(GamePlayer* p)
@@ -152,6 +186,7 @@ void BattleContent::SendEnterSequence(GamePlayer* p)
 	WName(pkt, p->name, NAME_LEN);
 	W32(pkt, m_obstacles.Hash());
 	WF(pkt, m_cfg.sprintMultiplier);
+	W8(pkt, p->team);       // v8
 	SendTo(p, pkt);
 
 	// 1-1) PT_SC_PLAYER_COUNT (현재 서버 전체 인원, 이후 변경은 UpdateOnlineCount가 방송)
@@ -159,6 +194,8 @@ void BattleContent::SendEnterSequence(GamePlayer* p)
 	W16(cnt, PT_SC_PLAYER_COUNT);
 	W32(cnt, (uint32_t)s_online.load());
 	SendTo(p, cnt);
+	std::vector<unsigned long long> self{ p->sessionHandle };
+	SendTeamCount(self);     // v8
 
 	// 2) PT_SC_WEAPON_DEFS (16개 단위)
 	const auto& defs = m_weapons.All();
@@ -182,6 +219,19 @@ void BattleContent::SendEnterSequence(GamePlayer* p)
 	// 2-1) PT_SC_INVENTORY
 	SendInventory(p);
 
+	// 2-2) v8: PT_SC_TERRITORY, PT_SC_WAR_POINTS(깃발·부활 거점), PT_SC_CAPTURE_STATE(기본값이 아닌 구역)
+	SendTerritory(self);
+	SendWarPoints(p);
+	{
+		std::vector<int> regs;
+		for (int r = 0; r < War::REGIONS; r++)
+		{
+			const CaptureSent& c = m_capSent[r];
+			if (c.progress || c.holders || c.flags || c.iso || c.unblock) regs.push_back(r);
+		}
+		SendCaptureStates(self, regs);
+	}
+
 	// 3) PT_SC_CREATE_CHARACTERS (시야 내 기존 플레이어)
 	std::vector<GamePlayer*> view;
 	CollectView(p, p, view);
@@ -191,7 +241,6 @@ void BattleContent::SendEnterSequence(GamePlayer* p)
 	std::vector<uint32_t> bags;
 	CollectBagsInView(p->sectorX, p->sectorY, bags);
 	SendContainerCreate(p, bags);
-	std::vector<unsigned long long> self{ p->sessionHandle };
 	for (auto& kv : m_containers)
 		if (kv.second.type == CONTAINER_AIRDROP) SendAirdrop(self, kv.second, false);
 	// 3-2) PT_SC_AIRDROP_FORECAST (예고 중이면), PT_SC_COVER_STATE (파괴된 엄폐물 전부)
@@ -206,67 +255,29 @@ void BattleContent::SendEnterSequence(GamePlayer* p)
 	Multicast(me, rk);
 }
 
-void BattleContent::ChooseSpawn(float& outX, float& outZ)
+void BattleContent::ChooseTestSpawn(float& outX, float& outZ)
 {
 	// 테스트 모드: 지정 섹터(기본 0,0) 안 무작위 위치
-	if (m_cfg.testMode)
-	{
-		const float S = (float)MapConst::SectorSize;
-		int sx = std::clamp(m_cfg.testSpawnSectorX, 0, MapConst::SectorCount - 1);
-		int sy = std::clamp(m_cfg.testSpawnSectorY, 0, MapConst::SectorCount - 1);
-		const float margin = m_cfg.characterRadius + 4.0f;
-		if (m_cfg.testSpawnRadius >= 0)
-		{
-			// 섹터 중심에서 반경 test_spawn_radius 안 (0 = 정확히 중심)
-			std::uniform_real_distribution<float> ang(0, 2 * PI), rad(0.0f, (float)m_cfg.testSpawnRadius);
-			float a = ang(m_rng), d = m_cfg.testSpawnRadius > 0 ? sqrtf(rad(m_rng) / m_cfg.testSpawnRadius) * m_cfg.testSpawnRadius : 0.0f;
-			outX = Clampf((sx + 0.5f) * S + cosf(a) * d, MapConst::MinPos, MapConst::MaxPos);
-			outZ = Clampf((sy + 0.5f) * S + sinf(a) * d, MapConst::MinPos, MapConst::MaxPos);
-		}
-		else
-		{
-			std::uniform_real_distribution<float> ux(sx * S + margin, (sx + 1) * S - margin), uz(sy * S + margin, (sy + 1) * S - margin);
-			outX = Clampf(ux(m_rng), MapConst::MinPos, MapConst::MaxPos);
-			outZ = Clampf(uz(m_rng), MapConst::MinPos, MapConst::MaxPos);
-		}
-		if (!m_obstacles.FindFree(outX, outZ, m_cfg.characterRadius + 0.5f, 48.0f))
-			GameLog("[room %d] no free test spawn position near (%.1f, %.1f)", m_roomNo, outX, outZ);
-		return;
-	}
-
-	// 900개 섹터마다 주변 3x3의 살아있는 인원 → 가장 적은 섹터들 중 무작위 → 그 섹터 안 무작위 위치 (game-spec 3장)
-	const int N = MapConst::SectorCount;
-	const int r = m_cfg.viewSectorRadius;
-	std::vector<int> alive(N * N, 0);
-	for (int y = 0; y < N; y++)
-		for (int x = 0; x < N; x++)
-		{
-			int n = 0;
-			for (GamePlayer* q : m_sectors.Cell(x, y)) if (q->IsAlive() && !q->disconnecting) n++;
-			alive[y * N + x] = n;
-		}
-	int best = 1 << 30;
-	std::vector<int> cands;
-	for (int cy = 0; cy < N; cy++)
-		for (int cx = 0; cx < N; cx++)
-		{
-			int sum = 0;
-			for (int y = cy - r; y <= cy + r; y++)
-				for (int x = cx - r; x <= cx + r; x++)
-					if (SectorMap::InRange(x, y)) sum += alive[y * N + x];
-			if (sum < best) { best = sum; cands.clear(); }
-			if (sum == best) cands.push_back(cy * N + cx);
-		}
-	int pick = cands[std::uniform_int_distribution<int>(0, (int)cands.size() - 1)(m_rng)];
-	int sx = pick % N, sy = pick / N;
 	const float S = (float)MapConst::SectorSize;
-	const float margin = 4.0f;
-	std::uniform_real_distribution<float> ux(sx * S + margin, (sx + 1) * S - margin), uz(sy * S + margin, (sy + 1) * S - margin);
-	outX = Clampf(ux(m_rng), MapConst::MinPos, MapConst::MaxPos);
-	outZ = Clampf(uz(m_rng), MapConst::MinPos, MapConst::MaxPos);
-	// 엄폐물 위라면 가까운 빈 곳으로
+	int sx = std::clamp(m_cfg.testSpawnSectorX, 0, MapConst::SectorCount - 1);
+	int sy = std::clamp(m_cfg.testSpawnSectorY, 0, MapConst::SectorCount - 1);
+	const float margin = m_cfg.characterRadius + 4.0f;
+	if (m_cfg.testSpawnRadius >= 0)
+	{
+		// 섹터 중심에서 반경 test_spawn_radius 안 (0 = 정확히 중심)
+		std::uniform_real_distribution<float> ang(0, 2 * PI), rad(0.0f, (float)m_cfg.testSpawnRadius);
+		float a = ang(m_rng), d = m_cfg.testSpawnRadius > 0 ? sqrtf(rad(m_rng) / m_cfg.testSpawnRadius) * m_cfg.testSpawnRadius : 0.0f;
+		outX = Clampf((sx + 0.5f) * S + cosf(a) * d, MapConst::MinPos, MapConst::MaxPos);
+		outZ = Clampf((sy + 0.5f) * S + sinf(a) * d, MapConst::MinPos, MapConst::MaxPos);
+	}
+	else
+	{
+		std::uniform_real_distribution<float> ux(sx * S + margin, (sx + 1) * S - margin), uz(sy * S + margin, (sy + 1) * S - margin);
+		outX = Clampf(ux(m_rng), MapConst::MinPos, MapConst::MaxPos);
+		outZ = Clampf(uz(m_rng), MapConst::MinPos, MapConst::MaxPos);
+	}
 	if (!m_obstacles.FindFree(outX, outZ, m_cfg.characterRadius + 0.5f, 48.0f))
-		GameLog("[room %d] no free spawn position near (%.1f, %.1f)", m_roomNo, outX, outZ);
+		GameLog("[room %d] no free test spawn position near (%.1f, %.1f)", m_roomNo, outX, outZ);
 }
 
 ////////////////////////////////////////////////////////////////////////
@@ -304,40 +315,63 @@ void BattleContent::OnRecv(unsigned long long sessionHandle, char* payload, int 
 		break;
 	}
 
-	// 이하 게임 입력: 사망/끊기 예약 상태면 무시
-	if (!p->IsAlive() || p->disconnecting) return;
+	// 길이 검사 (18.12: 알 수 없는 타입·길이 불일치는 상태와 관계없이 킥)
+	int expect = ExpectedLen(type);
+	if (expect == -2) { Kick(p, KICK_INVALID_PACKET, now); return; }
+	if (expect >= 0 && payloadLen != expect) { Kick(p, KICK_INVALID_PACKET, now); return; }
+	if (p->disconnecting) return;
+
+	// 상태와 관계없이 받는 패킷 (사망 중 포함): 부활 거점 선택, 관전, 파티
+	switch (type)
+	{
+	case PT_CS_RESPAWN_SELECT:
+	{
+		uint8_t id = r.U8();
+		p->spawnPointId = (id < m_obstacles.SpawnPoints().size()) ? id : SPAWN_POINT_BASE;
+		return;
+	}
+	case PT_CS_SPECTATE: HandleSpectate(p, r.U32()); return;
+	case PT_CS_PARTY_CREATE: HandlePartyCreate(p, now); return;
+	case PT_CS_PARTY_INVITE: HandlePartyInvite(p, r.U32(), now); return;
+	case PT_CS_PARTY_INVITE_REPLY: { uint32_t inviter = r.U32(); HandlePartyReply(p, inviter, r.U8(), now); return; }
+	case PT_CS_PARTY_LEAVE: HandlePartyLeave(p, now); return;
+	case PT_CS_PARTY_KICK: HandlePartyKick(p, r.U32(), now); return;
+	default: break;
+	}
+
+	// 이하 게임 입력: 사망 중이면 위반으로 세지 않고 무시 (죽는 순간 오던 이동·사격 등, 18.12)
+	if (!p->IsAlive()) return;
 
 	switch (type)
 	{
 	case PT_CS_MOVE:
-		if (payloadLen != LEN_CS_MOVE) { Kick(p, KICK_INVALID_PACKET, now); return; }
 		HandleMove(p, r, now);
 		break;
 	case PT_CS_FIRE:
-		if (payloadLen != LEN_CS_FIRE) { Kick(p, KICK_INVALID_PACKET, now); return; }
 		HandleFire(p, r, now);
 		break;
 	case PT_CS_ROLL:
-		if (payloadLen != LEN_CS_ROLL) { Kick(p, KICK_INVALID_PACKET, now); return; }
 		HandleRoll(p, r, now);
 		break;
 	case PT_CS_SWITCH_WEAPON:
-		if (payloadLen != LEN_CS_SWITCH_WEAPON) { Kick(p, KICK_INVALID_PACKET, now); return; }
 		HandleSwitch(p, r.U8(), now);
 		break;
 	case PT_CS_USE_BANDAGE:
-		if (payloadLen != LEN_CS_USE_BANDAGE) { Kick(p, KICK_INVALID_PACKET, now); return; }
 		HandleBandage(p, now);
 		break;
 	case PT_CS_OPEN_CONTAINER:
-		if (payloadLen != LEN_CS_OPEN_CONTAINER) { Kick(p, KICK_INVALID_PACKET, now); return; }
 		HandleOpen(p, r.U32(), now);
 		break;
 	case PT_CS_TAKE_ITEM:
 	{
-		if (payloadLen != LEN_CS_TAKE_ITEM) { Kick(p, KICK_INVALID_PACKET, now); return; }
 		uint32_t id = r.U32();
 		HandleTake(p, id, r.U8(), now);
+		break;
+	}
+	case PT_CS_CAPTURE:
+	{
+		uint8_t begin = r.U8();
+		HandleCapture(p, begin, r.U8(), now);
 		break;
 	}
 	case PT_CS_HIT_REPORT:
@@ -355,6 +389,30 @@ void BattleContent::OnRecv(unsigned long long sessionHandle, char* payload, int 
 	default:
 		Kick(p, KICK_INVALID_PACKET, now);
 		break;
+	}
+}
+
+int BattleContent::ExpectedLen(uint16_t type)
+{
+	switch (type)
+	{
+	case PT_CS_MOVE: return LEN_CS_MOVE;
+	case PT_CS_FIRE: return LEN_CS_FIRE;
+	case PT_CS_HIT_REPORT: return -1;
+	case PT_CS_ROLL: return LEN_CS_ROLL;
+	case PT_CS_SWITCH_WEAPON: return LEN_CS_SWITCH_WEAPON;
+	case PT_CS_USE_BANDAGE: return LEN_CS_USE_BANDAGE;
+	case PT_CS_OPEN_CONTAINER: return LEN_CS_OPEN_CONTAINER;
+	case PT_CS_TAKE_ITEM: return LEN_CS_TAKE_ITEM;
+	case PT_CS_CAPTURE: return LEN_CS_CAPTURE;
+	case PT_CS_RESPAWN_SELECT: return LEN_CS_RESPAWN_SELECT;
+	case PT_CS_SPECTATE: return LEN_CS_SPECTATE;
+	case PT_CS_PARTY_CREATE: return LEN_CS_PARTY_CREATE;
+	case PT_CS_PARTY_INVITE: return LEN_CS_PARTY_INVITE;
+	case PT_CS_PARTY_INVITE_REPLY: return LEN_CS_PARTY_INVITE_REPLY;
+	case PT_CS_PARTY_LEAVE: return LEN_CS_PARTY_LEAVE;
+	case PT_CS_PARTY_KICK: return LEN_CS_PARTY_KICK;
+	default: return -2;
 	}
 }
 
@@ -429,6 +487,12 @@ void BattleContent::HandleMove(GamePlayer* p, PayloadReader& r, uint32_t now)
 	if (fabsf(tx - p->x) > 0.01f || fabsf(tz - p->z) > 0.01f || vx * vx + vz * vz > 0.01f)
 		p->lastMovedTime = now;
 	p->x = tx; p->z = tz;
+	// 점령 참여 중 시작 위치에서 0.3m 넘게 움직이면 해제 (18.3)
+	if (p->captureRegion >= 0)
+	{
+		float cdx = p->x - p->captureX, cdz = p->z - p->captureZ;
+		if (cdx * cdx + cdz * cdz > 0.3f * 0.3f) ReleaseCapture(p);
+	}
 	p->vx = clamped ? 0 : vx;
 	p->vz = clamped ? 0 : vz;
 	p->aim = NormalizeAngle(aim);
@@ -438,12 +502,10 @@ void BattleContent::HandleMove(GamePlayer* p, PayloadReader& r, uint32_t now)
 	if (nsx != p->sectorX || nsy != p->sectorY)
 		ChangeSector(p, nsx, nsy);
 
-	std::vector<GamePlayer*> view;
-	CollectView(p, p, view);
-	if (!view.empty())
+	std::vector<unsigned long long> hs;
+	CollectRecipients(p->sectorX, p->sectorY, p, hs);
+	if (!hs.empty())
 	{
-		std::vector<unsigned long long> hs;
-		Handles(view, hs);
 		Packet* pkt = Packet::Alloc();
 		W16(pkt, PT_SC_MOVE);
 		W32(pkt, p->playerId);
@@ -472,6 +534,8 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 
 	// 구르는 중 사격은 클라가 막는다. 패킷 뭉침을 감안해 명백히 이른 것만 조용히 버린다 (4.2)
 	if (p->rolling && TimeDiff(p->rollUntil, now) > 150) return;
+	// 전쟁 결과 표시 중에는 사격을 무시한다 (18.5)
+	if (InWarResult()) return;
 
 	const WeaponDef* w = m_weapons.Find(weaponId);
 	uint8_t viol = VIOL_NONE;
@@ -501,6 +565,7 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 	p->lastShotSeq = shotSeq;
 	dx /= len; dz /= len;
 	CancelBandage(p);
+	ReleaseCapture(p);
 
 	// 특수 무기 내구도 (5.4): 0이 되면 사라지고 권총으로 전환
 	if (p->equipped == SLOT_SPECIAL && w->durability > 0)
@@ -526,12 +591,10 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 	s.viewTime = viewTime;
 	s.recvTime = now;
 
-	std::vector<GamePlayer*> view;
-	CollectView(p, p, view);
-	if (!view.empty())
+	std::vector<unsigned long long> hs;
+	CollectRecipients(p->sectorX, p->sectorY, p, hs);
+	if (!hs.empty())
 	{
-		std::vector<unsigned long long> hs;
-		Handles(view, hs);
 		Packet* pkt = Packet::Alloc();
 		W16(pkt, PT_SC_FIRE);
 		W32(pkt, p->playerId);
@@ -545,6 +608,7 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 
 void BattleContent::HandleHitReport(GamePlayer* p, PayloadReader& r, int count, uint32_t now)
 {
+	if (InWarResult()) return;      // 결과 표시 중 피해 없음 (18.5)
 	for (int i = 0; i < count; i++)
 	{
 		uint32_t shotSeq = r.U32();
@@ -613,6 +677,7 @@ int BattleContent::ValidateHit(GamePlayer* shooter, uint32_t shotSeq, uint8_t pe
 	GamePlayer* t = FindById(targetId);
 	if (t == shooter) return VIOL_HIT_SELF;
 	if (t == nullptr || !t->IsAlive()) return HIT_IGNORE;
+	if (t->team == shooter->team) return HIT_IGNORE;      // 아군 사격 없음 (18.10)
 	if (!SectorMap::IsNear(shooter->sectorX, shooter->sectorY, t->sectorX, t->sectorY, m_cfg.viewSectorRadius)) return HIT_IGNORE;
 
 	// 5. 보고 시한 (지연·패킷 뭉침으로 늦을 수 있음 → 세지 않음)
@@ -782,10 +847,8 @@ void BattleContent::ApplyDamage(GamePlayer* shooter, GamePlayer* victim, uint32_
 {
 	victim->hp = (victim->hp > damage) ? (uint16_t)(victim->hp - damage) : 0;
 
-	std::vector<GamePlayer*> view;
-	CollectView(victim, nullptr, view);     // 피해자 3x3 (피해자·사수 포함)
 	std::vector<unsigned long long> hs;
-	Handles(view, hs);
+	CollectRecipients(victim->sectorX, victim->sectorY, nullptr, hs);     // 피해자 3x3 (피해자·사수·관전자 포함)
 	Packet* pkt = Packet::Alloc();
 	W16(pkt, PT_SC_DAMAGE);
 	W32(pkt, shooter->playerId);
@@ -801,17 +864,17 @@ void BattleContent::ApplyDamage(GamePlayer* shooter, GamePlayer* victim, uint32_
 
 void BattleContent::Kill(GamePlayer* victim, GamePlayer* killer, uint32_t now)
 {
-	// 1~2. 피해자 3x3에 사망 알림 후 섹터에서 제거
-	std::vector<GamePlayer*> view;
-	CollectView(victim, nullptr, view);
+	// 1~2. 피해자 3x3에 사망 알림 후 섹터에서 제거 → 사망한 섹터의 관전자로 (18.4)
 	std::vector<unsigned long long> hs;
-	Handles(view, hs);
+	CollectRecipients(victim->sectorX, victim->sectorY, nullptr, hs);
 	Packet* die = Packet::Alloc();
 	W16(die, PT_SC_PLAYER_DIE);
 	W32(die, victim->playerId);
 	W32(die, killer ? killer->playerId : 0);
 	Multicast(hs, die);
 
+	int dsx = victim->sectorX, dsy = victim->sectorY;
+	ReleaseCapture(victim);
 	m_sectors.Remove(victim);
 	CancelBandage(victim);
 	victim->openContainerId = 0;
@@ -819,31 +882,31 @@ void BattleContent::Kill(GamePlayer* victim, GamePlayer* killer, uint32_t now)
 	victim->state = PlayerState::Dead;
 	victim->deadTime = now;
 	victim->vx = victim->vz = 0;
+	victim->rolling = false;
+	victim->deathSx = dsx; victim->deathSy = dsy;
+	victim->spectateTarget = 0;
+	m_sectors.AddObserver(victim, dsx, dsy);
+	victim->respawnAt = now + (uint32_t)std::max(0, m_cfg.respawnMs);
 
-	// 3. 킬러 점수
+	// 3. 킬러 점수 (18.6)
 	if (killer)
 	{
-		killer->score += 1 + victim->score / 2;
 		killer->kills += 1;
-		killer->scoreReachedTick = now;
-		Packet* sc = Packet::NetAlloc();
-		W16(sc, PT_SC_SCORE);
-		W32(sc, killer->score);
-		W16(sc, (uint16_t)std::min<uint32_t>(killer->kills, 0xFFFF));
-		SendTo(killer, sc);
+		AddScore(killer, m_cfg.scoreKill, now);
 	}
 
-	// 4. 피해자 결과 → 3초 뒤 끊기
+	// 4. 피해자에게 사망 정보 (연결은 끊지 않는다)
 	Packet* res = Packet::NetAlloc();
-	W16(res, PT_SC_DEATH_RESULT);
+	W16(res, PT_SC_DEATH_INFO);
 	char16_t emptyName[NAME_LEN] = {};
+	W32(res, killer ? killer->playerId : 0);
 	WName(res, killer ? killer->name : emptyName, NAME_LEN);
-	W32(res, victim->score);
-	W32(res, victim->kills);
-	W32(res, (uint32_t)TimeDiff(now, victim->enterTime) / 1000);
+	W32(res, victim->respawnAt);
 	SendTo(victim, res);
 
-	ScheduleDisconnect(victim, now + (uint32_t)m_cfg.deathDisconnectMs);
+	// 5. 이 플레이어를 관전하던 파티원은 다른 대상으로
+	OnPlayerGone(victim);
+	if (victim->partyId) { RoomParty* party = FindParty(victim->partyId); if (party) SendPartyInfo(*party); }
 }
 
 void BattleContent::Kick(GamePlayer* p, uint8_t reason, uint32_t now)
@@ -910,8 +973,20 @@ void BattleContent::ChangeSector(GamePlayer* p, int nsx, int nsy)
 		if (q != p && !SectorMap::IsNear(q->sectorX, q->sectorY, osx, osy, r)) added.push_back(q);
 	});
 
+	// 관전자 diff: 관전자는 p를 보기만 한다
+	std::vector<unsigned long long> obsRemoved, obsAdded;
+	m_sectors.ForEachObserverInView(osx, osy, r, [&](GamePlayer* q) {
+		if (!SectorMap::IsNear(q->obsX, q->obsY, nsx, nsy, r)) obsRemoved.push_back(q->sessionHandle);
+	});
+	m_sectors.ForEachObserverInView(nsx, nsy, r, [&](GamePlayer* q) {
+		if (!SectorMap::IsNear(q->obsX, q->obsY, osx, osy, r)) obsAdded.push_back(q->sessionHandle);
+	});
+
 	m_sectors.Remove(p);
 	m_sectors.Add(p, nsx, nsy);
+
+	if (!obsRemoved.empty()) Multicast(obsRemoved, BuildDeleteOne(p));
+	if (!obsAdded.empty()) Multicast(obsAdded, BuildCreateOne(p));
 
 	// 가방 시야 diff (6.5)
 	{
@@ -940,22 +1015,19 @@ void BattleContent::ChangeSector(GamePlayer* p, int nsx, int nsy)
 		Handles(added, hs);
 		Multicast(hs, BuildCreateOne(p));
 	}
+	OnPlayerMovedSector(p);     // 관전 중인 파티원 기준점 이동 (18.4)
 }
 
 void BattleContent::RemoveFromWorld(GamePlayer* p)
 {
 	if (p->sectorX >= 0)
 	{
-		std::vector<GamePlayer*> view;
-		CollectView(p, p, view);
+		std::vector<unsigned long long> hs;
+		CollectRecipients(p->sectorX, p->sectorY, p, hs);
 		m_sectors.Remove(p);
-		if (!view.empty())
-		{
-			std::vector<unsigned long long> hs;
-			Handles(view, hs);
-			Multicast(hs, BuildDeleteOne(p));
-		}
+		if (!hs.empty()) Multicast(hs, BuildDeleteOne(p));
 	}
+	m_sectors.RemoveObserver(p);
 }
 
 ////////////////////////////////////////////////////////////////////////
@@ -969,7 +1041,12 @@ void BattleContent::OnUpdate(float deltaTime)
 	for (auto& kv : m_players)
 	{
 		GamePlayer* p = kv.second;
-		if (!p->IsAlive()) continue;
+		if (!p->IsAlive())
+		{
+			// 부활 (18.4). 전쟁 결과 중에는 초기화 때 한꺼번에 부활
+			if (!p->disconnecting && !InWarResult() && TimeDiff(now, p->respawnAt) >= 0) Respawn(p, now, false);
+			continue;
+		}
 
 		// 이동 예산 (11.1)
 		const float maxSpeed = m_cfg.moveSpeed * m_cfg.sprintMultiplier;   // 달리기 최고 속도 기준
@@ -1025,10 +1102,13 @@ void BattleContent::OnUpdate(float deltaTime)
 		else i++;
 	}
 
+	UpdateWar(dt, now);
+	UpdateParties(now);
 	UpdateContainers(now);
 	UpdateCovers(now);
 	UpdateRanking(false);
 	UpdateOnlineCount(now);
+	UpdateTeamCount(now);
 }
 
 // 서버 전체 접속 인원이 바뀌었으면 방 전체에 방송 (최소 간격 ONLINE_BROADCAST_MIN_MS로 병합)
@@ -1053,10 +1133,11 @@ void BattleContent::UpdateOnlineCount(uint32_t now)
 void BattleContent::ComputeTop3(std::vector<RankEntry>& out) const
 {
 	out.clear();
+	// v8: 점수는 죽어도 유지되므로 사망 중인 플레이어도 순위에 든다 (18.6)
 	std::vector<GamePlayer*> alive;
 	alive.reserve(m_players.size());
 	for (auto& kv : m_players)
-		if (kv.second->IsAlive()) alive.push_back(kv.second);
+		if (!kv.second->disconnecting) alive.push_back(kv.second);
 
 	auto better = [](GamePlayer* a, GamePlayer* b) {
 		if (a->score != b->score) return a->score > b->score;
@@ -1080,8 +1161,7 @@ void BattleContent::UpdateRanking(bool force)
 	m_lastTop = top;
 
 	std::vector<unsigned long long> hs;
-	for (auto& kv : m_players)
-		if (!kv.second->disconnecting || kv.second->IsAlive()) hs.push_back(kv.first);
+	AllHandles(hs);
 	Multicast(hs, BuildRanking(top));
 }
 
@@ -1100,12 +1180,22 @@ void BattleContent::OnRelease(unsigned long long sessionHandle, SESSION_LEAVE_CO
 	if (it == m_players.end()) return;
 	GamePlayer* p = it->second;
 
+	uint32_t now = GetServerTimeMs();
+	ReleaseCapture(p);
 	RemoveFromWorld(p);
+	OnPlayerGone(p);
+	if (p->partyId) RemoveFromParty(p, now, false);
+	for (size_t i = 0; i < m_invites.size();)
+	{
+		if (m_invites[i].inviter == p->playerId || m_invites[i].target == p->playerId) { m_invites[i] = m_invites.back(); m_invites.pop_back(); }
+		else i++;
+	}
 	m_players.erase(it);
 	m_byId.erase(p->playerId);
 	m_playerCount.store((int)m_players.size());
+	m_teamCount[p->team]--;
 	s_online.fetch_sub(1);
-	m_reserved.fetch_sub(1);
+	Unreserve(p->team, p->isDummy);
 	delete p;
 	if (m_players.empty()) { m_airdropActive = false; m_forecastActive = false; }    // 방이 비면 타이머·예고 정지 (남은 에어드랍은 유지)
 }
@@ -1172,6 +1262,7 @@ void BattleContent::HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now)
 	}
 
 	CancelBandage(p);
+	ReleaseCapture(p);
 	p->rolling = true;
 	p->rollUntil = now + (uint32_t)m_cfg.rollMs;
 	p->rollReadyAt = now + (uint32_t)m_cfg.rollCooldownMs;
@@ -1188,12 +1279,10 @@ void BattleContent::HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now)
 	if (nsx != p->sectorX || nsy != p->sectorY)
 		ChangeSector(p, nsx, nsy);
 
-	std::vector<GamePlayer*> view;
-	CollectView(p, p, view);
-	if (!view.empty())
+	std::vector<unsigned long long> hs;
+	CollectRecipients(p->sectorX, p->sectorY, p, hs);
+	if (!hs.empty())
 	{
-		std::vector<unsigned long long> hs;
-		Handles(view, hs);
 		Packet* pkt = Packet::Alloc();
 		W16(pkt, PT_SC_ROLL);
 		W32(pkt, p->playerId);
@@ -1206,6 +1295,7 @@ void BattleContent::HandleSwitch(GamePlayer* p, uint8_t slot, uint32_t now)
 {
 	if (slot != SLOT_SPECIAL && slot != SLOT_PISTOL) { CountCheat(p, now, VIOL_SLOT); return; }
 	CancelBandage(p);
+	ReleaseCapture(p);
 	if (slot == SLOT_SPECIAL && p->specialWeaponId == 0)
 	{
 		SendInventory(p);   // 클라 상태 불일치(내구도 소진 직후 등) → 재동기화
@@ -1220,6 +1310,7 @@ void BattleContent::HandleSwitch(GamePlayer* p, uint8_t slot, uint32_t now)
 void BattleContent::HandleBandage(GamePlayer* p, uint32_t now)
 {
 	if (p->usingBandage || p->bandages == 0 || p->hp >= p->maxHp || p->rolling) return;
+	ReleaseCapture(p);
 	p->usingBandage = true;
 	p->bandageUntil = now + (uint32_t)m_cfg.bandageMs;
 }
@@ -1323,7 +1414,7 @@ void BattleContent::CreateBag(GamePlayer* victim, uint32_t now)
 	m_bagCells[c.sy * MapConst::SectorCount + c.sx].push_back(c.id);
 
 	std::vector<unsigned long long> hs;
-	m_sectors.ForEachInView(c.sx, c.sy, m_cfg.viewSectorRadius, [&](GamePlayer* q) { hs.push_back(q->sessionHandle); });
+	CollectRecipients(c.sx, c.sy, nullptr, hs);
 	if (hs.empty()) return;
 	Packet* pkt = Packet::Alloc();
 	W16(pkt, PT_SC_CONTAINER_CREATE);
@@ -1345,7 +1436,7 @@ void BattleContent::RemoveContainer(uint32_t id)
 		auto& cell = m_bagCells[c.sy * MapConst::SectorCount + c.sx];
 		auto ci = std::find(cell.begin(), cell.end(), id);
 		if (ci != cell.end()) { *ci = cell.back(); cell.pop_back(); }
-		m_sectors.ForEachInView(c.sx, c.sy, m_cfg.viewSectorRadius, [&](GamePlayer* q) { hs.push_back(q->sessionHandle); });
+		CollectRecipients(c.sx, c.sy, nullptr, hs);
 	}
 	else
 	{
@@ -1459,10 +1550,42 @@ void BattleContent::SendForecast(const std::vector<unsigned long long>& hs)
 	Multicast(hs, pkt);
 }
 
-// 위치: 3x3 섹터 묶음(가운데 섹터 기준) 중 생존 인원 최다, taken(기존·예정 에어드랍 섹터)과 체비셰프 거리 3 미만 제외
+// v8 위치 (18.8): 접전 구역(어느 진영이든 점령 가능) 중 깃발 주변 3x3 섹터 인원이 가장 많은 구역(동점 무작위),
+// 기존·예정 에어드랍이 있는 구역 제외. 깃발에서 airdrop_flag_offset_min~max 떨어진 무작위 빈 자리.
+// 접전 구역이 없으면 개인전 규칙(아래)으로
 bool BattleContent::PickAirdropPos(const std::vector<std::pair<int, int>>& taken, float& outX, float& outZ, int& groupAlive)
 {
 	const int N = MapConst::SectorCount;
+	{
+		bool used[War::REGIONS] = {};
+		for (auto& e : taken) used[MapConst::RegionOfSector(e.first, e.second)] = true;
+		int bestN = -1;
+		std::vector<int> cands;
+		for (int r = 0; r < War::REGIONS; r++)
+		{
+			if (used[r]) continue;
+			if (!m_terr.CapturableBy(War::TEAM_L, r, m_conn[War::TEAM_L]) && !m_terr.CapturableBy(War::TEAM_R, r, m_conn[War::TEAM_R])) continue;
+			const ObstacleMap::WarPoint* f = m_obstacles.FlagOfRegion(r);
+			if (!f) continue;
+			int n = m_sectors.CountInView(MapConst::ToSector(f->x), MapConst::ToSector(f->z), 1);
+			if (n > bestN) { bestN = n; cands.clear(); }
+			if (n == bestN) cands.push_back(r);
+		}
+		if (!cands.empty())
+		{
+			int r = cands[std::uniform_int_distribution<int>(0, (int)cands.size() - 1)(m_rng)];
+			const ObstacleMap::WarPoint* f = m_obstacles.FlagOfRegion(r);
+			float lo = std::max(0.0f, m_cfg.airdropFlagOffsetMin), hi = std::max(lo, m_cfg.airdropFlagOffsetMax);
+			std::uniform_real_distribution<float> ang(0, 2 * PI), dist(lo, hi);
+			float a = ang(m_rng), d = dist(m_rng);
+			outX = Clampf(f->x + cosf(a) * d, MapConst::MinPos, MapConst::MaxPos);
+			outZ = Clampf(f->z + sinf(a) * d, MapConst::MinPos, MapConst::MaxPos);
+			m_obstacles.FindFree(outX, outZ, 1.0f, 20.0f);
+			groupAlive = bestN;
+			return true;
+		}
+	}
+
 	std::vector<int> alive(N * N, 0);
 	int total = 0;
 	for (int y = 0; y < N; y++)
@@ -1556,11 +1679,9 @@ void BattleContent::SendInventory(GamePlayer* p)
 
 void BattleContent::SendHp(GamePlayer* p)
 {
-	std::vector<GamePlayer*> view;
-	CollectView(p, nullptr, view);
-	if (view.empty()) return;
 	std::vector<unsigned long long> hs;
-	Handles(view, hs);
+	CollectRecipients(p->sectorX, p->sectorY, nullptr, hs);
+	if (hs.empty()) return;
 	Packet* pkt = Packet::Alloc();
 	W16(pkt, PT_SC_HP);
 	W32(pkt, p->playerId);
@@ -1670,6 +1791,21 @@ void BattleContent::CollectViewOfSector(int sx, int sy, std::vector<unsigned lon
 	m_sectors.ForEachInView(sx, sy, m_cfg.viewSectorRadius, [&](GamePlayer* q) {
 		if (!q->disconnecting) out.push_back(q->sessionHandle);
 	});
+	m_sectors.ForEachObserverInView(sx, sy, m_cfg.viewSectorRadius, [&](GamePlayer* q) {
+		if (!q->disconnecting) out.push_back(q->sessionHandle);
+	});
+}
+
+void BattleContent::CollectRecipients(int sx, int sy, GamePlayer* exclude, std::vector<unsigned long long>& out) const
+{
+	out.clear();
+	if (sx < 0) return;
+	m_sectors.ForEachInView(sx, sy, m_cfg.viewSectorRadius, [&](GamePlayer* q) {
+		if (q != exclude) out.push_back(q->sessionHandle);
+	});
+	m_sectors.ForEachObserverInView(sx, sy, m_cfg.viewSectorRadius, [&](GamePlayer* q) {
+		if (q != exclude) out.push_back(q->sessionHandle);
+	});
 }
 
 void BattleContent::Handles(const std::vector<GamePlayer*>& players, std::vector<unsigned long long>& out) const
@@ -1686,7 +1822,7 @@ void BattleContent::WriteCreateEntry(Packet* pkt, GamePlayer* p, uint8_t flags) 
 	WF(pkt, p->x); WF(pkt, p->z); WF(pkt, p->vx); WF(pkt, p->vz); WF(pkt, p->aim);
 	W16(pkt, p->hp); W16(pkt, p->maxHp);
 	W8(pkt, p->weaponId);
-	W8(pkt, flags);     // bit0 = 방금 스폰
+	W8(pkt, (uint8_t)(flags | (p->team ? CREATE_FLAG_TEAM_R : 0)));     // bit0 = 방금 스폰, bit1 = 진영 R (v8)
 }
 
 void BattleContent::SendCreateList(GamePlayer* to, const std::vector<GamePlayer*>& list)
@@ -1746,6 +1882,7 @@ Packet* BattleContent::BuildRanking(const std::vector<RankEntry>& top) const
 		W32(pkt, top[i].id);
 		WName(pkt, p ? p->name : emptyName, NAME_LEN);
 		W32(pkt, top[i].score);
+		W8(pkt, p ? p->team : 0);      // v8
 	}
 	return pkt;
 }

@@ -60,8 +60,15 @@ namespace Blockov.Game
         public IEnumerable<Info> All => _items.Values;
         public IEnumerable<Info> Airdrops { get { foreach (var i in _items.Values) if (i.Type == TypeAirdrop) yield return i; } }
 
-        /// <summary>F 대상 (2.5m 이내 가장 가까운 것, 없으면 null)</summary>
+        /// <summary>F 대상 (2.5m 이내 가장 가까운 것, 없으면 null). 깃발이 더 가까우면 null이고 FlagTarget이 잡힌다 (18.3)</summary>
         public Info Target { get; private set; }
+        /// <summary>v8 F 대상 깃발의 구역 (-1 = 없음). 깃발(3m)·가방·에어드랍(2.5m) 중 범위 안 가장 가까운 하나만 대상</summary>
+        public int FlagTarget { get; private set; } = -1;
+        /// <summary>v8 깃발을 잡고 있는 중 (CS_CAPTURE 시작을 보냄)</summary>
+        public bool Capturing { get; private set; }
+        int _capRegion = -1;
+        float _capStart;
+        readonly List<GameObject> _forecastViews = new List<GameObject>();
         /// <summary>F 누르는 중 진행률 (0~1, 누르지 않으면 -1)</summary>
         public float HoldProgress { get; private set; } = -1f;
         /// <summary>열린 루팅 창 (null = 닫힘)</summary>
@@ -82,6 +89,78 @@ namespace Blockov.Game
         {
             foreach (var i in _items.Values) if (i.View != null) Destroy(i.View);
             _items.Clear();
+            foreach (var v in _forecastViews) if (v != null) Destroy(v);
+        }
+
+        void SendCapture(bool begin, int region)
+        {
+            if (NetworkManager.Instance != null)
+                NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_CAPTURE).WriteByte((byte)(begin ? 1 : 0)).WriteByte((byte)Mathf.Max(0, region)));
+        }
+
+        void StopCapture(bool send)
+        {
+            if (!Capturing) return;
+            Capturing = false;
+            if (send) SendCapture(false, _capRegion);
+            _capRegion = -1;
+        }
+
+        ////////////////////////////////////////////////////////////////
+        // v8 에어드랍 투하 예정 위치 월드 표시 (18.8): 주황 점선 원(반지름 3m, 천천히 회전) + 옅은 빛 기둥
+        ////////////////////////////////////////////////////////////////
+        void UpdateForecastViews()
+        {
+            while (_forecastViews.Count < ForecastPositions.Count) _forecastViews.Add(BuildForecastView());
+            for (int i = 0; i < _forecastViews.Count; i++)
+            {
+                var v = _forecastViews[i];
+                bool on = i < ForecastPositions.Count;
+                if (v.activeSelf != on) v.SetActive(on);
+                if (!on) continue;
+                var p = ForecastPositions[i];
+                v.transform.position = new Vector3(p.x, 0, p.y);
+                v.transform.GetChild(0).localRotation = Quaternion.Euler(0, Time.time * 25f, 0);
+            }
+        }
+
+        static GameObject BuildForecastView()
+        {
+            var root = new GameObject("AirdropForecast");
+            var ring = new GameObject("Ring").transform;
+            ring.SetParent(root.transform, false);
+            var mpb = new MaterialPropertyBlock();
+            var orange = new Color(1f, 0.55f, 0.1f, 1f);
+            mpb.SetColor("_BaseColor", orange);
+            mpb.SetColor("_Color", orange);
+            const int dashes = 16;
+            for (int k = 0; k < dashes; k++)
+            {
+                float a = k * Mathf.PI * 2f / dashes;
+                var d = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Object.Destroy(d.GetComponent<Collider>());
+                RuntimeMaterials.Apply(d);
+                d.transform.SetParent(ring, false);
+                d.transform.localPosition = new Vector3(Mathf.Cos(a) * 3f, 0.06f, Mathf.Sin(a) * 3f);
+                d.transform.localRotation = Quaternion.Euler(0, -a * Mathf.Rad2Deg, 0);
+                d.transform.localScale = new Vector3(0.18f, 0.06f, 0.75f);
+                d.GetComponent<Renderer>().SetPropertyBlock(mpb);
+            }
+            var fx = Resources.Load<Material>("Materials/M_FxTransparent");
+            var pillar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            Object.Destroy(pillar.GetComponent<Collider>());
+            var pr = pillar.GetComponent<Renderer>();
+            pr.sharedMaterial = fx != null ? fx : RuntimeMaterials.Lit;
+            pr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            pillar.transform.SetParent(root.transform, false);
+            pillar.transform.localPosition = new Vector3(0, 6f, 0);
+            pillar.transform.localScale = new Vector3(1.2f, 6f, 1.2f);
+            var pc = new Color(1f, 0.6f, 0.15f, 0.18f);
+            var pm = new MaterialPropertyBlock();
+            pm.SetColor("_BaseColor", pc);
+            pm.SetColor("_Color", pc);
+            pr.SetPropertyBlock(pm);
+            return root;
         }
 
         ////////////////////////////////////////////////////////////////
@@ -207,6 +286,7 @@ namespace Blockov.Game
             // 투하 시각이 1.5초 넘게 지난 예고는 지운다 (패킷 유실 등)
             if (ForecastPositions.Count > 0 && NetworkManager.Instance != null && NetworkManager.Instance.EstServerNow > ForecastDropAtMs + 1500)
                 ForecastPositions.Clear();
+            UpdateForecastViews();
 
             // 에어드랍 기둥 깜빡임 / 가방 위아래
             foreach (var i in _items.Values)
@@ -217,6 +297,8 @@ namespace Blockov.Game
             if (local == null || _gc.LocalDead)
             {
                 Target = null; HoldProgress = -1f; OpenContainer = null; WaitingOpen = false;
+                FlagTarget = -1;
+                StopCapture(false);     // 서버가 사망 시 참여를 해제한다
                 return;
             }
             Vector2 me = local.Position;
@@ -234,6 +316,13 @@ namespace Blockov.Game
                 if (d <= bestD) { bestD = d; best = i; }
             }
             Target = best;
+            // 깃발이 더 가까우면 깃발이 F 대상 (18.3)
+            FlagTarget = -1;
+            if (WarSession.WarStateValue == 0 && TerritoryManager.FlagInRange(me, out var flag, out float fd) && (best == null || fd < bestD))
+            {
+                FlagTarget = flag.Region;
+                Target = null;
+            }
 
             bool fDown = false, fHeld = false, esc = false;
 #if ENABLE_INPUT_SYSTEM
@@ -248,6 +337,21 @@ namespace Blockov.Game
             if (esc) OpenContainer = null;
             if (!fHeld) _needRelease = false;
 
+            // v8 깃발 점령: F를 누르고 있는 동안 참여. 떼기·이동 입력·구르기·사격·붕대·대상 변경이면 끝 (18.3)
+            if (Capturing)
+            {
+                bool stop = !fHeld || FlagTarget != _capRegion || local.HasMoveInput || local.IsRolling || local.LastFireTime > _capStart
+                            || local.BandageProgress >= 0 || OpenContainer != null;
+                if (stop) StopCapture(true);
+            }
+            else if (FlagTarget >= 0 && fHeld && !_needRelease && !local.HasMoveInput && !local.IsRolling && OpenContainer == null && !WaitingOpen)
+            {
+                Capturing = true;
+                _capRegion = FlagTarget;
+                _capStart = Time.time;
+                SendCapture(true, _capRegion);
+            }
+
             // 창이 열려 있으면 F로 닫기
             if (OpenContainer != null && fDown)
             {
@@ -258,7 +362,7 @@ namespace Blockov.Game
                 return;
             }
 
-            if (Target == null || OpenContainer != null || WaitingOpen) { _holdStart = -1f; HoldProgress = -1f; return; }
+            if (FlagTarget >= 0 || Target == null || OpenContainer != null || WaitingOpen) { _holdStart = -1f; HoldProgress = -1f; return; }
 
             // 누르는 동안 게이지 (대상에 다가가며 누르고 있던 경우도 시작)
             if ((fDown || (fHeld && _holdStart < 0)) && !_needRelease) { _holdStart = Time.time; _holdId = Target.Id; }
