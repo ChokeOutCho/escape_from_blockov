@@ -34,9 +34,10 @@
     "party_code_ttl_ms": 1500,
     "party_pos_interval_ms": 300,
     "obstacle_map": "none.bmp",
-    "test_territory": "LLLLLLLLLRLLLLLLLLLRLLLLLLLLLRLLLLLLLLLRLLLLLLLLRRLLLLLLLLLRLLLLLLLLLRLLLLLLLLLRLLLLLLLLLRLLLLLLLLLR",
-    "test_spawn_sector_x": 25,
-    "test_spawn_sector_y": 13,
+    "test_territory": "LLLNRRRLLLNRRRLLLLLRRLLLNRRRLLLNRRR",
+    "test_spawn_sector_x": 16,
+    "test_spawn_sector_y": 8,
     "test_spawn_radius": 0,
-    "test_mode": true
+    "test_mode": true,
+    "downed_decay_per_sec": 1000
 }

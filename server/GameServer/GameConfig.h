@@ -44,14 +44,27 @@ struct GameConfig
 	int coverRegenMs = 30000;         // 파괴된 엄폐물 재생 시간
 	int airdropMax = 7;               // 방당 최대 (인원 기준 상한의 상한)
 	int airdropPlayersPer = 30;       // 방 인원 N명당 1개 (올림, 최소 1)
-	int bagLifetimeMs = 30000;
+	int bagLifetimeMs = 15000;
 	int startBandages = 2;
 	int maxBandages = 5;
 	int bandageHeal = 30;
 	int bandageMs = 2000;
 	int rollMs = 250;
 	float rollSpeedMult = 3.0f;
-	int rollCooldownMs = 3000;
+	// v9 스태미나 (19.17-3)
+	float staminaMax = 100.0f;
+	float staminaSprintPerSec = 20.0f;
+	float staminaRoll = 30.0f;
+	int staminaRegenDelayMs = 800;
+	float staminaRegenPerSec = 25.0f;
+	float staminaResume = 20.0f;
+	// v9 빈사 (19.15, 19.17-4)
+	float downedHp = 100.0f;
+	float downedDecayPerSec = 6.0f;   // 빈사 지속 = downed_hp / 이 값 (respawn_ms보다 길면 자동으로 늘림)
+	float downedSpeed = 2.0f;
+	int reviveMs = 5000;
+	float reviveRange = 2.0f;
+	int reviveHp = 30;
 	float interactRange = 2.5f;
 	int bagOpenMs = 1000;
 	int airdropOpenMs = 2000;
@@ -61,7 +74,7 @@ struct GameConfig
 	int teamHumanMax = 100;           // 진영당 사람 최대
 	int teamHardMax = 120;            // 진영당 최대 (사람 + 더미)
 	std::string dummyToken;           // 더미 식별 토큰 (비면 더미 기능 끔, 16자 이하)
-	float captureRange = 3.0f;
+	float captureRange = 6.0f;
 	int captureBaseMs = 10000;        // 1명 점령 시간
 	float captureExtraMult = 0.5f;    // 1명 늘 때마다 속도 +50%
 	int captureMaxHolders = 4;        // 인원 차 상한
@@ -87,7 +100,7 @@ struct GameConfig
 	int testSpawnSectorX = 0;
 	int testSpawnSectorY = 0;
 	int testSpawnRadius = -1;         // 테스트 모드 스폰 범위: -1 = 섹터 전체, 0 = 섹터 중심, >0 = 중심에서 반경 (m)
-	std::string testTerritory;        // 테스트 모드 시작 영토: 100글자 'L'/'R' (r = cy*10+cx 순서, 본진 열은 무시)
+	std::string testTerritory;        // 테스트 모드 시작 영토: 35글자 'L'/'R'/'N' (r = cy*7+cx 순서, 본진 열은 무시)
 
 	bool Load(const char* path)
 	{
@@ -169,7 +182,18 @@ private:
 		else if (k == "bandage_ms") bandageMs = n;
 		else if (k == "roll_ms") rollMs = n;
 		else if (k == "roll_speed_mult") rollSpeedMult = fl;
-		else if (k == "roll_cooldown_ms") rollCooldownMs = n;
+		else if (k == "stamina_max") staminaMax = fl;
+		else if (k == "stamina_sprint_per_sec") staminaSprintPerSec = fl;
+		else if (k == "stamina_roll") staminaRoll = fl;
+		else if (k == "stamina_regen_delay_ms") staminaRegenDelayMs = n;
+		else if (k == "stamina_regen_per_sec") staminaRegenPerSec = fl;
+		else if (k == "stamina_resume") staminaResume = fl;
+		else if (k == "downed_hp") downedHp = fl;
+		else if (k == "downed_decay_per_sec") downedDecayPerSec = fl;
+		else if (k == "downed_speed") downedSpeed = fl;
+		else if (k == "revive_ms") reviveMs = n;
+		else if (k == "revive_range") reviveRange = fl;
+		else if (k == "revive_hp") reviveHp = n;
 		else if (k == "interact_range") interactRange = fl;
 		else if (k == "bag_open_ms") bagOpenMs = n;
 		else if (k == "airdrop_open_ms") airdropOpenMs = n;

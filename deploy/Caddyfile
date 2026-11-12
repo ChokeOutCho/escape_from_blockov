@@ -1,0 +1,11 @@
+# escape_from_blockov HTTPS (game-spec 19.7)
+#  - BLOCKOV_DOMAIN(예: blockov.example.com) 인증서를 Caddy가 Let's Encrypt로 자동 발급·갱신한다
+#  - 필요: 도메인 A 레코드 → 이 PC 공인 IP, 공유기 TCP 80·443 → 이 PC 포트포워딩, 방화벽 80·443 허용
+#  - 페이지와 게임 WebSocket(/ws)을 모두 127.0.0.1:8090(serve_webgl.js)으로 넘긴다. 클라는 https 페이지면 wss://<도메인>/ws 로 접속
+#  - 실행: start_server.bat https  (deploy\domain.txt 또는 환경변수 BLOCKOV_DOMAIN)
+{$BLOCKOV_DOMAIN} {
+	reverse_proxy 127.0.0.1:8090
+	log {
+		output file caddy_access.log
+	}
+}

@@ -40,7 +40,7 @@ struct DummyConfig
 	float aimErrorMaxDeg = 8.0f;
 	float rollCombatPerSec = 0.3f;
 	float rollWanderChance = 0.1f;
-	int rollCooldownMs = 3000;      // 서버 roll_cooldown_ms
+	int rollCooldownMs = 3000;      // (v9 서버는 쿨타임 대신 스태미나) 배회 중 구르기 확인 간격
 	int rollMs = 250;               // 서버 roll_ms
 	float rollSpeedMult = 3.0f;     // 서버 roll_speed_mult
 	std::string namePrefix = "Dummy";   // 닉네임 목록이 없을 때 이름 = 접두사 + 번호 (12자 이내)
@@ -57,7 +57,18 @@ struct DummyConfig
 	int fixedTeam = -1;                 // fixed 모드 진영: -1 auto(번갈아), 0 left, 1 right
 	bool capture = true;                // 점령 가능 깃발로 가서 점령
 	float defendChance = 0.5f;          // 내 구역이 공격받으면 수비하러 갈 확률
-	float captureRange = 3.0f;          // 서버 capture_range
+	float captureRange = 6.0f;          // 서버 capture_range
+
+	// v9 (game-spec 19.13, 19.17-3/8/9)
+	int fillMax = 185;                  // fill 모드 더미 최대 수 (로비 봇 추가 더미는 별개)
+	float quitOnDeathChance = 0.02f;    // 사망할 때 접속을 끊을 확률 → reconnect_delay_ms 뒤 다른 이름으로 다시 채움
+	float partyRatio = 0.6f;            // 더미 중 파티(더미끼리 2~4명)를 이루는 비율
+	float followRange = 15.0f;          // 파티원 더미는 파티장 이 거리 안을 따라다닌다
+	float reviveSearchRange = 40.0f;    // 빈사 아군을 구하러 가는 거리
+	// 서버와 같은 스태미나 (서버 stamina_*)
+	float staminaMax = 100.0f, staminaSprintPerSec = 20.0f, staminaRoll = 30.0f, staminaRegenPerSec = 25.0f, staminaResume = 20.0f;
+	int staminaRegenDelayMs = 800;
+	int reviveMs = 5000;                // 서버 revive_ms
 
 	// 서버와 같은 엄폐물 맵 (없으면 엄폐물 무시하고 이동 → 위치 보정이 늘어난다)
 	std::string obstacleMap = "../../map/obstacles.bmp";
@@ -143,6 +154,18 @@ private:
 		else if (k == "team") fixedTeam = (v == "left") ? 0 : (v == "right" ? 1 : -1);
 		else if (k == "capture") capture = ToBool(v);
 		else if (k == "defend_chance") defendChance = fl;
+		else if (k == "fill_max") fillMax = n;
+		else if (k == "quit_on_death_chance") quitOnDeathChance = fl;
+		else if (k == "party_ratio") partyRatio = fl;
+		else if (k == "follow_range") followRange = fl;
+		else if (k == "revive_search_range") reviveSearchRange = fl;
+		else if (k == "stamina_max") staminaMax = fl;
+		else if (k == "stamina_sprint_per_sec") staminaSprintPerSec = fl;
+		else if (k == "stamina_roll") staminaRoll = fl;
+		else if (k == "stamina_regen_per_sec") staminaRegenPerSec = fl;
+		else if (k == "stamina_resume") staminaResume = fl;
+		else if (k == "stamina_regen_delay_ms") staminaRegenDelayMs = n;
+		else if (k == "revive_ms") reviveMs = n;
 		else if (k == "capture_range") captureRange = fl;
 	}
 };

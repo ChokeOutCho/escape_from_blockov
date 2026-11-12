@@ -1,4 +1,43 @@
 #include "Dummy.h"
+#include "Nav.h"
+#include <mutex>
+#include <deque>
+
+////////////////////////////////////////////////////////////////////////
+// v9 공유 표: 로비 봇 요청 큐, 빈사 구하기 예약 (game-spec 19.17-6/9)
+////////////////////////////////////////////////////////////////////////
+namespace
+{
+	std::mutex g_botReqLock;
+	std::deque<BotRequest> g_botReqs;
+	struct ReviveClaim { int dummy; uint32_t at; };
+	std::mutex g_reviveLock;
+	std::unordered_map<uint32_t, ReviveClaim> g_reviveClaims;
+}
+void PushBotRequest(const BotRequest& r) { std::lock_guard<std::mutex> g(g_botReqLock); g_botReqs.push_back(r); }
+bool PopBotRequest(BotRequest& out)
+{
+	std::lock_guard<std::mutex> g(g_botReqLock);
+	if (g_botReqs.empty()) return false;
+	out = g_botReqs.front();
+	g_botReqs.pop_front();
+	return true;
+}
+bool ClaimRevive(uint32_t downedId, int dummyIndex, uint32_t now)
+{
+	std::lock_guard<std::mutex> g(g_reviveLock);
+	auto it = g_reviveClaims.find(downedId);
+	// 예약은 빈사 1명당 1명. 오래된 예약(20초)은 버린다 (예약한 더미가 끊겼거나 멈춤)
+	if (it != g_reviveClaims.end() && it->second.dummy != dummyIndex && TimeDiff(now, it->second.at) < 20000) return false;
+	g_reviveClaims[downedId] = { dummyIndex, now };
+	return true;
+}
+void ReleaseRevive(uint32_t downedId, int dummyIndex)
+{
+	std::lock_guard<std::mutex> g(g_reviveLock);
+	auto it = g_reviveClaims.find(downedId);
+	if (it != g_reviveClaims.end() && it->second.dummy == dummyIndex) g_reviveClaims.erase(it);
+}
 #include "Network.h"
 #include "EventLog.h"
 #include <cmath>
@@ -92,7 +131,17 @@ void Dummy::Tick(uint32_t now)
 			g_stats.fillReleased++;
 			m_fillTeam = -1;
 			m_fillRelease = false;
+			if (m_botAdded) SetParty(0, nullptr, false);
 			g_net.Close(this, true, now, "fill: team over capacity");
+		}
+		else if (m_quitOnDeath)
+		{
+			// v9 (19.17-8): 사망할 때 2% 확률로 나갔다가 reconnect_delay_ms 뒤 다른 이름으로 다시 들어온다 (파티 더미는 같은 파티 코드로)
+			m_quitOnDeath = false;
+			m_nameSalt++;
+			g_stats.quits++;
+			if (m_partyMode == 1) m_partyMode = m_partyCode[0] ? 2 : 0;    // 파티장이었으면 이제 코드로 참가
+			g_net.Close(this, true, now, "quit on death (2%)");
 		}
 		else if (m_retired) g_net.Close(this, true, now, "death_mode leave");
 		else if (TimeDiff(now, m_nextHeartbeat) >= 0)
@@ -125,8 +174,8 @@ void Dummy::OnConnected(uint32_t now)
 	w.W32(GAME_PROTOCOL_VERSION);
 	w.WName16(Name16());
 	w.W8(m_team);
-	w.W8(PARTY_MODE_SOLO);
-	for (int i = 0; i < PARTY_CODE_LEN; i++) w.W8(0);
+	w.W8(m_partyMode);          // v9: 더미끼리 파티(만들기·참가), 로비 봇은 코드 참가 (19.13, 19.17-6)
+	for (int i = 0; i < PARTY_CODE_LEN; i++) w.W8(m_partyMode == 2 ? (uint8_t)m_partyCode[i] : 0);
 	for (int i = 0; i < DUMMY_TOKEN_LEN; i++) w.W8(i < (int)g_cfg.dummyToken.size() ? (uint8_t)g_cfg.dummyToken[i] : 0);   // v8 더미 식별 (18.10)
 	Send(w);
 }
@@ -136,14 +185,15 @@ std::u16string Dummy::Name16() const
 {
 	if (g_names.empty())
 	{
-		std::string name = g_cfg.namePrefix + std::to_string(index + 1);
+		std::string name = g_cfg.namePrefix + std::to_string(index + 1 + (int)m_nameSalt * 100000);
 		if (name.size() > (size_t)NAME_LEN) name = name.substr(name.size() - NAME_LEN);
 		return std::u16string(name.begin(), name.end());
 	}
 	size_t n = g_names.size();
-	if ((size_t)index < n) return g_names[index];
-	std::u16string base = g_names[((size_t)index * 7919u) % n];
-	std::string num = std::to_string(index / n + 1);
+	size_t key = (size_t)index + (size_t)m_nameSalt * 7u * n + (size_t)m_nameSalt;     // 다시 들어오면 다른 이름 (19.17-8)
+	if (key < n) return g_names[key];
+	std::u16string base = g_names[(key * 7919u) % n];
+	std::string num = std::to_string(key / n + 1);
 	size_t keep = std::min(base.size(), (size_t)NAME_LEN - num.size());
 	return base.substr(0, keep) + std::u16string(num.begin(), num.end());
 }
@@ -220,6 +270,9 @@ void Dummy::Die(uint32_t now)
 	m_targetId = 0;
 	m_capHolding = false;
 	m_objRegion = -1;
+	m_downed = false;
+	StopReviving();
+	if (g_cfg.fillMode && !m_botAdded && Rand01() < g_cfg.quitOnDeathChance) m_quitOnDeath = true;
 	ChooseRespawnPoint();
 }
 
@@ -243,6 +296,14 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 				if (g_cfg.fillMode) m_fillTeam = -1;
 				else if (g_cfg.fixedTeam < 0) m_autoTeamFlip ^= 1;
 				m_reconnectAt = now + 2000 + (uint32_t)RandInt(0, 2000);
+			}
+			else if (result == ENTER_PARTY_NOT_FOUND || result == ENTER_PARTY_FULL)
+			{
+				// 파티가 사라졌거나 가득 참 → 솔로로 (로비 봇은 그만둔다)
+				g_stats.enterOther++;
+				if (m_botAdded) { m_fillTeam = -1; SetParty(0, nullptr, false); }
+				else { SetParty(0, nullptr, false); m_group = -1; }
+				m_reconnectAt = now + 1000;
 			}
 			else g_stats.enterOther++;
 			static const char* names[] = { "OK", "enter rejected: SERVER_FULL", "enter rejected: VERSION_MISMATCH", "enter rejected: INVALID_NAME",
@@ -300,6 +361,10 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		m_terrKnown = false;
 		m_spawns.clear();
 		for (int i = 0; i < War::REGIONS; i++) m_hasFlag[i] = false;
+		m_downed = false;
+		m_stamina = g_cfg.staminaMax; m_exhausted = false; m_staminaUsedAt = 0;
+		m_partyId = 0; m_partyLeader = 0; m_leaderState = 2; m_leaderPosAt = 0;
+		m_reviveTarget = 0; m_reviveSent = false;
 		return;
 	}
 	case PT_SC_WEAPON_DEFS:
@@ -390,6 +455,7 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 			r.F(); r.U16(); r.U16(); r.U8();           // aim, hp, maxHp, weapon
 			uint8_t flags = r.U8();
 			p.team = (flags & CREATE_FLAG_TEAM_R) ? 1 : 0;
+			p.downed = (flags & CREATE_FLAG_DOWNED) != 0;
 			p.t = now;
 			if (r.Ok() && id != m_myId) m_remotes[id] = p;
 		}
@@ -416,6 +482,7 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		p.x = r.F(); p.z = r.F(); p.vx = 0; p.vz = 0;
 		p.t = now + 250;
 		p.team = it != m_remotes.end() ? it->second.team : (uint8_t)(m_team ^ 1);
+		p.downed = false;
 		if (!r.Ok() || id == m_myId) return;
 		m_remotes[id] = p;
 		m_hits.erase(std::remove_if(m_hits.begin(), m_hits.end(), [id](const PendingHit& h) { return h.targetId == id; }), m_hits.end());
@@ -457,6 +524,96 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		if (killer == m_myId) g_stats.kills++;
 		m_remotes.erase(victim);
 		if (victim == m_targetId) m_targetId = 0;
+		if (victim == m_reviveTarget) StopReviving();
+		return;
+	}
+	case PT_SC_PLAYER_DOWN:
+	{
+		uint32_t victim = r.U32();
+		if (!r.Ok()) return;
+		if (victim == m_myId)
+		{
+			// 빈사 (19.15): 이동·사격·점령 중지
+			m_downed = true;
+			m_vx = m_vz = 0;
+			m_forceMove = true;
+			m_targetId = 0;
+			m_hits.clear();
+			ReleaseCaptureHold();
+			StopReviving();
+			g_stats.downs++;
+			return;
+		}
+		auto it = m_remotes.find(victim);
+		if (it != m_remotes.end()) it->second.downed = true;
+		if (victim == m_targetId) m_targetId = 0;      // 빈사는 쏘지 않는다
+		return;
+	}
+	case PT_SC_REVIVE:
+	{
+		uint32_t target = r.U32(), reviver = r.U32();
+		uint8_t st = r.U8();
+		if (!r.Ok()) return;
+		if (st == REVIVE_DONE)
+		{
+			if (target == m_myId) { m_downed = false; m_forceMove = true; }
+			auto it = m_remotes.find(target);
+			if (it != m_remotes.end()) it->second.downed = false;
+			if (reviver == m_myId) g_stats.revives++;
+			if (target == m_reviveTarget) StopReviving();
+		}
+		else if (st == REVIVE_CANCEL && reviver == m_myId) m_reviveSent = false;
+		return;
+	}
+	case PT_SC_PARTY_INFO:
+	{
+		char code[PARTY_CODE_LEN];
+		for (int i = 0; i < PARTY_CODE_LEN; i++) code[i] = (char)r.U8();
+		uint32_t leader = r.U32();
+		int n = r.U8();
+		bool origIn = false;
+		for (int i = 0; i < n && r.Ok(); i++)
+		{
+			uint32_t id = r.U32();
+			r.Skip(NAME_LEN * 2); r.U16(); r.U8();
+			if (id == m_origLeader) origIn = true;
+		}
+		if (!r.Ok()) return;
+		m_partyLeader = n > 0 ? leader : 0;
+		if (n > 0 && code[0]) memcpy(m_partyCode, code, PARTY_CODE_LEN);
+		if (m_botAdded)
+		{
+			// 로비 봇: 처음 본 파티장이 파티를 떠나면 함께 나간다 (19.17-6)
+			if (m_origLeader == 0 && n > 0) m_origLeader = leader;
+			else if (m_origLeader != 0 && !origIn)
+			{
+				m_fillTeam = -1;
+				SetParty(0, nullptr, false);
+				g_net.Close(this, true, now, "bot: party leader left");
+			}
+		}
+		return;
+	}
+	case PT_SC_PARTY_POS:
+	{
+		int n = r.U8();
+		for (int i = 0; i < n && r.Ok(); i++)
+		{
+			uint32_t id = r.U32();
+			float x = r.F(), z = r.F();
+			r.U16(); r.U32();
+			uint8_t st = r.U8();
+			if (r.Ok() && id == m_partyLeader) { m_leaderX = x; m_leaderZ = z; m_leaderState = st; m_leaderPosAt = now; }
+		}
+		return;
+	}
+	case PT_SC_DUMMY_REQUEST:
+	{
+		BotRequest q{};
+		for (int i = 0; i < PARTY_CODE_LEN; i++) q.code[i] = (char)r.U8();
+		q.team = r.U8();
+		q.count = r.U8();
+		if (r.Ok() && q.count > 0) PushBotRequest(q);
 		return;
 	}
 	case PT_SC_DEATH_RESULT:
@@ -486,6 +643,8 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		m_objRegion = -1;
 		m_capHolding = false;
 		m_nextObjPick = now;
+		m_downed = false;
+		m_stamina = g_cfg.staminaMax; m_exhausted = false;
 		return;
 	}
 	case PT_SC_TERRITORY:
@@ -601,6 +760,15 @@ void Dummy::GameTick(uint32_t now)
 
 	FlushHits(now);
 
+	// 빈사 (19.15): 그 자리에 멈춰 기다린다 (사격·이동 없음)
+	if (m_downed)
+	{
+		m_vx = m_vz = 0;
+		SendMoveIfNeeded(now);
+		return;
+	}
+	UpdateStamina(now, dt);
+
 	// 구르는 중: 위치만 보간, 이동 패킷·사격 없음
 	if (UpdateRoll(now)) return;
 
@@ -623,6 +791,7 @@ void Dummy::GameTick(uint32_t now)
 		// 교전: 대상 주위를 옆으로 돌며 조준·사격 (game-spec 17.5). 에어드랍 열기 대기는 처음부터 다시
 		if (m_lootStage == 2) { m_lootStage = 1; m_lootOpenSent = false; }
 		ReleaseCaptureHold();       // 깃발을 잡고 있었으면 놓고 싸운다 (18.16)
+		StopReviving();             // 적이 보이면 구하기보다 교전 (19.13)
 		const RemotePlayer& t = it->second;
 		float age = std::min(TimeDiff(now, t.t), REMOTE_EXTRAPOLATE_MAX_MS) / 1000.0f;
 		float tx = t.x + t.vx * age, tz = t.z + t.vz * age;
@@ -638,7 +807,7 @@ void Dummy::GameTick(uint32_t now)
 			m_aim = ToAim(dx, dz);
 			CombatMove(now, dt, dx, dz, dist, range);
 			// 교전 중 구르기: 쿨타임이 지나면 초당 roll_combat_per_sec 확률로 적의 옆 방향
-			if (g_cfg.roll && TimeDiff(now, m_rollReadyAt) >= 0 && Rand01() < g_cfg.rollCombatPerSec * dt)
+			if (g_cfg.roll && TimeDiff(now, m_rollReadyAt) >= 0 && m_stamina >= g_cfg.staminaRoll + 2.0f && Rand01() < g_cfg.rollCombatPerSec * dt)
 			{
 				float side = Rand01() < 0.5f ? 1.0f : -1.0f;
 				if (TryRoll(now, -dz / dist * side, dx / dist * side)) return;
@@ -654,6 +823,10 @@ void Dummy::GameTick(uint32_t now)
 	{
 		m_targetId = 0;
 	}
+
+	// v9: 빈사 아군 구하기 (예약 1명) → 파티장 따라가기 (19.13, 19.17-9)
+	if (ReviveTick(now, dt)) { SendMoveIfNeeded(now); return; }
+	if (FollowTick(now, dt)) { SendMoveIfNeeded(now); return; }
 
 	// 교전 중이 아니면 인식 거리 안의 에어드랍에서 특수 무기를 가져온다 (game-spec 17.5)
 	if (LootTick(now, dt))
@@ -671,7 +844,7 @@ void Dummy::GameTick(uint32_t now)
 
 	Wander(now, dt);
 	// 배회 중 구르기: 쿨타임마다 roll_wander_chance 확률로 진행 방향
-	if (g_cfg.roll && (m_vx != 0 || m_vz != 0) && TimeDiff(now, m_rollReadyAt) >= 0 && TimeDiff(now, m_nextWanderRollCheck) >= 0)
+	if (g_cfg.roll && (m_vx != 0 || m_vz != 0) && TimeDiff(now, m_rollReadyAt) >= 0 && m_stamina >= g_cfg.staminaRoll + 2.0f && TimeDiff(now, m_nextWanderRollCheck) >= 0)
 	{
 		m_nextWanderRollCheck = now + (uint32_t)g_cfg.rollCooldownMs;
 		if (Rand01() < g_cfg.rollWanderChance)
@@ -688,7 +861,7 @@ void Dummy::GameTick(uint32_t now)
 bool Dummy::TryRoll(uint32_t now, float dx, float dz)
 {
 	float len = sqrtf(dx * dx + dz * dz);
-	if (len < 0.5f) return false;
+	if (len < 0.5f || m_stamina < g_cfg.staminaRoll) return false;
 	dx /= len; dz /= len;
 	float dist = m_moveSpeed * g_cfg.rollSpeedMult * (float)g_cfg.rollMs / 1000.0f;
 	int steps = std::max(1, (int)ceilf(dist / 0.25f));
@@ -696,8 +869,8 @@ bool Dummy::TryRoll(uint32_t now, float dx, float dz)
 	float cx = m_x, cz = m_z;
 	for (int i = 0; i < steps; i++)
 	{
-		float nx = std::clamp(cx + dx * stepLen, MapConst::MinPos, MapConst::MaxPos);
-		float nz = std::clamp(cz + dz * stepLen, MapConst::MinPos, MapConst::MaxPos);
+		float nx = std::clamp(cx + dx * stepLen, MapConst::MinPos, MapConst::MaxPosX);
+		float nz = std::clamp(cz + dz * stepLen, MapConst::MinPos, MapConst::MaxPosZ);
 		if (g_map.CircleBlocked(nx, nz, m_radius)) break;
 		cx = nx; cz = nz;
 	}
@@ -709,7 +882,10 @@ bool Dummy::TryRoll(uint32_t now, float dx, float dz)
 	g_stats.rolls++;
 	m_rolling = true;
 	m_rollStart = now;
-	m_rollReadyAt = now + (uint32_t)g_cfg.rollCooldownMs + 100;     // 서버 도착 편차 여유
+	m_rollReadyAt = now + (uint32_t)g_cfg.rollMs + 400;             // v9: 쿨타임 없음 (스태미나), 연속 구르기만 조금 띄움
+	m_stamina -= g_cfg.staminaRoll;
+	m_staminaUsedAt = now;
+	if (m_stamina <= 0.0f) { m_stamina = std::max(m_stamina, -5.0f); m_exhausted = true; }
 	m_rollFromX = m_x; m_rollFromZ = m_z;
 	m_rollToX = cx; m_rollToZ = cz;
 	m_aim = ToAim(dx, dz);
@@ -747,6 +923,7 @@ void Dummy::SelectTarget(uint32_t now)
 	{
 		const RemotePlayer& p = kv.second;
 		if (p.team == m_team) continue;     // 아군은 쏘지 않는다 (18.10)
+		if (p.downed) continue;             // 빈사는 쏘지 않는다 (교전으로 보지 않음 → 구하기가 끊기지 않게)
 		float age = std::min(TimeDiff(now, p.t), REMOTE_EXTRAPOLATE_MAX_MS) / 1000.0f;
 		float x = p.x + p.vx * age, z = p.z + p.vz * age;
 		float dx = x - m_x, dz = z - m_z;
@@ -892,22 +1069,9 @@ bool Dummy::LootTick(uint32_t now, float dt)
 	{
 		if (d > 1.5f)
 		{
-			// 직진, 막히면 잠시 옆으로 돌아간다
-			if (TimeDiff(now, m_lootDetourUntil) >= 0)
-			{
-				m_vx = dx / d * m_moveSpeed;
-				m_vz = dz / d * m_moveSpeed;
-			}
-			m_aim = ToAim(m_vx, m_vz);
-			if (!MoveStep(dt))
-			{
-				float side = Rand01() < 0.5f ? 1.0f : -1.0f;
-				float a = atan2f(dz, dx) + side * (PI_F * 0.5f + (Rand01() - 0.5f) * 0.8f);
-				m_vx = cosf(a) * m_moveSpeed;
-				m_vz = sinf(a) * m_moveSpeed;
-				m_lootDetourUntil = now + 600 + (uint32_t)RandInt(0, 600);
-				m_forceMove = true;
-			}
+			// 직선으로 못 가면 그 구역 깃발 거리장을 따라간다 (v9, 에어드랍은 깃발 10~25m 옆)
+			int reg = MapConst::RegionOfPos(target->x, target->z);
+			MoveToward(now, dt, target->x, target->z, m_hasFlag[reg] ? reg : -1);
 			return true;
 		}
 		// 도착: 멈추고 열기 시간(2초)만큼 정지
@@ -968,14 +1132,14 @@ void Dummy::FlushHits(uint32_t now)
 
 void Dummy::PickHeading(uint32_t now)
 {
-	float speed = m_moveSpeed * (Rand01() < g_cfg.sprintChance ? m_sprintMul : 1.0f);
+	float speed = Rand01() < g_cfg.sprintChance ? SprintSpeed() : m_moveSpeed;
 	for (int tryN = 0; tryN < 8; tryN++)
 	{
 		float a = Rand01() * 2.0f * PI_F;
 		float cx = cosf(a), cz = sinf(a);
 		float ax = m_x + cx * 3.0f, az = m_z + cz * 3.0f;
 		if (ax < MapConst::MinPos + m_radius || az < MapConst::MinPos + m_radius ||
-			ax > MapConst::MaxPos - m_radius || az > MapConst::MaxPos - m_radius) continue;
+			ax > MapConst::MaxPosX - m_radius || az > MapConst::MaxPosZ - m_radius) continue;
 		if (g_map.CircleBlocked(ax, az, m_radius) || g_map.SegmentBlocked(m_x, m_z, ax, az, false)) continue;
 		m_vx = cx * speed;
 		m_vz = cz * speed;
@@ -1000,7 +1164,7 @@ bool Dummy::MoveStep(float dt)
 	{
 		float nx = m_x + sx, nz = m_z + sz;
 		if (nx < MapConst::MinPos + m_radius || nz < MapConst::MinPos + m_radius ||
-			nx > MapConst::MaxPos - m_radius || nz > MapConst::MaxPos - m_radius ||
+			nx > MapConst::MaxPosX - m_radius || nz > MapConst::MaxPosZ - m_radius ||
 			g_map.CircleBlocked(nx, nz, m_radius))
 			return false;
 		m_x = nx;
@@ -1077,7 +1241,7 @@ void Dummy::SendMoveIfNeeded(uint32_t now)
 
 ////////////////////////////////////////////////////////////////////////
 // v8 진영전 행동 (game-spec 18.16)
-//  - 교전 중이 아니면 점령 가능한 깃발(가까운 3곳 중 무작위)로 가서 capture_range 안에서 CS_CAPTURE 유지
+//  - 교전 중이 아니면 점령 가능한 깃발(가까운 3곳 중 무작위)로 가서 capture_range 안에 서 있는다 (v9: F·CS_CAPTURE 없음)
 //  - 내 진영 구역이 공격받으면 defend_chance 확률로 그 깃발로 수비
 //  - 사망하면 가장 앞쪽(상대 본진에 가까운) 사용 가능 부활 거점 선택
 ////////////////////////////////////////////////////////////////////////
@@ -1092,13 +1256,8 @@ void Dummy::ResetWarState()
 
 void Dummy::ReleaseCaptureHold()
 {
-	if (!m_capHolding) return;
 	m_capHolding = false;
-	if (net != NetState::Connected) return;
-	PacketWriter w(PT_CS_CAPTURE);
-	w.W8(0);
-	w.W8(0);
-	Send(w);
+	m_capSpotRegion = -1;
 }
 
 void Dummy::PickObjective(uint32_t now)
@@ -1139,32 +1298,74 @@ void Dummy::PickObjective(uint32_t now)
 	if (n > 0) m_objRegion = c[RandInt(0, n - 1)].r;
 }
 
-bool Dummy::MoveToward(uint32_t now, float dt, float tx, float tz)
+// 목표로 이동. 직선이 막혀 있으면 navRegion 깃발의 거리장(Nav.h)을 따라 돌아간다 (v9: 건물·L자 벽에 갇히지 않게).
+// 거리장이 없으면 예전처럼 직진하다 막히면 잠시 옆으로
+bool Dummy::MoveToward(uint32_t now, float dt, float tx, float tz, int navRegion)
 {
 	float dx = tx - m_x, dz = tz - m_z;
 	float d = sqrtf(dx * dx + dz * dz);
 	if (d < 0.01f) return false;
+	NavField& nav = NavField::Instance();
+	float gx = tx, gz = tz;
+	float nfx = 0, nfz = 0;
+	if (navRegion >= 0)
+	{
+		if (m_hasFlag[navRegion]) { nfx = m_flagX[navRegion]; nfz = m_flagZ[navRegion]; }
+		else NavField::RegionCenter(navRegion, nfx, nfz);       // 깃발 없는 구역(본진): 가운데로 거리장
+	}
+	bool useNav = navRegion >= 0 && nav.Ready() && TimeDiff(now, m_detourUntil) >= 0 && !nav.LineWalkable(m_x, m_z, tx, tz) &&
+		nav.Waypoint(navRegion, nfx, nfz, m_x, m_z, gx, gz);
 	if (TimeDiff(now, m_detourUntil) >= 0)
 	{
-		float sp = m_moveSpeed * (d > 30.0f ? m_sprintMul : 1.0f);
-		float step = std::min(sp, d / std::max(dt, 0.01f));     // 목표를 지나치지 않게
-		m_vx = dx / d * step;
-		m_vz = dz / d * step;
+		float gdx = gx - m_x, gdz = gz - m_z;
+		float gd = sqrtf(gdx * gdx + gdz * gdz);
+		if (gd < 0.05f) { gdx = dx; gdz = dz; gd = d; }
+		float sp = d > 30.0f ? SprintSpeed() : m_moveSpeed;
+		float step = std::min(sp, (useNav ? std::max(gd, 1.0f) : d) / std::max(dt, 0.01f));     // 목표를 지나치지 않게
+		m_vx = gdx / gd * step;
+		m_vz = gdz / gd * step;
 	}
 	m_aim = ToAim(m_vx, m_vz);
 	if (!MoveStep(dt))
 	{
 		float side = Rand01() < 0.5f ? 1.0f : -1.0f;
-		float a = atan2f(dz, dx) + side * (PI_F * 0.5f + (Rand01() - 0.5f) * 0.8f);
+		float a = atan2f(m_vz, m_vx) + side * (PI_F * 0.5f + (Rand01() - 0.5f) * 0.8f);
 		m_vx = cosf(a) * m_moveSpeed;
 		m_vz = sinf(a) * m_moveSpeed;
-		m_detourUntil = now + 600 + (uint32_t)RandInt(0, 600);
+		m_detourUntil = now + (useNav ? 250 : 600 + (uint32_t)RandInt(0, 600));
 		m_forceMove = true;
 	}
 	return true;
 }
 
-// 깃발 이동·점령 중이면 true (배회하지 않음)
+bool Dummy::MoveToPoint(uint32_t now, float dt, float tx, float tz)
+{
+	NavField& nav = NavField::Instance();
+	if (!nav.Ready() || nav.LineWalkable(m_x, m_z, tx, tz)) return MoveToward(now, dt, tx, tz, -1);
+	float dx = tx - m_x, dz = tz - m_z;
+	if (dx * dx + dz * dz <= (float)((NavField::LOCAL_R - 2) * (NavField::LOCAL_R - 2)))
+	{
+		NavField::Local& L = m_local;
+		float mx = tx - L.tx, mz = tz - L.tz;
+		if (L.builtAt == 0 || TimeDiff(now, L.builtAt) > 1000 || mx * mx + mz * mz > 9.0f)
+		{
+			nav.BuildLocal(tx, tz, L);
+			L.builtAt = now | 1;
+		}
+		float wx, wz;
+		if (TimeDiff(now, m_detourUntil) >= 0 && nav.LocalWaypoint(L, m_x, m_z, wx, wz))
+		{
+			float ex = wx - m_x, ez = wz - m_z;
+			float ed = sqrtf(ex * ex + ez * ez);
+			// 경유점이 너무 가까우면 같은 방향으로 1m 앞을 목표로 (매 틱 감속 방지)
+			if (ed > 0.01f && ed < 1.0f) { wx = m_x + ex / ed; wz = m_z + ez / ed; }
+			return MoveToward(now, dt, wx, wz, -1);
+		}
+	}
+	return MoveToward(now, dt, tx, tz, MapConst::RegionOfPos(tx, tz));
+}
+
+// 깃발 이동·점령 중이면 true (배회하지 않음). v9: 점령 영역(capture_range) 안에 서 있으면 서버가 참여로 센다
 bool Dummy::CaptureTick(uint32_t now, float dt)
 {
 	if (!g_cfg.capture || !m_terrKnown || m_warResult) { ReleaseCaptureHold(); return false; }
@@ -1188,24 +1389,30 @@ bool Dummy::CaptureTick(uint32_t now, float dt)
 	float fx = m_flagX[m_objRegion], fz = m_flagZ[m_objRegion];
 	float dx = fx - m_x, dz = fz - m_z;
 	float d = sqrtf(dx * dx + dz * dz);
-	float holdDist = std::max(0.5f, g_cfg.captureRange - 1.0f);
-	if (d > holdDist)
+	if (!m_capHolding)
 	{
-		ReleaseCaptureHold();
-		MoveToward(now, dt, fx, fz);
-		return true;
-	}
-	// 도착: 먼저 멈춤을 보내고(이번 틱), 다음 틱에 F 유지 시작 - 정지 패킷이 시작 뒤에 도착하면 서버가 이동으로 보고 해제한다
-	if (m_vx != 0 || m_vz != 0) { m_vx = m_vz = 0; m_forceMove = true; return true; }
-	if (!m_capHolding && TimeDiff(now, m_lastMoveSend) >= MOVE_MIN_MS)
-	{
-		PacketWriter w(PT_CS_CAPTURE);
-		w.W8(1);
-		w.W8((uint8_t)m_objRegion);
-		Send(w);
+		// 영역 안 무작위 자리(깃발에서 영역 반지름의 60% 안)를 정해 두고 그리로 간다 → 한 점에 몰리지 않게
+		float stand = std::max(0.5f, g_cfg.captureRange * 0.6f);
+		if (m_capSpotRegion != m_objRegion)
+		{
+			float a = Rand01() * 2.0f * PI_F, rr = sqrtf(Rand01()) * stand;
+			m_capSpotX = fx + cosf(a) * rr;
+			m_capSpotZ = fz + sinf(a) * rr;
+			if (g_map.CircleBlocked(m_capSpotX, m_capSpotZ, m_radius)) { m_capSpotX = fx; m_capSpotZ = fz; }
+			m_capSpotRegion = m_objRegion;
+		}
+		float sx = m_capSpotX - m_x, sz = m_capSpotZ - m_z;
+		if (sx * sx + sz * sz > 0.6f * 0.6f || d > g_cfg.captureRange - 0.5f)
+		{
+			MoveToward(now, dt, m_capSpotX, m_capSpotZ, m_objRegion);
+			return true;
+		}
 		m_capHolding = true;
 		g_stats.captureHolds++;
 	}
+	// 영역 안: 멈춰서 버틴다 (밀려 나가면 다시 들어간다)
+	if (d > g_cfg.captureRange - 0.3f) { m_capHolding = false; return true; }
+	if (m_vx != 0 || m_vz != 0) { m_vx = m_vz = 0; m_forceMove = true; }
 	return true;
 }
 
@@ -1219,7 +1426,7 @@ void Dummy::ChooseRespawnPoint()
 		int r = m_spawns[i].region;
 		if (r >= War::REGIONS || m_terr.owner[r] != m_team) continue;
 		if (!War::IsBase(r) && (!m_conn[m_team][r] || (m_capFlags[r] & (CAPTURE_FLAG_ISOLATED | CAPTURE_FLAG_SPAWN_BLOCKED)) || m_capAtt[r] > 0)) continue;
-		int col = m_team == War::TEAM_L ? War::RegionX(r) : (War::RC - 1 - War::RegionX(r));     // 상대 본진 쪽일수록 큼
+		int col = m_team == War::TEAM_L ? War::RegionX(r) : (War::RX - 1 - War::RegionX(r));     // 상대 본진 쪽일수록 큼
 		if (col > bestCol || (col == bestCol && Rand01() < 0.5f)) { bestCol = col; best = i; }
 	}
 	PacketWriter w(PT_CS_RESPAWN_SELECT);
@@ -1229,9 +1436,133 @@ void Dummy::ChooseRespawnPoint()
 
 std::string Dummy::DebugState() const
 {
-	char buf[200];
-	snprintf(buf, sizeof(buf), "#%d team %d pos (%.1f,%.1f) v (%.1f,%.1f) terr %d flags %d obj %d%s hold %d remotes %zu target %u",
+	char buf[300];
+	snprintf(buf, sizeof(buf), "#%d team %d pos (%.1f,%.1f) v (%.1f,%.1f) terr %d flags %d obj %d%s hold %d remotes %zu target %u | leader %u (%.0f,%.0f) st %d revive %u st %.0f",
 		index, m_team, m_x, m_z, m_vx, m_vz, m_terrKnown ? 1 : 0, (int)std::count(m_hasFlag, m_hasFlag + War::REGIONS, true),
-		m_objRegion, m_objDefend ? "(def)" : "", m_capHolding ? 1 : 0, m_remotes.size(), m_targetId);
+		m_objRegion, m_objDefend ? "(def)" : "", m_capHolding ? 1 : 0, m_remotes.size(), m_targetId,
+		m_partyLeader, m_leaderX, m_leaderZ, (int)m_leaderState, m_reviveTarget, m_stamina);
 	return buf;
+}
+
+////////////////////////////////////////////////////////////////////////
+// v9 스태미나 · 빈사 구하기 · 파티장 따라가기 (game-spec 19.13, 19.17-3/9)
+////////////////////////////////////////////////////////////////////////
+// 서버와 같은 규칙: 달리면 초당 20 감소, 쓰지 않은 지 0.8초 뒤 초당 25 회복, 0이면 resume까지 걷기
+void Dummy::UpdateStamina(uint32_t now, float dt)
+{
+	float sp = sqrtf(m_vx * m_vx + m_vz * m_vz);
+	if (sp > m_moveSpeed * 1.05f)
+	{
+		m_stamina -= g_cfg.staminaSprintPerSec * dt;
+		m_staminaUsedAt = now;
+		if (m_stamina <= 0.0f) { m_stamina = 0.0f; m_exhausted = true; }
+	}
+	else if (TimeDiff(now, m_staminaUsedAt) >= g_cfg.staminaRegenDelayMs)
+		m_stamina = std::min(g_cfg.staminaMax, m_stamina + g_cfg.staminaRegenPerSec * dt);
+	if (m_exhausted && m_stamina >= g_cfg.staminaResume) m_exhausted = false;
+	if (m_exhausted && sp > m_moveSpeed)
+	{
+		// 지쳤으면 걷기 속도로
+		m_vx = m_vx / sp * m_moveSpeed;
+		m_vz = m_vz / sp * m_moveSpeed;
+	}
+}
+
+void Dummy::StopReviving()
+{
+	if (!m_reviveTarget) return;
+	if (m_reviveSent && net == NetState::Connected)
+	{
+		PacketWriter w(PT_CS_REVIVE);
+		w.W32(m_reviveTarget);
+		w.W8(0);
+		Send(w);
+	}
+	ReleaseRevive(m_reviveTarget, index);
+	m_reviveTarget = 0;
+	m_reviveSent = false;
+}
+
+// 적이 보이지 않을 때: 빈사 아군에게 가서 F 유지(CS_REVIVE). 빈사 1명당 예약한 더미 1명만 간다
+bool Dummy::ReviveTick(uint32_t now, float dt)
+{
+	if (m_reviveTarget)
+	{
+		auto it = m_remotes.find(m_reviveTarget);
+		if (it == m_remotes.end() || !it->second.downed || it->second.team != m_team || TimeDiff(now, m_reviveGiveUpAt) >= 0)
+		{
+			StopReviving();
+			return false;
+		}
+		const RemotePlayer& t = it->second;
+		float dx = t.x - m_x, dz = t.z - m_z;
+		float d = sqrtf(dx * dx + dz * dz);
+		if (d > 1.4f && !m_reviveSent)
+		{
+			MoveToPoint(now, dt, t.x, t.z);
+			return true;
+		}
+		if (d > 2.0f) { m_reviveSent = false; MoveToPoint(now, dt, t.x, t.z); return true; }
+		if (m_vx != 0 || m_vz != 0) { m_vx = m_vz = 0; m_forceMove = true; }
+		m_aim = ToAim(dx, dz);
+		if (!m_reviveSent)
+		{
+			SendMoveIfNeeded(now);
+			PacketWriter w(PT_CS_REVIVE);
+			w.W32(m_reviveTarget);
+			w.W8(1);
+			Send(w);
+			m_reviveSent = true;
+			g_stats.reviveStarts++;
+		}
+		return true;
+	}
+	// 가장 가까운 빈사 아군 (예약이 비어 있는 사람)
+	uint32_t best = 0;
+	float bestD = g_cfg.reviveSearchRange * g_cfg.reviveSearchRange;
+	for (auto& kv : m_remotes)
+	{
+		const RemotePlayer& p = kv.second;
+		if (!p.downed || p.team != m_team) continue;
+		float dx = p.x - m_x, dz = p.z - m_z, d2 = dx * dx + dz * dz;
+		if (d2 < bestD) { bestD = d2; best = kv.first; }
+	}
+	if (!best || !ClaimRevive(best, index, now)) return false;
+	g_stats.reviveClaims++;
+	ReleaseCaptureHold();
+	m_reviveTarget = best;
+	m_reviveSent = false;
+	m_reviveGiveUpAt = now + 15000 + (uint32_t)g_cfg.reviveMs;
+	return true;
+}
+
+// 파티원 더미: 파티장이 살아 있으면 followRange 안을 따라다닌다 (교전은 GameTick에서 먼저).
+// 파티장이 죽었거나 빈사·위치를 모르면 자유 행동 (false)
+bool Dummy::FollowTick(uint32_t now, float dt)
+{
+	if (m_partyLeader == 0 || m_partyLeader == m_myId) return false;
+	float lx = m_leaderX, lz = m_leaderZ;
+	auto it = m_remotes.find(m_partyLeader);
+	bool known = TimeDiff(now, m_leaderPosAt) < 3000 && m_leaderState == 0;
+	if (it != m_remotes.end() && !it->second.downed) { lx = it->second.x; lz = it->second.z; known = true; }
+	else if (it != m_remotes.end() && it->second.downed) known = false;
+	if (!known) return false;
+	float dx = lx - m_x, dz = lz - m_z;
+	float d = sqrtf(dx * dx + dz * dz);
+	// 파티장 둘레 3~5m의 자기 자리(번호별 각도)로 간다 → 한 점에 몰리지 않게
+	float a = (float)(index % 8) * (PI_F * 0.25f);
+	float gx = lx + cosf(a) * 4.0f, gz = lz + sinf(a) * 4.0f;
+	if (g_map.CircleBlocked(gx, gz, m_radius)) { gx = lx; gz = lz; }
+	float gdx = gx - m_x, gdz = gz - m_z;
+	float gd = sqrtf(gdx * gdx + gdz * gdz);
+	if (d > g_cfg.followRange || gd > 2.5f)
+	{
+		ReleaseCaptureHold();
+		int reg = MapConst::RegionOfPos(lx, lz);
+		(void)reg;
+		MoveToPoint(now, dt, gx, gz);
+		return true;
+	}
+	if (m_vx != 0 || m_vz != 0) { m_vx = m_vz = 0; m_forceMove = true; }
+	return true;
 }

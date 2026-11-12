@@ -12,6 +12,8 @@
 ////////////////////////////////////////////////////////////////////////
 #include "Common.h"
 #include "Dummy.h"
+#include "Nav.h"
+#include "Fill.h"
 #include "Network.h"
 #include "EventLog.h"
 #include "../ContentEchoServer/Utils/CrashDump.h"
@@ -19,6 +21,9 @@
 #include <conio.h>
 #include <psapi.h>
 #include <cstdio>
+#include <random>
+#include <unordered_map>
+#include <algorithm>
 #include <cstdarg>
 #include <vector>
 #include <algorithm>
@@ -77,81 +82,15 @@ namespace
 	//  - 서버 집계를 모르면(게임 중인 내 더미가 없음) 진영마다 1명만 먼저 넣어 집계를 받는다
 	//  - 같은 진영을 조절한 뒤 1.5초는 다시 조절하지 않는다 (서버 집계 반영 대기)
 	////////////////////////////////////////////////////////////////////
-	uint32_t g_fillCooldown[2] = { 0, 0 };
-	int g_fillMine[2] = { 0, 0 };
-
-	void FillControl(uint32_t now)
+	// fill 조절기 창구 (Fill.cpp)
+	struct MainFillHost : FillHost
 	{
-		if (!g_cfg.fillMode) return;
-		int n = g_allocated.load();
-		int pending[2] = { 0, 0 }, live[2] = { 0, 0 }, releasing[2] = { 0, 0 }, mine[2] = { 0, 0 };
-		std::vector<int> idle, pendingIdle[2], dead[2];
-		for (int i = 0; i < n; i++)
-		{
-			Dummy* d = g_dummies[i];
-			AcquireSRWLockShared(&d->lock);
-			int t = d->FillTeam();
-			NetState ns = d->Net();
-			GameState gs = d->Game();
-			bool rel = d->ReleasePending();
-			ReleaseSRWLockShared(&d->lock);
-			if (t < 0) { if (ns == NetState::Idle) idle.push_back(i); continue; }
-			mine[t]++;
-			if (rel || ns == NetState::Closing) releasing[t]++;
-			else if (ns == NetState::Connected && gs == GameState::Dead) { live[t]++; dead[t].push_back(i); }
-			else if (ns == NetState::Connected && gs == GameState::InGame) live[t]++;
-			else { pending[t]++; if (ns == NetState::Idle) pendingIdle[t].push_back(i); }
-		}
-		g_fillMine[0] = mine[0]; g_fillMine[1] = mine[1];
-		uint32_t at = g_teamCountAt.load();
-		bool fresh = at != 0 && TimeDiff(now, at) < 5000 && (live[0] + live[1]) > 0;
-		const int cap = std::max(0, g_cfg.teamCapacity);
-		auto activate = [&](int t, int count) {
-			for (int k = 0; k < count && !idle.empty(); k++)
-			{
-				Dummy* d = g_dummies[idle.back()];
-				idle.pop_back();
-				AcquireSRWLockExclusive(&d->lock);
-				d->SetFillTeam(t);
-				ReleaseSRWLockExclusive(&d->lock);
-			}
-		};
-		for (int t = 0; t < 2; t++)
-		{
-			if (TimeDiff(now, g_fillCooldown[t]) < 0) continue;
-			if (!fresh)
-			{
-				// 집계를 모름: 진영마다 1명만 넣어 SC_TEAM_COUNT를 받는다
-				if (mine[t] == 0 && cap > 0) { activate(t, 1); g_fillCooldown[t] = now + 1500; }
-				continue;
-			}
-			int effective = g_teamTotal[t].load() + pending[t] - releasing[t];
-			if (effective < cap)
-			{
-				activate(t, std::min(cap - effective, std::max(1, g_cfg.connectPerSec)));
-				g_fillCooldown[t] = now + 1500;
-			}
-			else if (effective > cap)
-			{
-				int excess = effective - cap;
-				for (size_t k = 0; k < pendingIdle[t].size() && excess > 0; k++, excess--)
-				{
-					Dummy* d = g_dummies[pendingIdle[t][k]];
-					AcquireSRWLockExclusive(&d->lock);
-					if (d->Net() == NetState::Idle) d->SetFillTeam(-1);
-					ReleaseSRWLockExclusive(&d->lock);
-				}
-				for (size_t k = 0; k < dead[t].size() && excess > 0; k++, excess--)
-				{
-					Dummy* d = g_dummies[dead[t][k]];
-					AcquireSRWLockExclusive(&d->lock);
-					d->RequestRelease();
-					ReleaseSRWLockExclusive(&d->lock);
-				}
-				g_fillCooldown[t] = now + 1500;
-			}
-		}
-	}
+		int Allocated() override { return g_allocated.load(); }
+		Dummy* At(int i) override { return g_dummies[i]; }
+		bool Grow() override { int n = g_allocated.load(); if (n >= g_cfg.maxDummies) return false; EnsureAllocated(n + 1); return true; }
+	};
+	MainFillHost g_fillHost;
+	void FillControl(uint32_t now) { ::FillControl(g_fillHost, now); }
 
 	unsigned __stdcall LogicThread(void* arg)
 	{
@@ -337,6 +276,9 @@ namespace
 			     cur.shots, cur.hitsReported, cur.hitsConfirmed, cur.deaths, nAll ? wc.weakSum / nAll : 0.0, g_cfg.weaknessMin, g_cfg.weaknessMax,
 			     (long long)g_stats.specialPickups.load());
 			Line(" [진영전]  점령 시도 %lld   부활 %lld", (long long)g_stats.captureHolds.load(), (long long)g_stats.respawns.load());
+			Line(" [v9]      파티 더미 %d   로비 봇 %d (누적 %lld)   빈사 %lld   구하기 시작 %lld / 완료 %lld   사망 후 끊기 %lld",
+			     g_fillParty, g_botCount, (long long)g_stats.botsAdded.load(), (long long)g_stats.downs.load(),
+			     (long long)g_stats.reviveStarts.load(), (long long)g_stats.revives.load(), (long long)g_stats.quits.load());
 		}
 		Line(" [검증]    위치보정 %.0f/s (누적 %lld)   킥: 타임아웃 %lld  잘못된패킷 %lld  치트의심 %lld  서버종료 %lld",
 		     rate(cur.corrections, prev.corrections), cur.corrections, cur.kicks[1], cur.kicks[2], cur.kicks[3], cur.kicks[4]);
@@ -508,6 +450,7 @@ int main(int argc, char** argv)
 		printf("obstacle map %s: wall %d, low %d, hash 0x%08X\n", g_cfg.obstacleMap.c_str(), g_map.WallCells(), g_map.LowCells(), g_map.Hash());
 	else
 		printf("[경고] 엄폐물 맵 %s 로드 실패 (%s) → 엄폐물 무시하고 이동. 서버가 이동을 거부해 더미가 킥될 수 있음\n", g_cfg.obstacleMap.c_str(), err.c_str());
+	NavField::Instance().Init(g_map, 0.5f);      // v9 더미 길찾기 (걸을 수 있는 칸)
 
 	// ---- 인원 ----
 	int count = argCount >= 0 ? argCount : g_cfg.count;

@@ -1,12 +1,14 @@
 ////////////////////////////////////////////////////////////////////////
 // [테스트 전용] 리눅스에서 Dummy 로직(Dummy.cpp)만 돌려 보는 하네스.
 //  - Windows IOCP Network 대신 단일 스레드 poll() 소켓, EventLog는 stdout
-//  - fill 조절기는 main.cpp의 FillControl과 같은 규칙을 축약해 둔다 (main.cpp는 Windows 콘솔 의존)
-// 빌드: g++ -std=c++20 -O1 -I test/shim test/linux_harness.cpp Dummy.cpp ../GameServer/ObstacleMap.cpp -o /tmp/dummy_harness
-// 실행: /tmp/dummy_harness <port> <seconds> <fill|fixed:N> [cap] [token] [map]
+//  - fill 조절기는 Windows main과 같은 Fill.cpp (FillHost로 더미 벡터를 넘김)
+// 빌드: g++ -std=c++20 -O1 -I test/shim test/linux_harness.cpp Dummy.cpp Nav.cpp Fill.cpp ../GameServer/ObstacleMap.cpp -o /tmp/dummy_harness
+// 실행: /tmp/dummy_harness <port> <seconds> <fill|fixed:N> [cap] [token] [map] [fill_max]
 ////////////////////////////////////////////////////////////////////////
 #include "../Common.h"
 #include "../Dummy.h"
+#include "../Nav.h"
+#include "../Fill.h"
 #include "../Network.h"
 #include "../EventLog.h"
 #include <sys/socket.h>
@@ -106,33 +108,14 @@ static void Pump(Dummy* d, uint32_t now)
 	}
 }
 
-// main.cpp FillControl 축약판 (같은 규칙)
-static uint32_t s_cool[2] = { 0, 0 };
-static void Fill(std::vector<Dummy*>& ds, uint32_t now)
+// fill 조절기는 Windows main과 같은 Fill.cpp를 쓴다
+struct HarnessFillHost : FillHost
 {
-	int pending[2] = {}, live[2] = {}, releasing[2] = {}, mine[2] = {};
-	std::vector<Dummy*> idle, dead[2];
-	for (Dummy* d : ds)
-	{
-		int t = d->FillTeam();
-		if (t < 0) { if (d->Net() == NetState::Idle) idle.push_back(d); continue; }
-		mine[t]++;
-		if (d->ReleasePending()) releasing[t]++;
-		else if (d->Net() == NetState::Connected && d->Game() == GameState::Dead) { live[t]++; dead[t].push_back(d); }
-		else if (d->Net() == NetState::Connected && d->Game() == GameState::InGame) live[t]++;
-		else pending[t]++;
-	}
-	uint32_t at = g_teamCountAt.load();
-	bool fresh = at && TimeDiff(now, at) < 5000 && (live[0] + live[1]) > 0;
-	for (int t = 0; t < 2; t++)
-	{
-		if (TimeDiff(now, s_cool[t]) < 0) continue;
-		if (!fresh) { if (mine[t] == 0 && !idle.empty()) { idle.back()->SetFillTeam(t); idle.pop_back(); s_cool[t] = now + 1500; } continue; }
-		int eff = g_teamTotal[t].load() + pending[t] - releasing[t];
-		if (eff < g_cfg.teamCapacity) { for (int k = 0; k < g_cfg.teamCapacity - eff && !idle.empty(); k++) { idle.back()->SetFillTeam(t); idle.pop_back(); } s_cool[t] = now + 1500; }
-		else if (eff > g_cfg.teamCapacity) { int ex = eff - g_cfg.teamCapacity; for (Dummy* d : dead[t]) { if (ex-- <= 0) break; d->RequestRelease(); } s_cool[t] = now + 1500; }
-	}
-}
+	std::vector<Dummy*>* ds = nullptr;
+	int Allocated() override { return (int)ds->size(); }
+	Dummy* At(int i) override { return (*ds)[i]; }
+	bool Grow() override { Dummy* d = new Dummy(); d->Init((int)ds->size()); ds->push_back(d); return true; }
+};
 
 int main(int argc, char** argv)
 {
@@ -142,18 +125,47 @@ int main(int argc, char** argv)
 	g_cfg.teamCapacity = argc > 4 ? atoi(argv[4]) : 3;
 	g_cfg.dummyToken = argc > 5 ? argv[5] : "";
 	std::string map = argc > 6 ? argv[6] : "";
+	if (argc > 7) g_cfg.fillMax = atoi(argv[7]);
 	g_cfg.fillMode = mode == "fill";
-	int count = g_cfg.fillMode ? 2 * (g_cfg.teamCapacity + 4) : atoi(mode.c_str() + 6);
+	int count = g_cfg.fillMode ? std::min(g_cfg.fillMax + 8, 2 * (g_cfg.teamCapacity + 4)) : atoi(mode.c_str() + 6);
 	if (!map.empty()) { std::string err; g_map.LoadBmp(map.c_str(), err); }
+	NavField::Instance().Init(g_map, 0.5f);
 	g_targetCount = g_cfg.fillMode ? 0 : count;
 	std::vector<Dummy*> ds;
 	for (int i = 0; i < count; i++) { Dummy* d = new Dummy(); d->Init(i); ds.push_back(d); }
+	HarnessFillHost host;
+	host.ds = &ds;
 	uint32_t start = RealNow(), lastFill = 0, lastPrint = 0;
+	// 갇힘 측정 (v9): 10초마다 위치를 기록해, 살아서 점령·교전 중이 아닌데 30초 동안 3m 안에 머문 더미 수
+	std::vector<std::vector<std::pair<float, float>>> trail(count);
+	uint32_t lastTrail = 0;
 	while (TimeDiff(RealNow(), start) < secs * 1000)
 	{
 		uint32_t now = RealNow();
 		for (Dummy* d : ds) { Pump(d, now); d->Tick(now); }
-		if (g_cfg.fillMode && TimeDiff(now, lastFill) >= 1000) { lastFill = now; Fill(ds, now); }
+		if (g_cfg.fillMode && TimeDiff(now, lastFill) >= 1000) { lastFill = now; FillControl(host, now); }
+		if (TimeDiff(now, lastTrail) >= 10000)
+		{
+			lastTrail = now;
+			int stuck = 0, alive = 0;
+			if (trail.size() < ds.size()) trail.resize(ds.size());
+			for (int i = 0; i < (int)ds.size(); i++)
+			{
+				Dummy* d = ds[i];
+				bool ok = d->Net() == NetState::Connected && d->Game() == GameState::InGame && !d->CaptureHolding() && !d->InCombat();
+				if (!ok) { trail[i].clear(); continue; }
+				alive++;
+				trail[i].push_back({ d->PosX(), d->PosZ() });
+				if (trail[i].size() > 4) trail[i].erase(trail[i].begin());
+				if (trail[i].size() == 4)
+				{
+					float mx = 0;
+					for (auto& p : trail[i]) mx = std::max(mx, hypotf(p.first - trail[i][0].first, p.second - trail[i][0].second));
+					if (mx < 3.0f) { stuck++; printf("   STUCK #%d at (%.1f, %.1f)\n", i, d->PosX(), d->PosZ()); }
+				}
+			}
+			printf("[stuck] %d / %d moving dummies stayed within 3m for 30s\n", stuck, alive);
+		}
 		if (TimeDiff(now, lastPrint) >= 2000)
 		{
 			lastPrint = now;
@@ -164,8 +176,10 @@ int main(int argc, char** argv)
 				(long long)g_stats.captureHolds, (long long)g_stats.respawns, (long long)g_stats.kills, (long long)g_stats.shots,
 				(long long)g_stats.hitsConfirmed, (long long)g_stats.corrections, (long long)g_stats.kicks[2], (long long)g_stats.kicks[3],
 				(long long)g_stats.teamLocked, (long long)g_stats.fillReleased);
+			printf("      v9: party %d bots %d | downs %lld claims %lld starts %lld revives %lld quits %lld botsAdded %lld\n", g_fillParty, g_botCount,
+				(long long)g_stats.downs, (long long)g_stats.reviveClaims, (long long)g_stats.reviveStarts, (long long)g_stats.revives, (long long)g_stats.quits, (long long)g_stats.botsAdded);
 #ifdef HARNESS_DEBUG
-			for (Dummy* d : ds) if (d->Net() == NetState::Connected)
+			for (Dummy* d : ds) if (d->Net() == NetState::Connected && d->BotAdded())
 				printf("   %s\n", d->DebugState().c_str());
 #endif
 			fflush(stdout);

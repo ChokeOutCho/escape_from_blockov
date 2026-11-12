@@ -26,16 +26,19 @@
     "capture_base_ms": 2000,
     "capture_decay_per_sec": 10,
     "isolate_flip_ms": 3000,
-    "respawn_ms": 12000,
+    "respawn_ms": 6000,
     "spawn_block_ms": 3000,
     "war_result_ms": 2000,
     "capture_state_interval_ms": 100,
     "party_invite_ms": 1500,
     "party_code_ttl_ms": 1500,
+    "dummy_token": "tok123",
+    "team_human_max": 4,
     "party_pos_interval_ms": 300,
     "obstacle_map": "none.bmp",
     "test_spawn_sector_x": 12,
     "test_spawn_sector_y": 13,
     "test_spawn_radius": 2,
-    "test_mode": true
+    "test_mode": true,
+    "downed_decay_per_sec": 1000
 }

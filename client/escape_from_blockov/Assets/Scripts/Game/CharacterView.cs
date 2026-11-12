@@ -4,6 +4,7 @@ namespace Blockov.Game
 {
     /// <summary>
     /// 캐릭터 공통 표시: Capsule(높이 2, 반지름 0.5) + 조준 방향 표시, 이름·HP(HUD가 그림), 사망 연출.
+    /// v9: 빈사 = 엎드려 기어가는 자세(이동 방향으로 꿈틀), 사망 = 2초 동안 쓰러진 뒤 사라짐 (19.15, 19.16)
     /// 판정은 X-Z 평면 원(반지름 CharacterRadius). 게임 로직 좌표는 (x, z), y는 표시용.
     /// </summary>
     public class CharacterView : MonoBehaviour
@@ -23,6 +24,14 @@ namespace Blockov.Game
         /// <summary>v8 진영 (0 L, 1 R). 몸 색 = 진영색, 파티원은 연두 (game-spec 18.10)</summary>
         public byte Team { get; private set; }
         public bool IsPartyMember { get; private set; }
+        /// <summary>v9 빈사 (SC_PLAYER_DOWN ~ 부활·사망). DownedHp는 서버 값 + 초당 DownedDecay 감소 예측</summary>
+        public bool IsDowned { get; private set; }
+        public float DownedHp { get; private set; }
+        public float DownedDecay { get; set; } = 6f;
+        float _downedHpAt;
+        /// <summary>v9 부활 중 (다른 사람이 F로 살리는 중): 끝나는 서버 시각, 0 = 아님</summary>
+        public double ReviveEndMs { get; set; }
+        public uint ReviverId { get; set; }
 
         public Vector2 PosXZ => new Vector2(transform.position.x, transform.position.z);
 
@@ -36,6 +45,9 @@ namespace Blockov.Game
         MaterialPropertyBlock _mpb;
         Color _baseColor;
         float _dieStart;
+        Vector3 _fallAxis = Vector3.right;
+        Vector3 _lastPos;
+        float _crawlPhase;
         byte _shownWeapon = 255;
         float _gunLen = 0.9f;
 
@@ -84,10 +96,45 @@ namespace Blockov.Game
         public void Revive()
         {
             IsDying = false;
+            IsDowned = false;
+            ReviveEndMs = 0;
+            ReviverId = 0;
             transform.localScale = Vector3.one;
+            if (_pivot != null) { _pivot.localRotation = Quaternion.identity; _pivot.localPosition = new Vector3(0, 1f, 0); }
             Hp = MaxHp;
             LastDamageTime = -10f;
             ApplyColor(_baseColor);
+        }
+
+        /// <summary>v9 빈사 시작 (hp = 빈사 체력)</summary>
+        public void SetDowned(float hp, float decayPerSec)
+        {
+            IsDowned = true;
+            DownedHp = hp;
+            _downedHpAt = Time.time;
+            if (decayPerSec > 0) DownedDecay = decayPerSec;
+            Hp = 0;
+        }
+
+        /// <summary>빈사 체력 갱신 (SC_DAMAGE)</summary>
+        public void SetDownedHp(float hp)
+        {
+            DownedHp = hp;
+            _downedHpAt = Time.time;
+            LastDamageTime = Time.time;
+        }
+
+        /// <summary>지금 예상 빈사 체력 (마지막 서버 값에서 초당 감소)</summary>
+        public float DownedHpNow => IsDowned ? Mathf.Max(0f, DownedHp - DownedDecay * (Time.time - _downedHpAt)) : 0f;
+
+        /// <summary>v9 부활 (아군이 살림): 일어선다</summary>
+        public void StandUp(ushort hp)
+        {
+            IsDowned = false;
+            ReviveEndMs = 0;
+            ReviverId = 0;
+            Hp = hp;
+            if (_pivot != null) { _pivot.localRotation = Quaternion.identity; _pivot.localPosition = new Vector3(0, 1f, 0); }
         }
 
         public void SetAim(float angleDeg)
@@ -139,8 +186,14 @@ namespace Blockov.Game
         {
             if (IsDying) return;
             IsDying = true;
+            IsDowned = false;
             _dieStart = Time.time;
             Hp = 0;
+            // 조준 반대쪽으로 넘어진다
+            float rad = AimAngle * Mathf.Deg2Rad;
+            var fwd = new Vector3(Mathf.Cos(rad), 0, Mathf.Sin(rad));
+            _fallAxis = Vector3.Cross(Vector3.up, -fwd);
+            if (_fallAxis.sqrMagnitude < 1e-4f) _fallAxis = Vector3.right;
         }
 
         // 들고 있는 총 모양 (1 권총 / 2 샷건 / 3 저격총)
@@ -164,17 +217,44 @@ namespace Blockov.Game
         {
             if (_renderers == null) return;
             UpdateWeaponVisual();
-            UpdateRoll();
             if (IsDying)
             {
-                float t = (Time.time - _dieStart) / 0.6f;
-                transform.localScale = Vector3.one * Mathf.Max(0.01f, 1f - t);
-                ApplyColor(Color.Lerp(Color.white, _baseColor, t));
-                if (t >= 1f && !IsLocal) Destroy(gameObject);
+                // 2초 쓰러짐 (19.16): 0.35초 동안 넘어짐 → 누운 채 → 마지막 0.4초 동안 가라앉으며 사라짐
+                float el = Time.time - _dieStart;
+                float fall = Mathf.Clamp01(el / 0.35f);
+                if (_pivot != null)
+                {
+                    _pivot.localRotation = Quaternion.AngleAxis(88f * (1f - (1f - fall) * (1f - fall)), _fallAxis);
+                    _pivot.localPosition = new Vector3(0, Mathf.Lerp(1f, 0.5f, fall), 0);
+                }
+                float sink = Mathf.Clamp01((el - (GameSession.DeathFallSeconds - 0.4f)) / 0.4f);
+                transform.localScale = Vector3.one * Mathf.Max(0.01f, 1f - sink);
+                ApplyColor(Color.Lerp(_baseColor * 0.55f, Color.gray, sink));
+                if (el >= GameSession.DeathFallSeconds && !IsLocal) Destroy(gameObject);
                 return;
             }
+            if (IsDowned) UpdateCrawl();
+            else UpdateRoll();
             float flash = Mathf.Clamp01(1f - (Time.time - LastDamageTime) / 0.15f);
-            ApplyColor(Color.Lerp(_baseColor, Color.white, flash));
+            var bc = IsDowned ? Color.Lerp(_baseColor, new Color(0.35f, 0.35f, 0.35f), 0.45f) : _baseColor;
+            ApplyColor(Color.Lerp(bc, Color.white, flash));
+        }
+
+        // 빈사: 엎드린 자세 (몸을 이동·조준 방향으로 눕히고, 움직이면 좌우로 꿈틀)
+        void UpdateCrawl()
+        {
+            if (_pivot == null) return;
+            var pos = transform.position;
+            var mv = pos - _lastPos;
+            _lastPos = pos;
+            float speed = Time.deltaTime > 0 ? mv.magnitude / Time.deltaTime : 0f;
+            if (speed > 0.2f) _crawlPhase += Time.deltaTime * 9f;
+            float rad = AimAngle * Mathf.Deg2Rad;
+            var fwd = new Vector3(Mathf.Cos(rad), 0, Mathf.Sin(rad));
+            var axis = Vector3.Cross(Vector3.up, fwd);
+            float wiggle = speed > 0.2f ? Mathf.Sin(_crawlPhase) * 12f : 0f;
+            _pivot.localRotation = Quaternion.AngleAxis(wiggle, Vector3.up) * Quaternion.AngleAxis(80f, axis);
+            _pivot.localPosition = new Vector3(0, 0.45f + Mathf.Abs(Mathf.Sin(_crawlPhase)) * 0.05f, 0);
         }
 
         void ApplyColor(Color c)

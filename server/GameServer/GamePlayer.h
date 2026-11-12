@@ -106,14 +106,14 @@ struct ViolationCounter
 	}
 };
 
-enum class PlayerState : uint8_t { Alive, Dead };
+enum class PlayerState : uint8_t { Alive, Downed, Dead };     // v9 Downed = 빈사 (19.15)
 
 // 위반 종류 (game-spec 11.4). 킥 로그에 종류별 횟수와 마지막 종류를 남긴다
 enum ViolationKind : uint8_t
 {
 	VIOL_NONE = 0,
 	// 이동 위반 (5초 10회)
-	VIOL_MOVE_VALUE, VIOL_MOVE_SPEED, VIOL_MOVE_BLOCKED, VIOL_MOVE_BUDGET, VIOL_ROLL_COOLDOWN,
+	VIOL_MOVE_VALUE, VIOL_MOVE_SPEED, VIOL_MOVE_BLOCKED, VIOL_MOVE_BUDGET, VIOL_ROLL_STAMINA,
 	// 부정 행위 (10초 20회)
 	VIOL_FIRE_WEAPON, VIOL_FIRE_SEQ, VIOL_FIRE_VALUE, VIOL_FIRE_DIR, VIOL_FIRE_ORIGIN, VIOL_FIRE_FUTURE, VIOL_FIRE_RATE,
 	VIOL_HIT_FAKE_SHOT, VIOL_HIT_WEAPON, VIOL_HIT_PELLET, VIOL_HIT_PIERCE, VIOL_HIT_DUP, VIOL_HIT_SELF,
@@ -170,8 +170,8 @@ public:
 	bool isDummy = false;           // 더미 토큰으로 들어옴 (다른 플레이어에게는 보내지 않음)
 	uint32_t partyId = 0;           // 0 = 없음
 	uint32_t pendingPartyId = 0;    // EntryContent가 디렉터리 자리를 예약해 둔 파티 (OnEnter에서 확정)
-	int captureRegion = -1;         // 점령 참여 중인 구역 (-1 = 없음)
-	float captureX = 0, captureZ = 0;   // 점령 시작 위치 (0.3m 넘게 움직이면 해제)
+	int captureRegion = -1;         // 이번 틱 서 있는 점령 영역의 구역 (-1 = 없음, v9: 위치로 판정)
+	uint32_t lastCombatMs = 0;      // 마지막 교전 시각 (사격·피격, 무작위 관전 대상 선정용)
 	float contribAccum = 0;         // 점령 기여 누적 (10%마다 점수)
 	float contribTotal = 0;         // 전쟁 동안 기여 합 (통계)
 	uint32_t capturesDone = 0;      // 점령 완료 참여 수 (통계)
@@ -195,9 +195,22 @@ public:
 
 	// 구르기 (4.2)
 	uint32_t rollUntil = 0;             // 구르기 끝 시각 (이 전의 CS_MOVE 무시)
-	uint32_t rollReadyAt = 0;           // 다음 구르기 가능 시각
 	bool rolling = false;
 	bool rollCheckPending = false;      // 구르기 후 첫 CS_MOVE에서 도착점 차이 검사
+
+	// v9 스태미나 (19.17-3): 달리기·구르기. 서버는 클라보다 15만큼 더 내려가야 지친 것으로 본다(지연 여유)
+	float stamina = 100.0f;
+	bool exhausted = false;             // 지침: 회복해서 stamina_resume이 될 때까지 걷기 속도 예산
+	bool sprinting = false;             // 마지막 CS_MOVE 속도가 걷기보다 빠름
+	uint32_t staminaUsedAt = 0;         // 마지막으로 쓴 시각 (회복 지연 기준)
+
+	// v9 빈사 (19.15)
+	float downedHp = 0;
+	uint32_t downedBy = 0;              // 빈사로 만든 사람 (처치 점수)
+	uint32_t downedAt = 0;
+	uint32_t reviverId = 0;             // 지금 살리고 있는 아군 (0 = 없음)
+	uint32_t reviveEndMs = 0;
+	uint32_t revivingTarget = 0;        // 내가 살리고 있는 대상
 
 	// 붕대 (6.2)
 	uint32_t bandageUntil = 0;
@@ -218,6 +231,10 @@ public:
 	ShotRecord shots[SHOT_RING];
 
 	bool IsAlive() const { return state == PlayerState::Alive; }
+	bool IsDowned() const { return state == PlayerState::Downed; }
+	bool IsDead() const { return state == PlayerState::Dead; }
+	bool InWorld() const { return state != PlayerState::Dead; }      // 섹터에 등록되어 보이는 상태 (생존·빈사)
+	uint8_t StateCode() const { return IsAlive() ? 0 : (IsDowned() ? 1 : 2); }
 
 	ShotRecord* FindShot(uint32_t seq)
 	{

@@ -15,6 +15,7 @@ const T = {
   SC_ENTER_GAME: 3100, SC_WEAPON_DEFS: 3101, SC_CREATE: 3102, SC_DELETE: 3103, SC_MOVE: 3104, SC_CORRECT: 3105,
   SC_FIRE: 3106, SC_DAMAGE: 3107, SC_DIE: 3108, SC_DEATH_RESULT: 3109, SC_PONG: 3113,
   SC_INVENTORY: 3115, SC_ROLL: 3116, SC_HP: 3117, SC_C_CREATE: 3118, SC_C_DELETE: 3119, SC_CONTENTS: 3120, SC_AIRDROP: 3121,
+  SC_RESPAWN: 3128,
 };
 const NAMES = Object.fromEntries(Object.entries(T).map(([k, v]) => [v, k]));
 
@@ -51,6 +52,7 @@ function parse(p) {
     case T.SC_C_CREATE: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 13; m.list.push({ id: p.readUInt32LE(o), ctype: p[o + 4], x: p.readFloatLE(o + 5), z: p.readFloatLE(o + 9) }); } break;
     case T.SC_C_DELETE: m.ids = []; for (let i = 0; i < p[2]; i++) m.ids.push(p.readUInt32LE(3 + i * 4)); break;
     case T.SC_CONTENTS: Object.assign(m, { id: p.readUInt32LE(2), special: p[6], durability: p.readUInt16LE(7), bandages: p[9] }); break;
+    case T.SC_RESPAWN: Object.assign(m, { x: p.readFloatLE(2), z: p.readFloatLE(6) }); break;
     case T.SC_AIRDROP: Object.assign(m, { id: p.readUInt32LE(2), x: p.readFloatLE(6), z: p.readFloatLE(10), sx: p[14], sy: p[15], isNew: p[16] }); break;
   }
   return m;
@@ -87,7 +89,7 @@ class Bot {
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
   async enter(name, team = nextTeam()) {
     this.team = team;
-    this.send(new W(T.CS_ENTER_GAME).u32(8).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0));
+    this.send(new W(T.CS_ENTER_GAME).u32(9).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0));
     this.me = await this.wait(T.SC_ENTER_GAME);
     this.x = this.me.x; this.z = this.me.z; this.id = this.me.id;
     const sent = this.now(); this.send(new W(T.CS_PING).u32(sent));
@@ -188,10 +190,22 @@ class Bot {
     `SC_ROLL 3x3 방송: (${roll && roll.sx.toFixed(1)},${roll && roll.sz.toFixed(1)}) → (${roll && roll.ex.toFixed(1)},${roll && roll.ez.toFixed(1)}) 약 9m`);
   check((await a.wait(T.SC_ROLL, () => true, 300)) === null, '본인은 SC_ROLL 받지 않음');
   a.x = r0x; a.z = r0z + 9;
-  await sleep(100);
+  // v9 스태미나 (19.17-3): 쿨타임 없음, 1회 30. 100 → 70 → 40 → 10 이면 다음 구르기는 거부
+  await sleep(50);
+  a.send(new W(T.CS_ROLL).f(a.x).f(a.z).f(1).f(0));
+  const rr2 = await b.wait(T.SC_ROLL, m => m.id === a.id, 800);
+  check(rr2 !== null, '쿨타임 없이 바로 다시 구르기 (스태미나 70)');
+  a.x = rr2 ? rr2.ex : a.x; a.z = rr2 ? rr2.ez : a.z;
+  await sleep(300);
+  a.send(new W(T.CS_ROLL).f(a.x).f(a.z).f(-1).f(0));
+  const rr3 = await b.wait(T.SC_ROLL, m => m.id === a.id, 800);
+  check(rr3 !== null, '세 번째 구르기 (스태미나 40)');
+  a.x = rr3 ? rr3.ex : a.x; a.z = rr3 ? rr3.ez : a.z;
+  await sleep(300);
+  const ex = a.x, ez = a.z;
   a.send(new W(T.CS_ROLL).f(a.x).f(a.z).f(1).f(0));
   const cd = await a.wait(T.SC_CORRECT, () => true, 800);
-  check(cd && Math.abs(cd.z - (r0z + 9)) < 0.3, '쿨타임(3초) 중 구르기 → 거부 + 서버 위치로 보정');
+  check(cd && Math.abs(cd.x - ex) < 0.3 && Math.abs(cd.z - ez) < 0.3, '스태미나 10 → 구르기 거부 + 서버 위치로 보정');
   check((await b.wait(T.SC_ROLL, () => true, 300)) === null, '거부된 구르기는 방송 없음');
   a.move(a.x, a.z, 0, 0);
   check((await a.wait(T.SC_CORRECT, () => true, 400)) === null, '구르기 도착점에서 이동 → 보정 없음');
@@ -199,7 +213,7 @@ class Bot {
   const r1x = a.x, r1z = a.z;
   a.send(new W(T.CS_ROLL).f(a.x).f(a.z).f(0).f(-1));
   const roll2 = await b.wait(T.SC_ROLL, m => m.id === a.id, 800);
-  check(roll2 !== null, '쿨타임 후 다시 구르기 가능');
+  check(roll2 !== null, '스태미나 회복(0.8초 뒤 초당 25) 후 다시 구르기 가능');
   await sleep(350);
   a.move(r1x, r1z, 0, 0);   // 도착점이 아닌 시작점에서 이동 보고 → 서버 계산과 9m 차이
   const cor2 = await a.wait(T.SC_CORRECT, () => true, 800);
@@ -241,17 +255,17 @@ class Bot {
   check(invA1 !== null, '가방 붕대 획득 → A 붕대 3');
   const bc2 = await a.wait(T.SC_CONTENTS, m => m.id === bagItem.id && m.bandages === 0, 800);
   check(bc2 !== null, '내용 갱신 SC_CONTAINER_CONTENTS (붕대 0)');
-  check((await a.wait(T.SC_C_DELETE, m => m.ids.includes(bagItem.id), 500)) === null, '빈 가방은 즉시 사라지지 않음');
+  check((await a.wait(T.SC_C_DELETE, m => m.ids.includes(bagItem.id), 800)) !== null, 'v9: 빈 가방은 즉시 제거');
 
   console.log('== 에어드랍');
   const ad1 = adImm;
   check(ad1 && ad1.sx === Math.floor(ad1.x / 50) && ad1.sy === Math.floor(ad1.z / 50), '섹터 번호가 위치와 일치');
   const asx = Math.floor(a.x / 50), asy = Math.floor(a.z / 50);
-  check(ad1 && Math.max(Math.abs(ad1.sx - asx), Math.abs(ad1.sy - asy)) <= 2, `첫 에어드랍은 인원이 있는 접전 구역 깃발 근처 (A 섹터 ${asx},${asy})`);
+  check(ad1 && Math.floor(ad1.sx / 3) === 3 && Math.max(Math.abs(ad1.sx - asx), Math.abs(ad1.sy - asy)) <= 2, `첫 에어드랍은 인원이 있는 접전 구역(가운데 중립 열) 깃발 근처 (A 섹터 ${asx},${asy})`);
   // test/item: 주기 3초, 인원 1명당 1개(airdrop_players_per 1), 최대 2 → 지금쯤 2개
   const ad2 = await a.wait(T.SC_AIRDROP, m => m.isNew === 1 && m.id !== ad1.id, 4000);
-  const reg = (m) => Math.floor(m.sy / 3) * 10 + Math.floor(m.sx / 3);
-  check(ad2 && reg(ad2) !== reg(ad1) && [4, 5].includes(Math.floor(ad2.sx / 3)), `두 번째 에어드랍은 다른 접전 구역 (v8, 섹터 ${ad2 && ad2.sx},${ad2 && ad2.sy})`);
+  const reg = (m) => Math.floor(m.sy / 3) * 7 + Math.floor(m.sx / 3);
+  check(ad2 && reg(ad2) !== reg(ad1) && Math.floor(ad2.sx / 3) === 3, `두 번째 에어드랍은 다른 접전 구역 (v9 시작 시 가운데 중립 열, 섹터 ${ad2 && ad2.sx},${ad2 && ad2.sy})`);
   check(c.all.some(m => m.type === T.SC_AIRDROP && m.id === ad2.id), '같은 방의 C도 에어드랍 수신 (방 전체)');
   check((await a.wait(T.SC_AIRDROP, m => m.isNew === 1, 3500)) === null, '최대(2)에 도달하면 다음 회차 건너뜀');
   const d = new Bot('D'); await d.connect(); await d.enter('Delta');
@@ -280,12 +294,16 @@ class Bot {
   check(left !== null, '열어 둔 D에게 내용 갱신: 최대를 넘는 붕대 3개는 남음');
   d.send(new W(T.CS_TAKE).u32(ad1.id).u8(1));
   const invD = await d.wait(T.SC_INVENTORY, m => m.special === special, 800);
-  check(invD && invD.durability === maxDur && invD.equipped === 2, `D 특수 무기 획득 (장착은 권총 유지) ${invD && JSON.stringify(invD)}`);
+  check(invD && invD.durability === maxDur && invD.equipped === 1, `v9: D 특수 무기 획득 → 1번 자동 장착 ${invD && JSON.stringify(invD)}`);
   a.send(new W(T.CS_TAKE).u32(ad1.id).u8(1));
   check((await a.wait(T.SC_INVENTORY, m => m.special !== 0, 500)) === null, '늦게 온 요청(A)은 실패');
+  check((await a.wait(T.SC_C_DELETE, m => m.ids.includes(ad1.id), 600)) === null, 'v9: 특수 무기를 가져가도 붕대가 남으면 에어드랍 유지');
+  d.send(new W(T.CS_TAKE).u32(ad1.id).u8(4));
+  const invD2 = await d.wait(T.SC_INVENTORY, m => m.bandages === 5, 800);
+  check(invD2 !== null, 'v9: [모두 갖기](Item 4) → D 붕대 2 → 5');
   const delA = await a.wait(T.SC_C_DELETE, m => m.ids.includes(ad1.id), 1000);
   const delC = await c.wait(T.SC_C_DELETE, m => m.ids.includes(ad1.id), 1000);
-  check(delA !== null && delC !== null, '특수 무기을 가져가면 붕대가 남아도 즉시 제거 (방 전체 SC_CONTAINER_DELETE)');
+  check(delA !== null && delC !== null, '모두 비면 즉시 제거 (방 전체 SC_CONTAINER_DELETE)');
   const ad3 = await a.wait(T.SC_AIRDROP, m => m.isNew === 1, 4000);
   check(ad3 !== null, '제거 후 다음 회차에 새 에어드랍');
 
@@ -310,10 +328,32 @@ class Bot {
     check(dm && dm.dmg === 60, `저격총 명중 → 60`);
   }
 
-  console.log('== 가방 만료');
-  const exp = await c.wait(T.SC_C_DELETE, m => m.ids.includes(bagItem.id), 12000);
-  const age = exp ? exp.at - bag.at : -1;
-  check(exp !== null && age >= 7500 && age <= 9000, `가방 생성 8초(bag_lifetime_ms) 뒤 제거 (${age}ms, 시야 안 C 기준)`);
+  console.log('== 가방 만료 · 빈 가방 생성 안 함');
+  // B(상대 진영, 부활해서 붕대 2)를 처치 → 가방 생성 → 8초 뒤 제거
+  if (special === 2) {
+    // 샷건 100 피해로 A가 빈사 → 사망했으면 부활(3초)을 기다린다
+    await sleep(3500);
+    const ar = a.all.filter(m => m.type === T.SC_RESPAWN).pop();
+    if (ar) { a.x = ar.x; a.z = ar.z; }
+  }
+  const rb = b.all.filter(m => m.type === T.SC_RESPAWN).pop();
+  if (rb) { b.x = rb.x; b.z = rb.z; }
+  b.move(b.x, b.z, 0, 0);
+  await a.walkTo(b.x - 10, b.z);
+  a.drop(T.SC_C_CREATE);
+  let bDead = false;
+  for (let i = 0; i < 6 && !bDead; i++) {
+    const s = a.fire(1, b.x, b.z); await sleep(s.dist / 100 * 1000 + 30); a.hit(s, b);
+    const dm = await a.wait(T.SC_DAMAGE, m => m.seq === s.seq, 800);
+    if (dm && dm.hp === 0) bDead = true;
+    await sleep(280);
+  }
+  const bag2 = await a.wait(T.SC_C_CREATE, m => m.list.some(x => x.ctype === 1), 1500);
+  const bag2Id = bag2 && bag2.list.find(x => x.ctype === 1).id;
+  check(bag2 !== null, 'B 처치 → 가방 (붕대 2)');
+  const exp = await a.wait(T.SC_C_DELETE, m => m.ids.includes(bag2Id), 12000);
+  const age = exp && bag2 ? exp.at - bag2.at : -1;
+  check(exp !== null && age >= 7500 && age <= 9000, `가방 생성 8초(bag_lifetime_ms) 뒤 제거 (${age}ms)`);
 
   console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
   process.exit(failures ? 1 : 0);

@@ -15,6 +15,8 @@ namespace Blockov.Game
         public static GameController Instance { get; private set; }
 
         public struct KillFeed { public string Text; public float Time; }
+        /// <summary>v9 피해 숫자 (19.14): 맞은 위치 위로 떠오르며 사라진다</summary>
+        public struct DamageNumber { public Vector3 World; public int Value; public float Time; public bool ToMe; public bool Downed; }
 
         public CharacterView LocalView { get; private set; }
         public LocalPlayerController Local { get; private set; }
@@ -30,6 +32,13 @@ namespace Blockov.Game
         public IEnumerable<RemoteCharacter> RemoteCharacters => _remotes.Values;
         public IReadOnlyDictionary<uint, RemoteCharacter> Remotes => _remotes;
         public List<KillFeed> Feed { get; } = new List<KillFeed>();
+        public List<DamageNumber> DamageNumbers { get; } = new List<DamageNumber>();
+        /// <summary>v9 내가 빈사 (SC_PLAYER_DOWN ~ 부활·사망)</summary>
+        public bool LocalDowned { get; private set; }
+        /// <summary>v9 빈사 때 받은 부활 시각 (빈사 중에도 부활 타이머가 흐른다, 19.16)</summary>
+        public double DownedRespawnAtMs { get; private set; }
+        /// <summary>v9 서버 빈사 체력 감소 (SC_PLAYER_DOWN). 나중에 보이는 빈사 캐릭터에도 쓴다</summary>
+        public float DownedDecay { get; private set; } = 6f;
         public float LastHitMarkerTime { get; private set; } = -10f;
         public bool LocalDead { get; private set; }
         public bool Disconnected { get; private set; }
@@ -91,6 +100,7 @@ namespace Blockov.Game
             Territory = new GameObject("Territory").AddComponent<TerritoryManager>();
             Party = GetComponent<PartyManager>();
             if (Party == null) Party = gameObject.AddComponent<PartyManager>();
+            if (GetComponent<TouchControls>() == null) gameObject.AddComponent<TouchControls>();     // v9 모바일 (19.10)
 
             // 스폰 이펙트 (본인)
             SpawnEffect.Play(new Vector2(GameSession.SpawnX, GameSession.SpawnZ));
@@ -117,11 +127,13 @@ namespace Blockov.Game
             if (kb != null && kb.mKey.wasPressedThisFrame) ShowMinimap = !ShowMinimap;
             if (kb != null && kb.escapeKey.wasPressedThisFrame) ShowMinimap = false;   // Esc로 맵 닫기 (21.3)
 #endif
+            if (TouchControls.Active && TouchControls.Instance.ConsumeMap()) ShowMinimap = !ShowMinimap;
             _hits.Update();
             _observerShots.RemoveAll(p => p == null);
             if (LocalDead) UpdateSpectate();
             float now = Time.time;
             Feed.RemoveAll(f => now - f.Time > 6f);
+            DamageNumbers.RemoveAll(d => now - d.Time > 0.9f);
         }
 
         void OnStateChanged(NetworkManager.State s)
@@ -189,7 +201,8 @@ namespace Blockov.Game
                 case PacketType.SC_WAR_RESET: WarSession.OnWarReset(r); SelectedSpawn = NetConst.SpawnPointBase; break;
                 case PacketType.SC_PARTY_INFO: if (Party != null) { Party.OnInfo(r); RefreshColors(); } break;
                 case PacketType.SC_PARTY_POS: if (Party != null) Party.OnPos(r); break;
-                case PacketType.SC_PARTY_INVITE: if (Party != null) Party.OnInvite(r); break;
+                case PacketType.SC_PLAYER_DOWN: OnPlayerDown(r); break;
+                case PacketType.SC_REVIVE: OnRevive(r); break;
                 case PacketType.SC_PARTY_RESULT: if (Party != null) Party.OnResult(r); break;
                 case PacketType.SC_SCORE:
                     GameSession.Score = r.ReadUInt32();
@@ -245,6 +258,8 @@ namespace Blockov.Game
                 rc.Hp = hp;
                 rc.MaxHp = maxHp;
                 rc.WeaponId = weapon;
+                if ((flags & NetConst.CreateFlagDowned) != 0) { if (!rc.IsDowned) rc.SetDowned(GameSession.DownedHpMax * 0.5f, DownedDecay); }
+                else if (rc.IsDowned) rc.StandUp(hp);
                 // 생성 시점의 상태를 현재 시각과 렌더 시각 양쪽에 두어 곧바로 보이게 한다
                 rc.AddSnapshot(now - ServerClock.InterpDelayMs, x, z, vx, vz, aim);
                 rc.AddSnapshot(now, x, z, vx, vz, aim);
@@ -278,6 +293,59 @@ namespace Blockov.Game
             float x = r.ReadFloat(), z = r.ReadFloat();
             r.ReadUInt16();
             if (Local != null && !LocalDead) Local.Teleport(x, z);
+        }
+
+        ////////////////////////////////////////////////////////////////////
+        // v9 빈사 · 살리기 (game-spec 19.15)
+        ////////////////////////////////////////////////////////////////////
+        void OnPlayerDown(PacketReader r)
+        {
+            uint victim = r.ReadUInt32();
+            uint attacker = r.ReadUInt32();
+            float hp = r.ReadUInt16();
+            double respawnAt = r.Remaining >= 6 ? r.ReadUInt32() : 0;
+            float decay = r.Remaining >= 2 ? r.ReadUInt16() / 100f : 0f;
+            if (decay > 0) DownedDecay = decay;
+            Feed.Add(new KillFeed { Text = $"{NameOf(attacker)}  ▷  {NameOf(victim)} <color=#ffb74d>빈사</color>", Time = Time.time });
+            if (Feed.Count > 5) Feed.RemoveAt(0);
+            if (victim == GameSession.MyPlayerId)
+            {
+                LocalDowned = true;
+                DownedRespawnAtMs = respawnAt;
+                GameSession.Hp = 0;
+                if (LocalView != null) LocalView.SetDowned(hp, DownedDecay);
+                if (Local != null) Local.OnDowned();
+                _hits.Flush();
+                SoundManager.Play(SoundManager.Hurt);
+            }
+            else if (_remotes.TryGetValue(victim, out var rc) && rc != null)
+            {
+                rc.SetDowned(hp, DownedDecay);
+            }
+        }
+
+        void OnRevive(PacketReader r)
+        {
+            uint target = r.ReadUInt32();
+            uint reviver = r.ReadUInt32();
+            var st = (ReviveState)r.ReadByte();
+            double endMs = r.ReadUInt32();
+            CharacterView v = target == GameSession.MyPlayerId ? LocalView : (_remotes.TryGetValue(target, out var rc) ? rc : null);
+            if (v != null)
+            {
+                if (st == ReviveState.Begin) { v.ReviveEndMs = endMs; v.ReviverId = reviver; }
+                else { v.ReviveEndMs = 0; v.ReviverId = 0; }
+                if (st == ReviveState.Done) v.StandUp((ushort)Mathf.Max(1, v.Hp));
+            }
+            if (st == ReviveState.Done && target == GameSession.MyPlayerId)
+            {
+                LocalDowned = false;
+                DownedRespawnAtMs = 0;
+                if (Local != null) Local.IsDowned = false;
+            }
+            if (st == ReviveState.Done && reviver == GameSession.MyPlayerId)
+                Feed.Add(new KillFeed { Text = $"<color=#b9f28c>{NameOf(target)} 님을 살렸습니다</color>", Time = Time.time });
+            if (Containers != null) Containers.OnReviveState(target, reviver, st);
         }
 
         void OnFire(PacketReader r)
@@ -331,18 +399,34 @@ namespace Blockov.Game
             uint attacker = r.ReadUInt32();
             uint victim = r.ReadUInt32();
             uint seq = r.ReadUInt32();
-            r.ReadUInt16();     // damage
-            ushort hp = r.ReadUInt16();
+            ushort damage = r.ReadUInt16();
+            ushort hp = r.ReadUInt16();     // v9: 빈사면 빈사 체력
 
+            CharacterView vv = null;
             if (victim == GameSession.MyPlayerId)
             {
-                GameSession.Hp = hp;
-                if (LocalView != null) LocalView.OnDamaged(hp);
+                vv = LocalView;
+                if (LocalView != null && LocalView.IsDowned) LocalView.SetDownedHp(hp);
+                else
+                {
+                    GameSession.Hp = hp;
+                    if (LocalView != null) LocalView.OnDamaged(hp);
+                }
                 SoundManager.Play(SoundManager.Hurt);
             }
             else if (_remotes.TryGetValue(victim, out var rc) && rc != null)
             {
-                rc.OnDamaged(hp);
+                vv = rc;
+                if (rc.IsDowned) rc.SetDownedHp(hp);
+                else rc.OnDamaged(hp);
+            }
+            // 피해 숫자 (19.14): 내가 준 피해 · 내가 받은 피해
+            if (vv != null && damage > 0 && (attacker == GameSession.MyPlayerId || victim == GameSession.MyPlayerId))
+            {
+                var jitter = new Vector3(Random.Range(-0.5f, 0.5f), 0, Random.Range(-0.3f, 0.3f));
+                DamageNumbers.Add(new DamageNumber { World = vv.transform.position + Vector3.up * 2.2f + jitter, Value = damage, Time = Time.time,
+                                                     ToMe = victim == GameSession.MyPlayerId, Downed = vv.IsDowned });
+                if (DamageNumbers.Count > 40) DamageNumbers.RemoveAt(0);
             }
             if (attacker == GameSession.MyPlayerId && victim != GameSession.MyPlayerId) SoundManager.Play(SoundManager.Hit);
 
@@ -369,6 +453,7 @@ namespace Blockov.Game
             if (victim == GameSession.MyPlayerId)
             {
                 LocalDead = true;
+                LocalDowned = false;
                 GameSession.Hp = 0;
                 if (LocalView != null) LocalView.PlayDeath();
                 if (Local != null) Local.InputEnabled = false;
@@ -393,9 +478,10 @@ namespace Blockov.Game
                 RespawnAtMs = r.ReadUInt32(),
             };
             LocalDead = true;
+            LocalDowned = false;
             SpectateTarget = 0;
             if (Local != null) Local.InputEnabled = false;
-            ShowMinimap = true;     // 전체 맵에서 부활 거점을 고른다
+            // v9 (19.16): 지도는 [부활 위치 지정] 버튼으로 연다
         }
 
         void OnRespawn(PacketReader r)
@@ -406,9 +492,11 @@ namespace Blockov.Game
             GameSession.Death = null;
             GameSession.Hp = hp;
             LocalDead = false;
+            LocalDowned = false;
+            DownedRespawnAtMs = 0;
             SpectateTarget = 0;
             if (LocalView != null) { LocalView.MaxHp = GameSession.MaxHp; LocalView.Revive(); LocalView.Hp = hp; }
-            if (Local != null) { Local.Teleport(x, z); Local.InputEnabled = true; }
+            if (Local != null) { Local.ResetStamina(); Local.Teleport(x, z); Local.InputEnabled = true; }
             if (Rig != null && LocalView != null) { Rig.Target = LocalView.transform; Rig.SnapTo(LocalView.transform.position); }
             ShowMinimap = false;
             SpawnEffect.Play(new Vector2(x, z));
@@ -420,7 +508,24 @@ namespace Blockov.Game
             NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_RESPAWN_SELECT).WriteByte((byte)id));
         }
 
-        /// <summary>사망 중: ←/→로 살아있는 파티원 관전 (0 = 사망 지점). 카메라는 대상을 따라간다</summary>
+        /// <summary>
+        /// 사망 중 관전 (19.4): 살아 있는 파티원이 있으면 ←/→로 파티원(0 = 사망 지점), 없으면 서버가 교전 중인 무작위 플레이어를 보여 주고
+        /// ←/→는 다음 교전 중 플레이어(SPECTATE_NEXT). 카메라는 대상을 따라간다
+        /// </summary>
+        public void SpectateStep(int step)
+        {
+            if (step == 0 || NetworkManager.Instance == null) return;
+            if (Party != null && Party.HasAliveOther)
+            {
+                var cands = new List<uint> { 0 };
+                foreach (var m in Party.Members) if (m.Id != GameSession.MyPlayerId && m.Alive) cands.Add(m.Id);
+                int i = Mathf.Max(0, cands.IndexOf(SpectateTarget));
+                uint next = cands[(i + step + cands.Count) % cands.Count];
+                NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_SPECTATE).WriteUInt32(next));
+            }
+            else NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_SPECTATE).WriteUInt32(NetConst.SpectateNext));
+        }
+
         void UpdateSpectate()
         {
             int step = 0;
@@ -432,14 +537,7 @@ namespace Blockov.Game
                 else if (kb.leftArrowKey.wasPressedThisFrame) step = -1;
             }
 #endif
-            if (step != 0 && Party != null)
-            {
-                var cands = new List<uint> { 0 };
-                foreach (var m in Party.Members) if (m.Id != GameSession.MyPlayerId && m.Alive) cands.Add(m.Id);
-                int i = Mathf.Max(0, cands.IndexOf(SpectateTarget));
-                uint next = cands[(i + step + cands.Count) % cands.Count];
-                NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_SPECTATE).WriteUInt32(next));
-            }
+            SpectateStep(step);
             if (Rig == null) return;
             Transform t = LocalView != null ? LocalView.transform : null;
             if (SpectateTarget != 0 && _remotes.TryGetValue(SpectateTarget, out var rc) && rc != null) t = rc.transform;

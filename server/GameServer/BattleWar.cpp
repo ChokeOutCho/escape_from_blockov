@@ -11,7 +11,7 @@ namespace
 {
 	const float PI_F = 3.14159265358979f;
 	float ClampF(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
-	const char* TeamName(uint8_t t) { return t == War::TEAM_L ? "L" : "R"; }
+	const char* TeamName(uint8_t t) { return t == War::TEAM_L ? "L" : (t == War::TEAM_R ? "R" : "N"); }
 }
 
 ////////////////////////////////////////////////////////////////////////
@@ -23,10 +23,15 @@ void BattleContent::ResetTerritory(uint32_t now)
 	// 테스트 모드: 시작 영토 지정 (test_territory, 본진 열은 그대로)
 	if (m_cfg.testMode && m_cfg.testTerritory.size() == (size_t)War::REGIONS)
 		for (int r = 0; r < War::REGIONS; r++)
-			if (!War::IsBase(r)) m_terr.owner[r] = (m_cfg.testTerritory[r] == 'R' || m_cfg.testTerritory[r] == 'r') ? War::TEAM_R : War::TEAM_L;
+			if (!War::IsBase(r))
+			{
+				char c = m_cfg.testTerritory[r];
+				m_terr.owner[r] = (c == 'R' || c == 'r') ? War::TEAM_R : ((c == 'N' || c == 'n') ? War::NEUTRAL : War::TEAM_L);
+			}
 	for (int r = 0; r < War::REGIONS; r++)
 	{
 		m_progress[r] = 0;
+		m_progTeam[r] = War::NO_TEAM;
 		m_holdA[r] = m_holdD[r] = 0;
 		m_isolateFlipAt[r] = 0;
 		m_lastEnemyProgress[r] = 0;
@@ -49,8 +54,8 @@ void BattleContent::RecomputeConnectivity(uint32_t now)
 	m_terr.Connected(War::TEAM_R, m_conn[War::TEAM_R]);
 	for (int r = 0; r < War::REGIONS; r++)
 	{
-		if (War::IsBase(r)) { m_isolateFlipAt[r] = 0; continue; }
 		uint8_t t = m_terr.owner[r];
+		if (War::IsBase(r) || !War::IsTeam(t)) { m_isolateFlipAt[r] = 0; continue; }      // 중립은 고립되지 않는다
 		if (!m_conn[t][r])
 		{
 			if (m_isolateFlipAt[r] == 0)
@@ -73,13 +78,11 @@ void BattleContent::FlipRegion(int r, uint8_t newOwner, uint32_t now, const char
 	uint8_t old = m_terr.owner[r];
 	m_terr.owner[r] = newOwner;
 	m_progress[r] = 0;
+	m_progTeam[r] = War::NO_TEAM;
 	m_capParticipants[r].clear();
 	m_isolateFlipAt[r] = 0;
 	m_lastEnemyProgress[r] = 0;
 	m_everEnemyProgress[r] = false;
-	// 그 구역 깃발을 잡고 있던 사람은 모두 해제 (공격·수비가 뒤바뀐다)
-	for (auto& kv : m_players)
-		if (kv.second->captureRegion == r) ReleaseCapture(kv.second);
 	m_terrDirty = true;
 	GameLog("[room %d] region %d %s -> %s (%s), territory L %d : R %d", m_roomNo, r, TeamName(old), TeamName(newOwner), why,
 		m_terr.Count(War::TEAM_L), m_terr.Count(War::TEAM_R));
@@ -89,7 +92,8 @@ void BattleContent::FlipRegion(int r, uint8_t newOwner, uint32_t now, const char
 
 void BattleContent::CompleteCapture(int r, uint32_t now)
 {
-	uint8_t attacker = m_terr.owner[r] == War::TEAM_L ? War::TEAM_R : War::TEAM_L;
+	uint8_t attacker = m_progTeam[r];
+	if (!War::IsTeam(attacker)) return;
 	std::vector<uint32_t> ids = m_capParticipants[r];
 	for (uint32_t id : ids)
 	{
@@ -102,54 +106,63 @@ void BattleContent::CompleteCapture(int r, uint32_t now)
 }
 
 ////////////////////////////////////////////////////////////////////////
-// 깃발 점령 (18.3)
+// 깃발 점령 (v9, game-spec 18.3): 깃발 반경 capture_range(6m) 안에 서 있으면 참여 (F 없음)
 ////////////////////////////////////////////////////////////////////////
 void BattleContent::ReleaseCapture(GamePlayer* p)
 {
 	p->captureRegion = -1;
 }
 
-void BattleContent::HandleCapture(GamePlayer* p, uint8_t begin, uint8_t region, uint32_t now)
+// v9: CS_CAPTURE는 더 이상 쓰지 않는다 (구버전 호환으로 받기만 하고 무시)
+void BattleContent::HandleCapture(GamePlayer*, uint8_t, uint8_t, uint32_t)
 {
-	if (!begin) { ReleaseCapture(p); return; }
-	if (region >= War::REGIONS || War::IsBase(region)) { CountCheat(p, now, VIOL_CAPTURE_VALUE); return; }
-	if (InWarResult()) return;
-	const ObstacleMap::WarPoint* f = m_obstacles.FlagOfRegion(region);
-	if (!f) return;
-	float dx = p->x - f->x, dz = p->z - f->z;
-	float maxD = m_cfg.captureRange + 0.5f;     // 지연 여유
-	if (dx * dx + dz * dz > maxD * maxD) return;     // 클라 위치가 앞서 있을 수 있음 → 세지 않음
-	// 공격은 점령 가능 구역에서만 (클라 영토 상태가 늦을 수 있음 → 세지 않음)
-	if (m_terr.owner[region] != p->team && !m_terr.CapturableBy(p->team, region, m_conn[p->team])) return;
-	CancelBandage(p);
-	p->captureRegion = region;
-	p->captureX = p->x;
-	p->captureZ = p->z;
 }
 
+// 구역 r 게이지의 진영(progTeam)이 정해진 상태에서
+//  a = progTeam 쪽 참여 인원(점령 가능할 때만), d = 반대쪽 인원(소유 진영 수비 또는 중립에서 맞서는 진영)
+//  n = clamp(a - d, ±capture_max_holders): 양수면 올라가고 음수면 내려간다. 아무도 없으면 방치 감소
 void BattleContent::UpdateCapture(float dt, uint32_t now)
 {
-	for (int r = 0; r < War::REGIONS; r++) { m_holdA[r] = m_holdD[r] = 0; m_capHolders[r].clear(); }
-	for (auto& kv : m_players)
-	{
-		GamePlayer* p = kv.second;
-		int r = p->captureRegion;
-		if (r < 0) continue;
-		if (!p->IsAlive() || p->disconnecting) { ReleaseCapture(p); continue; }
-		if (m_terr.owner[r] == p->team) m_holdD[r] = (uint8_t)std::min(255, m_holdD[r] + 1);
-		else if (m_terr.CapturableBy(p->team, r, m_conn[p->team])) m_holdA[r] = (uint8_t)std::min(255, m_holdA[r] + 1);
-		else { ReleaseCapture(p); continue; }      // 인접 조건이 깨짐
-		m_capHolders[r].push_back(p);
-	}
-
+	const float range = std::max(0.5f, m_cfg.captureRange);
+	const float range2 = range * range;
+	std::vector<GamePlayer*> inZone[2];
 	const int maxHold = std::max(1, m_cfg.captureMaxHolders);
 	const float baseRate = 100.0f / (std::max(1, m_cfg.captureBaseMs) / 1000.0f);     // 1명 기준 %/초
+	for (auto& kv : m_players) kv.second->captureRegion = -1;
 	for (int r = 0; r < War::REGIONS; r++)
 	{
+		m_holdA[r] = m_holdD[r] = 0;
 		if (War::IsBase(r)) continue;
-		int a = m_holdA[r], d = m_holdD[r];
+		const ObstacleMap::WarPoint* f = m_obstacles.FlagOfRegion(r);
+		if (!f) continue;
+		inZone[0].clear(); inZone[1].clear();
+		m_sectors.ForEachInView(MapConst::ToSectorX(f->x), MapConst::ToSectorZ(f->z), 1, [&](GamePlayer* q) {
+			if (!q->IsAlive() || q->disconnecting || q->team > War::TEAM_R) return;
+			float dx = q->x - f->x, dz = q->z - f->z;
+			if (dx * dx + dz * dz > range2) return;
+			inZone[q->team].push_back(q);
+			q->captureRegion = r;
+		});
+		const uint8_t owner = m_terr.owner[r];
+		const bool can[2] = { m_terr.CapturableBy(War::TEAM_L, r, m_conn[War::TEAM_L]), m_terr.CapturableBy(War::TEAM_R, r, m_conn[War::TEAM_R]) };
 		float prog = m_progress[r];
-		if (a > 0 || d > 0)
+		uint8_t pt = m_progTeam[r];
+		if (War::IsTeam(owner)) pt = War::Other(owner);          // 소유 구역: 게이지는 항상 상대 쪽
+		else if (prog <= 0.0f)
+		{
+			// 중립 + 게이지 0: 더 많이 서 있는(점령 가능한) 진영이 게이지를 가져간다
+			int eL = can[0] ? (int)inZone[0].size() : 0, eR = can[1] ? (int)inZone[1].size() : 0;
+			pt = eL > eR ? War::TEAM_L : (eR > eL ? War::TEAM_R : War::NO_TEAM);
+		}
+		int a = 0, d = 0;
+		if (War::IsTeam(pt))
+		{
+			a = can[pt] ? (int)inZone[pt].size() : 0;
+			d = (int)inZone[War::Other(pt)].size();
+		}
+		m_holdA[r] = (uint8_t)std::min(255, a);
+		m_holdD[r] = (uint8_t)std::min(255, d);
+		if (War::IsTeam(pt) && (a > 0 || d > 0))
 		{
 			int n = std::clamp(a - d, -maxHold, maxHold);      // 실제 인원 차를 ±4로 자름
 			if (n != 0)
@@ -161,9 +174,8 @@ void BattleContent::UpdateCapture(float dt, uint32_t now)
 					prog += delta;
 					m_lastEnemyProgress[r] = now;
 					m_everEnemyProgress[r] = true;
-					for (GamePlayer* q : m_capHolders[r])
+					for (GamePlayer* q : inZone[pt])
 					{
-						if (q->team == m_terr.owner[r]) continue;
 						AddContribution(q, delta / (float)a, now);
 						auto& parts = m_capParticipants[r];
 						if (std::find(parts.begin(), parts.end(), q->playerId) == parts.end()) parts.push_back(q->playerId);
@@ -173,17 +185,22 @@ void BattleContent::UpdateCapture(float dt, uint32_t now)
 				{
 					float delta = std::min(rate * dt, prog);
 					prog -= delta;
-					for (GamePlayer* q : m_capHolders[r])
-						if (q->team == m_terr.owner[r]) AddContribution(q, delta / (float)d, now);
+					for (GamePlayer* q : inZone[War::Other(pt)]) AddContribution(q, delta / (float)d, now);
 				}
 			}
 		}
-		else
+		else if (a == 0 && d == 0)
 		{
 			prog = std::max(0.0f, prog - m_cfg.captureDecayPerSec * dt);
 		}
-		if (prog <= 0.0f) { prog = 0.0f; m_capParticipants[r].clear(); }
+		if (prog <= 0.0f)
+		{
+			prog = 0.0f;
+			m_capParticipants[r].clear();
+			if (!War::IsTeam(owner)) pt = War::NO_TEAM;
+		}
 		m_progress[r] = prog;
+		m_progTeam[r] = pt;
 		if (prog >= 100.0f)
 		{
 			CompleteCapture(r, now);
@@ -237,8 +254,8 @@ void BattleContent::UpdateWar(float dt, uint32_t now)
 		UpdateCapture(dt, now);
 		// 고립 영토 넘어감
 		for (int r = 0; r < War::REGIONS && !InWarResult(); r++)
-			if (m_isolateFlipAt[r] != 0 && TimeDiff(now, m_isolateFlipAt[r]) >= 0)
-				FlipRegion(r, m_terr.owner[r] == War::TEAM_L ? War::TEAM_R : War::TEAM_L, now, "isolated");
+			if (m_isolateFlipAt[r] != 0 && TimeDiff(now, m_isolateFlipAt[r]) >= 0 && War::IsTeam(m_terr.owner[r]))
+				FlipRegion(r, War::Other(m_terr.owner[r]), now, "isolated");
 	}
 	if (m_terrDirty)
 	{
@@ -376,9 +393,9 @@ void BattleContent::SendTerritory(const std::vector<unsigned long long>& hs)
 	W8(pkt, m_warState);
 	W8(pkt, m_winner);
 	W32(pkt, m_warStateEnd);
-	uint8_t bits[13];
+	uint8_t bits[War::OWNER_BYTES];
 	m_terr.Pack(bits);
-	for (int i = 0; i < 13; i++) W8(pkt, bits[i]);
+	for (int i = 0; i < War::OWNER_BYTES; i++) W8(pkt, bits[i]);
 	Multicast(hs, pkt);
 }
 
@@ -404,7 +421,8 @@ void BattleContent::FlushCaptureState(uint32_t now, bool force)
 		c.holders = (uint8_t)((std::min<int>(m_holdA[r], 15) << 4) | std::min<int>(m_holdD[r], 15));
 		c.iso = m_isolateFlipAt[r];
 		c.unblock = SpawnUnblockAt(r);
-		c.flags = (uint8_t)((c.iso ? CAPTURE_FLAG_ISOLATED : 0) | (c.unblock ? CAPTURE_FLAG_SPAWN_BLOCKED : 0));
+		c.flags = (uint8_t)((c.iso ? CAPTURE_FLAG_ISOLATED : 0) | (c.unblock ? CAPTURE_FLAG_SPAWN_BLOCKED : 0) |
+			(m_progTeam[r] == War::TEAM_R ? CAPTURE_FLAG_PROG_R : 0));
 		const CaptureSent& o = m_capSent[r];
 		if (c.progress != o.progress || c.holders != o.holders || c.flags != o.flags || c.iso != o.iso || c.unblock != o.unblock)
 		{
@@ -515,7 +533,7 @@ int BattleContent::PickBaseSpawn(uint8_t team)
 	for (int i = 0; i < (int)sps.size(); i++)
 	{
 		if (War::RegionX(sps[i].region) != bc) continue;
-		int n = m_sectors.CountInView(MapConst::ToSector(sps[i].x), MapConst::ToSector(sps[i].z), m_cfg.viewSectorRadius);
+		int n = m_sectors.CountInView(MapConst::ToSectorX(sps[i].x), MapConst::ToSectorZ(sps[i].z), m_cfg.viewSectorRadius);
 		if (n < best) { best = n; cands.clear(); }
 		if (n == best) cands.push_back(i);
 	}
@@ -540,15 +558,15 @@ void BattleContent::ChooseSpawnFor(GamePlayer* p, uint32_t now, bool forceBase, 
 	}
 	else
 	{
-		int r = 4 * War::RC + War::BaseColumn(p->team);
+		int r = (War::RY / 2) * War::RX + War::BaseColumn(p->team);
 		cx = MapConst::RegionCenterX(r);
 		cz = MapConst::RegionCenterZ(r);
 	}
 	float rad = std::max(0.0f, m_cfg.spawnRadius);
 	std::uniform_real_distribution<float> ang(0, 2 * PI_F), u(0.0f, 1.0f);
 	float a = ang(m_rng), d = sqrtf(u(m_rng)) * rad;
-	outX = ClampF(cx + cosf(a) * d, MapConst::MinPos, MapConst::MaxPos);
-	outZ = ClampF(cz + sinf(a) * d, MapConst::MinPos, MapConst::MaxPos);
+	outX = ClampF(cx + cosf(a) * d, MapConst::MinPos, MapConst::MaxPosX);
+	outZ = ClampF(cz + sinf(a) * d, MapConst::MinPos, MapConst::MaxPosZ);
 	if (!m_obstacles.FindFree(outX, outZ, m_cfg.characterRadius + 0.5f, 48.0f))
 		GameLog("[room %d] no free spawn position near (%.1f, %.1f)", m_roomNo, outX, outZ);
 }
@@ -564,7 +582,11 @@ void BattleContent::ResetForRespawn(GamePlayer* p, uint32_t now)
 	p->specialDurability = 0;
 	p->bandages = (uint8_t)std::clamp(m_cfg.startBandages, 0, std::max(0, m_cfg.maxBandages));
 	p->rolling = p->rollCheckPending = false;
-	p->rollUntil = p->rollReadyAt = now;
+	p->rollUntil = now;
+	p->stamina = m_cfg.staminaMax;
+	p->exhausted = p->sprinting = false;
+	p->downedHp = 0; p->downedBy = 0; p->reviverId = 0; p->reviveEndMs = 0; p->revivingTarget = 0;
+	p->respawnAt = 0;
 	CancelBandage(p);
 	p->openContainerId = 0;
 	p->captureRegion = -1;
@@ -581,8 +603,9 @@ void BattleContent::Respawn(GamePlayer* p, uint32_t now, bool forceBase)
 {
 	// 이전 시야 기준: 살아 있으면 등록 섹터(전쟁 초기화), 죽었으면 관전 기준점
 	int osx, osy;
-	if (p->IsAlive())
+	if (p->InWorld())
 	{
+		CancelRevivingBy(p, now);
 		osx = p->sectorX; osy = p->sectorY;
 		ReleaseCapture(p);
 		RemoveFromWorld(p);         // 주변에 삭제 알림
@@ -599,7 +622,7 @@ void BattleContent::Respawn(GamePlayer* p, uint32_t now, bool forceBase)
 	ResetForRespawn(p, now);
 	p->x = x; p->z = z;
 	p->RecordHistory(now);
-	int nsx = MapConst::ToSector(x), nsy = MapConst::ToSector(z);
+	int nsx = MapConst::ToSectorX(x), nsy = MapConst::ToSectorZ(z);
 
 	SendViewDiffTo(p, osx, osy, nsx, nsy);      // 이전 시야 → 새 시야 (18.4)
 	m_sectors.Add(p, nsx, nsy);
@@ -654,68 +677,107 @@ void BattleContent::MoveObserver(GamePlayer* p, int nsx, int nsy)
 	m_sectors.AddObserver(p, nsx, nsy);
 }
 
+// p가 섹터를 옮김: p를 관전 중인 사망자 기준점도 따라간다 (파티원·무작위 관전 모두)
 void BattleContent::OnPlayerMovedSector(GamePlayer* p)
 {
-	if (!p->partyId) return;
-	RoomParty* party = FindParty(p->partyId);
-	if (!party) return;
-	for (uint32_t id : party->members)
+	for (auto& kv : m_players)
 	{
-		GamePlayer* q = FindById(id);
-		if (q && q != p && !q->IsAlive() && q->spectateTarget == p->playerId) MoveObserver(q, p->sectorX, p->sectorY);
+		GamePlayer* q = kv.second;
+		if (q != p && q->IsDead() && q->spectateTarget == p->playerId) MoveObserver(q, p->sectorX, p->sectorY);
 	}
 }
 
-// p가 죽거나 나가거나 파티를 떠남: p를 관전하던 파티원은 살아있는 다른 파티원으로, 없으면 그 자리 고정
+bool BattleContent::HasAlivePartyMember(GamePlayer* viewer, uint32_t exclude) const
+{
+	if (!viewer->partyId) return false;
+	auto it = m_parties.find(viewer->partyId);
+	if (it == m_parties.end()) return false;
+	for (uint32_t id : it->second.members)
+	{
+		GamePlayer* c = FindById(id);
+		if (c && c != viewer && c->playerId != exclude && c->IsAlive() && !c->disconnecting) return true;
+	}
+	return false;
+}
+
+// v9 무작위 관전 (game-spec 18.4): 최근 SPECTATE_COMBAT_MS 안에 쏘거나 맞은 살아있는 플레이어 중 무작위.
+// 없으면 살아있는 아무나, 그것도 없으면 0(사망 지점)
+uint32_t BattleContent::PickCombatTarget(GamePlayer* viewer, uint32_t exclude, uint32_t now)
+{
+	std::vector<uint32_t> combat, alive;
+	for (auto& kv : m_players)
+	{
+		GamePlayer* c = kv.second;
+		if (c == viewer || c->playerId == exclude || !c->IsAlive() || c->disconnecting) continue;
+		alive.push_back(c->playerId);
+		if (c->lastCombatMs != 0 && TimeDiff(now, c->lastCombatMs) <= SPECTATE_COMBAT_MS) combat.push_back(c->playerId);
+	}
+	const std::vector<uint32_t>& from = !combat.empty() ? combat : alive;
+	if (from.empty()) return 0;
+	return from[std::uniform_int_distribution<int>(0, (int)from.size() - 1)(m_rng)];
+}
+
+// 관전 대상 바꾸기 + 기준점 이동 + SC_SPECTATE
+void BattleContent::SetSpectate(GamePlayer* q, uint32_t target)
+{
+	GamePlayer* t = target ? FindById(target) : nullptr;
+	if (t && t->IsAlive() && !t->disconnecting)
+	{
+		MoveObserver(q, t->sectorX, t->sectorY);
+		q->spectateTarget = t->playerId;
+	}
+	else
+	{
+		MoveObserver(q, q->deathSx, q->deathSy);
+		q->spectateTarget = 0;
+	}
+	if (q->disconnecting) return;
+	Packet* pkt = Packet::NetAlloc();
+	W16(pkt, PT_SC_SPECTATE);
+	W32(pkt, q->spectateTarget);
+	SendTo(q, pkt);
+}
+
+// p가 죽거나 나가거나 파티를 떠남: p를 관전하던 사람은 살아있는 파티원 → 교전 중 무작위 플레이어 → 사망 지점 순으로
 void BattleContent::OnPlayerGone(GamePlayer* p)
 {
-	if (!p->partyId) return;
-	RoomParty* party = FindParty(p->partyId);
-	if (!party) return;
-	for (uint32_t id : party->members)
+	uint32_t now = GetServerTimeMs();
+	for (auto& kv : m_players)
 	{
-		GamePlayer* q = FindById(id);
-		if (!q || q == p || q->IsAlive() || q->spectateTarget != p->playerId) continue;
-		GamePlayer* next = nullptr;
-		for (uint32_t id2 : party->members)
+		GamePlayer* q = kv.second;
+		if (q == p || !q->IsDead() || q->spectateTarget != p->playerId) continue;
+		uint32_t next = 0;
+		if (q->partyId && q->partyId == p->partyId)
 		{
-			GamePlayer* c = FindById(id2);
-			if (c && c != p && c != q && c->IsAlive() && !c->disconnecting) { next = c; break; }
+			RoomParty* party = FindParty(q->partyId);
+			if (party)
+				for (uint32_t id2 : party->members)
+				{
+					GamePlayer* c = FindById(id2);
+					if (c && c != p && c != q && c->IsAlive() && !c->disconnecting) { next = c->playerId; break; }
+				}
 		}
-		if (next)
-		{
-			MoveObserver(q, next->sectorX, next->sectorY);
-			q->spectateTarget = next->playerId;
-		}
-		else q->spectateTarget = 0;
-		Packet* pkt = Packet::NetAlloc();
-		W16(pkt, PT_SC_SPECTATE);
-		W32(pkt, q->spectateTarget);
-		SendTo(q, pkt);
+		if (!next && !HasAlivePartyMember(q, p->playerId)) next = PickCombatTarget(q, p->playerId, now);
+		SetSpectate(q, next);
 	}
 }
 
 void BattleContent::HandleSpectate(GamePlayer* p, uint32_t targetId)
 {
-	if (p->IsAlive()) return;
-	if (targetId == 0)
+	if (!p->IsDead()) return;
+	if (targetId == 0) { SetSpectate(p, 0); return; }
+	if (targetId == SPECTATE_NEXT)
 	{
-		MoveObserver(p, p->deathSx, p->deathSy);
-		p->spectateTarget = 0;
+		// 다음 교전 중 플레이어 (지금 대상 제외, 다른 대상이 없으면 그대로)
+		uint32_t next = PickCombatTarget(p, p->spectateTarget, GetServerTimeMs());
+		SetSpectate(p, next ? next : p->spectateTarget);
+		return;
 	}
+	GamePlayer* t = FindById(targetId);
+	if (t && t != p && p->partyId && t->partyId == p->partyId && t->IsAlive() && !t->disconnecting)
+		SetSpectate(p, targetId);
 	else
-	{
-		GamePlayer* t = FindById(targetId);
-		if (t && t != p && p->partyId && t->partyId == p->partyId && t->IsAlive() && !t->disconnecting)
-		{
-			MoveObserver(p, t->sectorX, t->sectorY);
-			p->spectateTarget = targetId;
-		}
-	}
-	Packet* pkt = Packet::NetAlloc();
-	W16(pkt, PT_SC_SPECTATE);
-	W32(pkt, p->spectateTarget);
-	SendTo(p, pkt);
+		SetSpectate(p, p->spectateTarget);     // 파티원이 아님 → 지금 대상 유지
 }
 
 ////////////////////////////////////////////////////////////////////////
@@ -761,24 +823,17 @@ void BattleContent::RemoveFromParty(GamePlayer* p, uint32_t now, bool kicked)
 	uint32_t pid = p->partyId;
 	RoomParty* party = FindParty(pid);
 	if (!party) { p->partyId = 0; return; }
-	OnPlayerGone(p);    // p를 관전하던 파티원 대상 전환
-	// p가 관전 중이었으면 사망 지점으로
-	if (!p->IsAlive() && p->spectateTarget != 0)
-	{
-		MoveObserver(p, p->deathSx, p->deathSy);
-		p->spectateTarget = 0;
-		if (!p->disconnecting)
-		{
-			Packet* pkt = Packet::NetAlloc();
-			W16(pkt, PT_SC_SPECTATE);
-			W32(pkt, 0);
-			SendTo(p, pkt);
-		}
-	}
+	OnPlayerGone(p);    // p를 관전하던 사람 대상 전환
 	auto& m = party->members;
 	m.erase(std::remove(m.begin(), m.end(), p->playerId), m.end());
 	PartyDirectory::Instance().Leave(pid, now);
 	p->partyId = 0;
+	// p가 파티원을 관전 중이었으면 이제 파티가 없으므로 교전 중 무작위 플레이어로 (v9, 18.4)
+	if (p->IsDead() && !p->disconnecting)
+	{
+		GamePlayer* t = p->spectateTarget ? FindById(p->spectateTarget) : nullptr;
+		if (p->spectateTarget == 0 || (t && t->partyId == pid)) SetSpectate(p, PickCombatTarget(p, 0, now));
+	}
 	if (m.empty())
 	{
 		m_parties.erase(pid);
@@ -821,7 +876,7 @@ void BattleContent::SendPartyInfoTo(GamePlayer* p, RoomParty* party)
 		W32(pkt, q->playerId);
 		WName(pkt, q->name, NAME_LEN);
 		W16(pkt, q->IsAlive() ? q->hp : 0);
-		W8(pkt, q->IsAlive() ? 1 : 0);
+		W8(pkt, q->IsAlive() ? 1 : (q->IsDowned() ? 2 : 0));       // v9: 0 사망, 1 생존, 2 빈사
 	}
 	SendTo(p, pkt);
 }
@@ -949,8 +1004,9 @@ void BattleContent::UpdateParties(uint32_t now)
 			{
 				W32(pkt, q->playerId);
 				WF(pkt, q->x); WF(pkt, q->z);
-				W16(pkt, q->IsAlive() ? q->hp : 0);
+				W16(pkt, q->IsAlive() ? q->hp : (q->IsDowned() ? (uint16_t)ceilf(q->downedHp) : 0));
 				W32(pkt, q->IsAlive() ? 0 : q->respawnAt);
+				W8(pkt, q->StateCode());            // v9: 0 생존 1 빈사 2 사망
 			}
 			Multicast(hs, pkt);
 		}

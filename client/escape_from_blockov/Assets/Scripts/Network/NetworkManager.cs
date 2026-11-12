@@ -7,7 +7,8 @@ namespace Blockov.Net
 {
     /// <summary>
     /// 서버 연결 관리 싱글톤 (DontDestroyOnLoad, Title 씬에 배치).
-    /// 흐름: Connect(name) → WS 연결 → CS_ENTER_GAME → SC_ENTER_GAME(OK) → InGame
+    /// 흐름 (v9, game-spec 19.11): ConnectTitle() → WS 연결 → Title(CS_TEAM_COUNT_REQ, 로비 패킷) → EnterGame(솔로) 또는 로비 시작
+    ///       → SC_ENTER_GAME(OK) → InGame
     ///       InGame 중 CS_PING 2초마다(RTT·시각 동기화), CS_HEARTBEAT 60초마다(백그라운드 타이머).
     /// 모든 수신 처리는 Update()에서 메인 스레드로 수행한다.
     /// 씬 전환 중에는 HoldDispatch = true로 수신 패킷을 보류한다(순서 보존).
@@ -15,7 +16,7 @@ namespace Blockov.Net
     [DefaultExecutionOrder(-100)]
     public sealed class NetworkManager : MonoBehaviour
     {
-        public enum State { Disconnected, Connecting, Entering, InGame }
+        public enum State { Disconnected, Connecting, Title, Entering, InGame }
 
         public static NetworkManager Instance { get; private set; }
 
@@ -61,10 +62,6 @@ namespace Blockov.Net
         int _rttCount, _rttIndex;
         float _nextPingTime;
         int _pingBurstLeft;
-        string _pendingName;
-        byte _pendingTeam;
-        PartyMode _pendingPartyMode;
-        string _pendingPartyCode = "";
 
         public uint LocalTimeMs => (uint)_clock.ElapsedMilliseconds;
         public double LocalTimeMsExact => _clock.Elapsed.TotalMilliseconds;
@@ -109,14 +106,9 @@ namespace Blockov.Net
 #endif
         }
 
-        public void Connect(string playerName) => Connect(playerName, 0, PartyMode.Solo, "");
-
-        /// <summary>v8: 진영(0 L, 1 R)·파티 모드·파티 코드와 함께 입장 (game-spec 18.9, 18.10)</summary>
-        public void Connect(string playerName, byte team, PartyMode partyMode, string partyCode)
+        /// <summary>v9: 타이틀에서 먼저 접속만 한다 (진영 인원 조회·파티 로비). 열리면 State.Title</summary>
+        public void ConnectTitle()
         {
-            _pendingTeam = team;
-            _pendingPartyMode = partyMode;
-            _pendingPartyCode = (partyCode ?? "").Trim().ToUpperInvariant();
             if (CurrentState != State.Disconnected) return;
             _ws?.Dispose();
             _ws = WebSocketFactory.Create();
@@ -127,7 +119,6 @@ namespace Blockov.Net
             LastError = null;
             LastKickReason = KickReason.None;
             LastEnterResult = EnterResult.Ok;
-            _pendingName = playerName ?? "";
             SetState(State.Connecting);
             Debug.Log($"[Net] Connecting {serverUrl}");
             _ws.Connect(serverUrl);
@@ -144,6 +135,28 @@ namespace Blockov.Net
         {
             if (_ws == null || CurrentState != State.InGame) return;
             _ws.Send(writer.ToPacket());
+        }
+
+        /// <summary>타이틀 패킷 (진영 인원 조회·로비): 접속 후 입장 전에만</summary>
+        public void SendTitle(PacketWriter writer)
+        {
+            if (_ws == null || (CurrentState != State.Title && CurrentState != State.Entering)) return;
+            _ws.Send(writer.ToPacket());
+        }
+
+        /// <summary>솔로 입장 (CS_ENTER_GAME, PartyMode Solo). 파티는 로비에서 파티장이 시작한다</summary>
+        public void EnterGame(string playerName, byte team)
+        {
+            if (_ws == null || CurrentState != State.Title) return;
+            SetState(State.Entering);
+            var w = new PacketWriter(PacketType.CS_ENTER_GAME)
+                .WriteUInt32(NetConst.ProtocolVersion)
+                .WriteName(playerName ?? "")
+                .WriteByte(team)
+                .WriteByte((byte)PartyMode.Solo);
+            w.WriteFixedBytes(new byte[NetConst.PartyCodeLength], NetConst.PartyCodeLength);
+            w.WriteFixedBytes(new byte[NetConst.DummyTokenLength], NetConst.DummyTokenLength);   // 사람은 0
+            _ws.Send(w.ToPacket());
         }
 
         void Update()
@@ -195,18 +208,11 @@ namespace Blockov.Net
 
         void OnOpened()
         {
-            Debug.Log("[Net] Connected. Enter game...");
-            SetState(State.Entering);
-            var w = new PacketWriter(PacketType.CS_ENTER_GAME)
-                .WriteUInt32(NetConst.ProtocolVersion)
-                .WriteName(_pendingName)
-                .WriteByte(_pendingTeam)                    // v8 진영
-                .WriteByte((byte)_pendingPartyMode);
-            var code = new byte[NetConst.PartyCodeLength];
-            for (int i = 0; i < code.Length && i < _pendingPartyCode.Length; i++) code[i] = (byte)_pendingPartyCode[i];
-            w.WriteFixedBytes(code, NetConst.PartyCodeLength);
-            w.WriteFixedBytes(new byte[NetConst.DummyTokenLength], NetConst.DummyTokenLength);   // 사람은 0
-            _ws.Send(w.ToPacket());
+            Debug.Log("[Net] Connected (title)");
+            SetState(State.Title);
+            // 서버는 타이틀 패킷을 받은 연결을 하트비트 기준으로 유지한다 (그 전에는 입장 대기 시간 제한)
+            _ws.Send(new PacketWriter(PacketType.CS_TEAM_COUNT_REQ).ToPacket());
+            _ws.SetKeepAlive(new PacketWriter(PacketType.CS_HEARTBEAT).ToPacket(), heartbeatIntervalMs);
         }
 
         void Dispatch(PacketReader r)
@@ -228,6 +234,7 @@ namespace Blockov.Net
                     else
                     {
                         LastError = "입장 실패: " + result;
+                        if (CurrentState == State.Entering) SetState(State.Title);     // v9: 연결은 그대로 (다시 고를 수 있음)
                     }
                     EnterGameReceived?.Invoke(r, result);
                     break;

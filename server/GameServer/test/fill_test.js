@@ -24,7 +24,7 @@ const enter = async (name, team, token = '', mode = 0) => { const b = new Bot(na
   const tc = await h1.wait(T.SC_TEAM_COUNT, m => m.l === 3 && m.r === 1, 3000);
   check(tc !== null, 'SC_TEAM_COUNT L 3 / R 1 (더미 포함)');
   await sleep(300);
-  check(!d1.all.some(m => m.type === T.SC_PARTY_INFO), '더미는 파티를 만들지 않음 (PartyMode 무시)');
+  check(d1.all.some(m => m.type === T.SC_PARTY_INFO && m.members.length === 1), "v9: 더미는 더미끼리 파티를 만들 수 있음 (PartyMode 1)");
   const cr = d1.all.find(m => m.type === T.SC_CREATE);
   check(!cr || cr.list.every(x => (x.flags & ~3) === 0), '다른 플레이어에게 더미 여부는 보내지 않음 (Flags는 스폰·진영 비트만)');
 

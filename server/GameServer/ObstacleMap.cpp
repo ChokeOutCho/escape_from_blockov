@@ -67,11 +67,11 @@ bool ObstacleMap::LoadBmp(const char* path, std::string& err)
 	size_t stride = (((size_t)width * bpp + 31) / 32) * 4;
 	if (offBits + stride * height > b.size()) { err = "pixel data truncated"; return false; }
 
-	const int W = MapConst::WorldCells;
-	m_cells.assign((size_t)W * W, EMPTY);
+	const int W = MapConst::WorldCellsX, H = MapConst::WorldCellsY;
+	m_cells.assign((size_t)W * H, EMPTY);
 	m_wall = m_low = m_dest = 0;
 	int useW = width < W ? width : W;
-	int useH = height < W ? height : W;
+	int useH = height < H ? height : H;
 	for (int row = 0; row < height; row++)
 	{
 		// row: 저장 순서. 이미지 위에서부터의 행 번호 → 월드 z = height-1-rowFromTop
@@ -108,12 +108,12 @@ bool ObstacleMap::LoadBmp(const char* path, std::string& err)
 // 파괴 가능 엄폐물 묶음 만들기: 같은 셀 값으로 상하좌우 이어진 칸 = 1개. z→x 순서로 처음 만나는 묶음부터 id 0,1,2...
 void ObstacleMap::BuildCovers()
 {
-	const int W = MapConst::WorldCells;
-	m_coverOf.assign((size_t)W * W, 0);
+	const int W = MapConst::WorldCellsX, H = MapConst::WorldCellsY;
+	m_coverOf.assign((size_t)W * H, 0);
 	m_covers.clear();
 	m_coverCells.clear();
 	std::vector<uint32_t> stack;
-	for (int z = 0; z < W; z++)
+	for (int z = 0; z < H; z++)
 		for (int x = 0; x < W; x++)
 		{
 			size_t i = (size_t)z * W + x;
@@ -139,7 +139,7 @@ void ObstacleMap::BuildCovers()
 				const int nx[4] = { cx + 1, cx - 1, cx, cx }, nz[4] = { cz, cz, cz + 1, cz - 1 };
 				for (int k = 0; k < 4; k++)
 				{
-					if (nx[k] < 0 || nz[k] < 0 || nx[k] >= W || nz[k] >= W) continue;
+					if (nx[k] < 0 || nz[k] < 0 || nx[k] >= W || nz[k] >= H) continue;
 					size_t j = (size_t)nz[k] * W + nx[k];
 					if (m_cells[j] != v || m_coverOf[j] != 0) continue;
 					m_coverOf[j] = mark;
@@ -149,8 +149,8 @@ void ObstacleMap::BuildCovers()
 			c.cellCount = (uint32_t)m_coverCells.size() - c.cellStart;
 			c.cx = (c.x0 + c.x1 + 1) * 0.5f;
 			c.cz = (c.z0 + c.z1 + 1) * 0.5f;
-			c.sx = MapConst::ToSector(c.cx);
-			c.sy = MapConst::ToSector(c.cz);
+			c.sx = MapConst::ToSectorX(c.cx);
+			c.sy = MapConst::ToSectorZ(c.cz);
 			m_covers.push_back(c);
 		}
 }
@@ -159,7 +159,7 @@ float ObstacleMap::DistanceToCover(int coverId, float x, float z) const
 {
 	if (coverId < 0 || coverId >= (int)m_covers.size()) return 1e30f;
 	const Cover& c = m_covers[coverId];
-	const int W = MapConst::WorldCells;
+	const int W = MapConst::WorldCellsX;
 	float best = 1e30f;
 	for (uint32_t k = 0; k < c.cellCount; k++)
 	{
@@ -175,7 +175,7 @@ float ObstacleMap::DistanceToCover(int coverId, float x, float z) const
 
 void ObstacleMap::ComputeHash()
 {
-	// FNV-1a 32bit, 셀 타입 바이트를 z=0..1499, x=0..1499 순서로. 클라 ObstacleMapImporter와 동일해야 한다.
+	// FNV-1a 32bit, 셀 타입 바이트를 z=0..749, x=0..1049 순서로. 클라 ObstacleMapImporter와 동일해야 한다.
 	uint32_t h = 2166136261u;
 	for (size_t i = 0; i < m_cells.size(); i++)
 	{
@@ -249,7 +249,7 @@ bool ObstacleMap::FindFree(float& x, float& z, float r, float maxDist) const
 		{
 			float a = 6.2832f * i / n;
 			float tx = x + cosf(a) * d, tz = z + sinf(a) * d;
-			if (tx < MapConst::MinPos || tz < MapConst::MinPos || tx > MapConst::MaxPos || tz > MapConst::MaxPos) continue;
+			if (tx < MapConst::MinPos || tz < MapConst::MinPos || tx > MapConst::MaxPosX || tz > MapConst::MaxPosZ) continue;
 			if (!CircleBlocked(tx, tz, r)) { x = tx; z = tz; return true; }
 		}
 	}
@@ -261,10 +261,10 @@ void ObstacleMap::CollectMarkers(uint8_t cellValue, std::vector<WarPoint>& out) 
 {
 	out.clear();
 	if (!m_loaded) return;
-	const int W = MapConst::WorldCells;
-	std::vector<uint8_t> seen((size_t)W * W, 0);
+	const int W = MapConst::WorldCellsX, H = MapConst::WorldCellsY;
+	std::vector<uint8_t> seen((size_t)W * H, 0);
 	std::vector<uint32_t> stack;
-	for (int z = 0; z < W; z++)
+	for (int z = 0; z < H; z++)
 		for (int x = 0; x < W; x++)
 		{
 			size_t i = (size_t)z * W + x;
@@ -282,7 +282,7 @@ void ObstacleMap::CollectMarkers(uint8_t cellValue, std::vector<WarPoint>& out) 
 				const int nx[4] = { cx + 1, cx - 1, cx, cx }, nz[4] = { cz, cz, cz + 1, cz - 1 };
 				for (int k = 0; k < 4; k++)
 				{
-					if (nx[k] < 0 || nz[k] < 0 || nx[k] >= W || nz[k] >= W) continue;
+					if (nx[k] < 0 || nz[k] < 0 || nx[k] >= W || nz[k] >= H) continue;
 					size_t j = (size_t)nz[k] * W + nx[k];
 					if (m_cells[j] != cellValue || seen[j]) continue;
 					seen[j] = 1;
@@ -300,7 +300,7 @@ void ObstacleMap::CollectMarkers(uint8_t cellValue, std::vector<WarPoint>& out) 
 
 void ObstacleMap::FinalizeWarPoints(std::vector<std::string>& warnings)
 {
-	const int RC = MapConst::RegionCount;
+	const int RC = MapConst::RegionsX;
 	char buf[160];
 	std::vector<WarPoint> raw;
 
@@ -342,11 +342,11 @@ void ObstacleMap::FinalizeWarPoints(std::vector<std::string>& warnings)
 	for (int baseCx : { 0, RC - 1 })
 	{
 		int have = 0;
-		bool rowHas[MapConst::RegionCount] = {};
+		bool rowHas[MapConst::RegionsY] = {};
 		for (const WarPoint& p : m_spawns)
 			if (p.region % RC == baseCx) { have++; rowHas[p.region / RC] = true; }
-		const int rows[] = { 1, 4, 7, 0, 2, 3, 5, 6, 8, 9 };
-		for (int k = 0; k < 10 && have < 3; k++)
+		const int rows[] = { 0, 2, 4, 1, 3 };
+		for (int k = 0; k < MapConst::RegionsY && have < 3; k++)
 		{
 			int cy = rows[k];
 			if (rowHas[cy]) continue;

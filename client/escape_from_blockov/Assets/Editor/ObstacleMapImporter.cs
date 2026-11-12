@@ -21,7 +21,7 @@ namespace Blockov.EditorTools
     /// </summary>
     public sealed class ObstacleMapImporter : EditorWindow
     {
-        const int Size = ObstacleMap.Size;
+        const int SizeX = ObstacleMap.SizeX, SizeZ = ObstacleMap.SizeZ;
         const string ArenaScene = "Assets/Scenes/TestArena.unity";
         const string BytesPath = "Assets/Resources/Map/obstacle_map.bytes";
         const string MeshAssetPath = "Assets/Map/Generated/ObstacleChunks.asset";
@@ -106,8 +106,9 @@ namespace Blockov.EditorTools
             using (var bw = new BinaryWriter(ms))
             {
                 bw.Write(Encoding.ASCII.GetBytes("BKOM"));
-                bw.Write((ushort)2);
-                bw.Write((ushort)Size);
+                bw.Write((ushort)ObstacleMap.FileVersion);
+                bw.Write((ushort)SizeX);
+                bw.Write((ushort)SizeZ);
                 bw.Write(hash);
                 bw.Write(rects.Count);
                 foreach (var r in rects)
@@ -180,10 +181,24 @@ namespace Blockov.EditorTools
             var spawnRoot = GameObject.Find("SpawnPoints");
             if (spawnRoot != null) DestroyImmediate(spawnRoot);
 
+            // v9: 씬의 섹터 격자·바닥을 맵 크기에 맞춘다 (21 x 15 섹터)
+            string groundLog = "";
+            var grid = UnityEngine.Object.FindAnyObjectByType<SectorGrid>();
+            if (grid != null && (grid.sectorCountX != SectorGrid.DefaultSectorCountX || grid.sectorCountY != SectorGrid.DefaultSectorCountY ||
+                                 grid.sectorSize != SectorGrid.DefaultSectorSize || grid.transform.Find("Ground") == null ||
+                                 Mathf.Abs(grid.transform.Find("Ground").localScale.x - grid.WorldSizeX) > 0.5f))
+            {
+                grid.sectorSize = SectorGrid.DefaultSectorSize;
+                grid.sectorCountX = SectorGrid.DefaultSectorCountX;
+                grid.sectorCountY = SectorGrid.DefaultSectorCountY;
+                EditorUtility.SetDirty(grid);
+                groundLog = " | " + MapSetupTools.RebuildGround();
+            }
+
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene);
 
-            return $"[ObstacleMap] {bmpPath} ({imgW}x{imgH}) → wall {wallCells}, low {lowCells}, destructible {destCells} cells ({coverHp.Count} covers), {rects.Count} rects, " +
+            return groundLog + " [ObstacleMap] {bmpPath} ({imgW}x{imgH}) → wall {wallCells}, low {lowCells}, destructible {destCells} cells ({coverHp.Count} covers), {rects.Count} rects, " +
                    $"{meshes.Count} chunks, flag cells {flagCells}, spawn cells {spawnCells}, hash 0x{hash:X8}, {sw.ElapsedMilliseconds}ms";
         }
 
@@ -256,8 +271,8 @@ namespace Blockov.EditorTools
                 for (int i = 0; i < n; i++) pal[i] = Classify(b[po + i * 4 + 2], b[po + i * 4 + 1], b[po + i * 4]);
             }
             int stride = ((width * bpp + 31) / 32) * 4;
-            var cells = new byte[(long)Size * Size];
-            int useW = Math.Min(width, Size), useH = Math.Min(height, Size);
+            var cells = new byte[(long)SizeX * SizeZ];
+            int useW = Math.Min(width, SizeX), useH = Math.Min(height, SizeZ);
             for (int row = 0; row < height; row++)
             {
                 int rowFromTop = topDown ? row : height - 1 - row;
@@ -275,7 +290,7 @@ namespace Blockov.EditorTools
                         case 24: t = Classify(b[p + x * 3 + 2], b[p + x * 3 + 1], b[p + x * 3]); break;
                         default: t = Classify(b[p + x * 4 + 2], b[p + x * 4 + 1], b[p + x * 4]); break;
                     }
-                    cells[(long)z * Size + x] = t;
+                    cells[(long)z * SizeX + x] = t;
                 }
             }
             return cells;
@@ -297,10 +312,10 @@ namespace Blockov.EditorTools
             var coverOf = new ushort[cells.LongLength];
             coverHp = new List<byte>();
             var stack = new Stack<int>();
-            for (int z = 0; z < Size; z++)
-                for (int x = 0; x < Size; x++)
+            for (int z = 0; z < SizeZ; z++)
+                for (int x = 0; x < SizeX; x++)
                 {
-                    int i = z * Size + x;
+                    int i = z * SizeX + x;
                     byte v = cells[i];
                     if ((v & 3) != ObstacleMap.Dest || coverOf[i] != 0) continue;
                     if (coverHp.Count >= 65000) throw new InvalidDataException("파괴 가능 엄폐물이 너무 많습니다 (최대 65000)");
@@ -311,11 +326,11 @@ namespace Blockov.EditorTools
                     while (stack.Count > 0)
                     {
                         int cur = stack.Pop();
-                        int cx = cur % Size, cz = cur / Size;
-                        if (cx + 1 < Size) Visit(cur + 1);
+                        int cx = cur % SizeX, cz = cur / SizeX;
+                        if (cx + 1 < SizeX) Visit(cur + 1);
                         if (cx - 1 >= 0) Visit(cur - 1);
-                        if (cz + 1 < Size) Visit(cur + Size);
-                        if (cz - 1 >= 0) Visit(cur - Size);
+                        if (cz + 1 < SizeZ) Visit(cur + SizeX);
+                        if (cz - 1 >= 0) Visit(cur - SizeX);
                     }
                     void Visit(int j)
                     {
@@ -332,20 +347,20 @@ namespace Blockov.EditorTools
         {
             var done = new bool[cells.LongLength];
             var list = new List<ObstacleMap.RectCell>();
-            for (int z = 0; z < Size; z++)
+            for (int z = 0; z < SizeZ; z++)
             {
-                long row = (long)z * Size;
-                for (int x = 0; x < Size; x++)
+                long row = (long)z * SizeX;
+                for (int x = 0; x < SizeX; x++)
                 {
                     long i = row + x;
                     byte t = cells[i];
                     if (t == 0 || done[i]) continue;
                     int w = 1;
-                    while (x + w < Size && cells[i + w] == t && !done[i + w] && w < 65535) w++;
+                    while (x + w < SizeX && cells[i + w] == t && !done[i + w] && w < 65535) w++;
                     int h = 1;
-                    while (z + h < Size && h < 65535)
+                    while (z + h < SizeZ && h < 65535)
                     {
-                        long r2 = (long)(z + h) * Size + x;
+                        long r2 = (long)(z + h) * SizeX + x;
                         bool ok = true;
                         for (int k = 0; k < w; k++)
                             if (cells[r2 + k] != t || done[r2 + k]) { ok = false; break; }
@@ -354,7 +369,7 @@ namespace Blockov.EditorTools
                     }
                     for (int dz = 0; dz < h; dz++)
                         for (int dx = 0; dx < w; dx++)
-                            done[(long)(z + dz) * Size + x + dx] = true;
+                            done[(long)(z + dz) * SizeX + x + dx] = true;
                     byte type = (byte)(t & 3);
                     ushort cover = type == ObstacleMap.Dest ? (ushort)(coverOf[i] - 1) : ObstacleMap.NoCover;
                     list.Add(new ObstacleMap.RectCell { Type = type, X = x, Z = z, W = w, H = h, Cover = cover });

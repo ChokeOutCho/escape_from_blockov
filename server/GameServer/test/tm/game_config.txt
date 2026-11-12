@@ -22,5 +22,6 @@
     "default_weapon_id": 1,
     "weapons_file": "weapons.txt",
     "obstacle_map": "../../../../map/obstacles.bmp",
-    "test_mode": true
+    "test_mode": true,
+    "downed_decay_per_sec": 1000
 }

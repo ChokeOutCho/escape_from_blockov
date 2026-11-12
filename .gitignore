@@ -32,3 +32,8 @@ CLAUDE.local.md
 Claude outputs/
 skills/
 client/escape_from_blockov/AgentScripts/
+
+# v9 HTTPS: Caddy 실행 파일·도메인 (각자 PC)
+deploy/caddy.exe
+deploy/domain.txt
+deploy/caddy_access.log

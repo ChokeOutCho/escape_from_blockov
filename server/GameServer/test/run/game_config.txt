@@ -23,7 +23,8 @@
     "weapons_file": "weapons.txt",
     "obstacle_map": "none.bmp",
     "test_mode": true,
-    "test_spawn_sector_x": 10,
+    "test_spawn_sector_x": 11,
     "test_spawn_sector_y": 10,
-    "test_spawn_radius": 12
+    "test_spawn_radius": 12,
+    "downed_decay_per_sec": 1000
 }

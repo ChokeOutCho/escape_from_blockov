@@ -6,9 +6,9 @@ namespace Blockov.Game
 {
     /// <summary>
     /// v8 진영전 월드 표시 (game-spec 18.11). 데이터는 WarSession.
-    ///  - 바닥: 구역 소유 10x10 오버레이(진영색, 옅게)
-    ///  - 전선: 소유가 다른 구역 사이 변을 따라 높이 1.5m 반투명 빛 띠(양쪽 진영색)
-    ///  - 깃발: 깃대 + 소유 진영 색 깃발 + 바닥 원(반지름 = 점령 범위 3m), 게이지만큼 공격 진영 색 원이 커진다
+    ///  - 바닥: 구역 소유 7x5 오버레이(진영색·중립 회색, 옅게)
+    ///  - 전선: 소유가 다른 구역 사이 변을 따라 높이 1.5m 반투명 빛 띠(양쪽 색)
+    ///  - 깃발: 깃대 + 소유 색 깃발 + 바닥 원(반지름 = 점령 영역 6m, 안에 서 있으면 점령), 게이지만큼 게이지 진영 색 원이 커진다
     ///  - 알림: 점령·상실, 내 구역 공격받는 중(구역마다 10초에 1번), 고립
     /// </summary>
     public sealed class TerritoryManager : MonoBehaviour
@@ -66,6 +66,7 @@ namespace Blockov.Game
         {
             if (now == GameSession.MyTeam) AddNotice($"{WarSession.Label(r)} 점령!", GameSession.TeamColor(now));
             else if (old == GameSession.MyTeam) AddNotice($"{WarSession.Label(r)} 상실", new Color(1f, 0.6f, 0.5f));
+            else if (old == GameSession.TeamNeutral) AddNotice($"{GameSession.TeamName(now)}이 {WarSession.Label(r)} 점령", GameSession.TeamColor(now));
         }
 
         void Update()
@@ -117,7 +118,7 @@ namespace Blockov.Game
         ////////////////////////////////////////////////////////////////
         void BuildOverlay()
         {
-            _overlayTex = new Texture2D(WarSession.RC, WarSession.RC, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            _overlayTex = new Texture2D(WarSession.RX, WarSession.RY, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
             _overlay = GameObject.CreatePrimitive(PrimitiveType.Quad);
             _overlay.name = "TerritoryOverlay";
             Destroy(_overlay.GetComponent<Collider>());
@@ -125,11 +126,11 @@ namespace Blockov.Game
             rend.sharedMaterial = _fx;
             rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             rend.receiveShadows = false;
-            float size = WarSession.RC * WarSession.RegionSize;
+            float sizeX = WarSession.RX * WarSession.RegionSize, sizeZ = WarSession.RY * WarSession.RegionSize;
             _overlay.transform.SetParent(transform, false);
-            _overlay.transform.position = new Vector3(size * 0.5f, 0.03f, size * 0.5f);
+            _overlay.transform.position = new Vector3(sizeX * 0.5f, 0.03f, sizeZ * 0.5f);
             _overlay.transform.rotation = Quaternion.Euler(90f, 0f, 0f);     // 쿼드 +Y 위 → UV (0,0) = 월드 (0,0)
-            _overlay.transform.localScale = new Vector3(size, size, 1f);
+            _overlay.transform.localScale = new Vector3(sizeX, sizeZ, 1f);
             var mpb = new MaterialPropertyBlock();
             mpb.SetTexture(BaseMapId, _overlayTex);
             mpb.SetTexture(MainTexId, _overlayTex);
@@ -146,7 +147,7 @@ namespace Blockov.Game
             {
                 var c = GameSession.TeamColor(WarSession.Owner[r]);
                 c.a = WarSession.IsBase(r) ? 0.2f : 0.12f;
-                px[r] = c;      // 텍스처 (x, y) = (cx, cy) → 인덱스 cy*10+cx
+                px[r] = c;      // 텍스처 (x, y) = (cx, cy) → 인덱스 cy*7+cx
             }
             _overlayTex.SetPixels(px);
             _overlayTex.Apply(false, false);
@@ -165,18 +166,18 @@ namespace Blockov.Game
             {
                 int cx = WarSession.RegionX(r), cy = WarSession.RegionY(r);
                 // 오른쪽 변
-                if (cx + 1 < WarSession.RC && WarSession.Owner[r] != WarSession.Owner[r + 1])
+                if (cx + 1 < WarSession.RX && WarSession.Owner[r] != WarSession.Owner[r + 1])
                 {
                     float x = (cx + 1) * S, zc = (cy + 0.5f) * S;
                     Strip(new Vector3(x - t * 0.5f, h * 0.5f, zc), new Vector3(t, h, S), WarSession.Owner[r]);
                     Strip(new Vector3(x + t * 0.5f, h * 0.5f, zc), new Vector3(t, h, S), WarSession.Owner[r + 1]);
                 }
                 // 위쪽 변
-                if (cy + 1 < WarSession.RC && WarSession.Owner[r] != WarSession.Owner[r + WarSession.RC])
+                if (cy + 1 < WarSession.RY && WarSession.Owner[r] != WarSession.Owner[r + WarSession.RX])
                 {
                     float z = (cy + 1) * S, xc = (cx + 0.5f) * S;
                     Strip(new Vector3(xc, h * 0.5f, z - t * 0.5f), new Vector3(S, h, t), WarSession.Owner[r]);
-                    Strip(new Vector3(xc, h * 0.5f, z + t * 0.5f), new Vector3(S, h, t), WarSession.Owner[r + WarSession.RC]);
+                    Strip(new Vector3(xc, h * 0.5f, z + t * 0.5f), new Vector3(S, h, t), WarSession.Owner[r + WarSession.RX]);
                 }
             }
         }
@@ -260,13 +261,15 @@ namespace Blockov.Game
                 // 깃발 흔들림
                 v.Banner.localRotation = Quaternion.Euler(0, Mathf.Sin(Time.time * 2f + v.Region) * 12f, 0);
                 bool contested = WarSession.Contested(v.Region);
+                var s0 = WarSession.State[v.Region];
                 var dc = oc; dc.a = contested ? 0.22f + 0.1f * Mathf.Sin(Time.time * 4f) : 0.12f;
+                if (s0.Attackers + s0.Defenders > 0) dc.a += 0.1f;     // 누군가 서 있으면 진하게
                 SetColor(v.DiscR, dc);
-                var s = WarSession.State[v.Region];
+                var s = s0;
                 float k = s.Progress / 100f;
                 float d = GameSession.CaptureRange * 2f * Mathf.Sqrt(k);
                 v.Gauge.localScale = new Vector3(Mathf.Max(0.01f, d), 0.01f, Mathf.Max(0.01f, d));
-                var gc = GameSession.TeamColor(owner == GameSession.TeamL ? GameSession.TeamR : GameSession.TeamL);
+                var gc = GameSession.TeamColor(s.ProgTeam);
                 gc.a = 0.55f;
                 SetColor(v.GaugeR, gc);
             }
@@ -300,21 +303,5 @@ namespace Blockov.Game
             }
         }
 
-        /// <summary>범위 안 가장 가까운 깃발 (F 대상 후보, 18.3). 점령 가능하거나 내 구역(수비)인 것만</summary>
-        public static bool FlagInRange(Vector2 me, out WarSession.WarPoint flag, out float dist)
-        {
-            flag = default;
-            dist = float.MaxValue;
-            bool found = false;
-            foreach (var f in WarSession.Flags)
-            {
-                float d = (f.Pos - me).magnitude;
-                if (d > GameSession.CaptureRange || d >= dist) continue;
-                bool own = WarSession.Owner[f.Region] == GameSession.MyTeam;
-                if (!own && !WarSession.CapturableBy(GameSession.MyTeam, f.Region)) continue;
-                flag = f; dist = d; found = true;
-            }
-            return found;
-        }
     }
 }

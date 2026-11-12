@@ -6,7 +6,7 @@ using UnityEngine;
 namespace Blockov.Game
 {
     /// <summary>
-    /// 런타임 엄폐물 격자 (1m x 1m, 1500 x 1500 = 섹터 50m x 30). 에디터 도구(Blockov/Map/Obstacle Map Importer)가
+    /// 런타임 엄폐물 격자 (1m x 1m, v9 1050 x 750 = 섹터 50m x 21 x 15). 에디터 도구(Blockov/Map/Obstacle Map Importer)가
     /// map/obstacles.bmp에서 만든 Resources/Map/obstacle_map.bytes(병합된 사각형 목록)를 읽어 비트셋으로 복원한다.
     ///  - Wall: 이동·총알 차단,  Low: 이동만 차단(총알 통과)
     ///  - Dest: 파괴 가능 엄폐물 (game-spec 3.6). 멀쩡하면 이동·총알 차단, 파괴되면 통과
@@ -14,7 +14,9 @@ namespace Blockov.Game
     /// </summary>
     public static class ObstacleMap
     {
-        public const int Size = SectorGrid.DefaultSectorSize * SectorGrid.DefaultSectorCount;   // 1500
+        public const int SizeX = SectorGrid.DefaultSectorSize * SectorGrid.DefaultSectorCountX;   // 1050
+        public const int SizeZ = SectorGrid.DefaultSectorSize * SectorGrid.DefaultSectorCountY;   // 750
+        public const int FileVersion = 3;     // v3: 가로·세로 크기를 따로 (v9)
         public const byte Empty = 0, Low = 1, Wall = 2, Dest = 3;
         public const ushort NoCover = 0xFFFF;
         public const string ResourcePath = "Map/obstacle_map";
@@ -59,10 +61,10 @@ namespace Blockov.Game
         public static void Load(byte[] data)
         {
             var rects = ReadRects(data, out uint hash, out byte[] coverHp);
-            int words = Size * Size / 64;
+            int words = (SizeX * SizeZ + 63) / 64;
             _move = new ulong[words];
             _bullet = new ulong[words];
-            _coverOf = new ushort[Size * Size];
+            _coverOf = new ushort[SizeX * SizeZ];
             CoverMaxHp = coverHp;
             _destroyed = new bool[coverHp.Length];
             CoverRects = new List<RectCell>[coverHp.Length];
@@ -76,7 +78,7 @@ namespace Blockov.Game
                 for (int z = r.Z; z < r.Z + r.H; z++)
                     for (int x = r.X; x < r.X + r.W; x++)
                     {
-                        long i = (long)z * Size + x;
+                        long i = (long)z * SizeX + x;
                         ulong bit = 1UL << (int)(i & 63);
                         _move[i >> 6] |= bit;
                         if (r.Type == Wall) _bullet[i >> 6] |= bit;
@@ -89,7 +91,7 @@ namespace Blockov.Game
         }
 
         /// <summary>
-        /// obstacle_map.bytes v2: "BKOM" u16 ver(2) u16 size u32 hash
+        /// obstacle_map.bytes v3: "BKOM" u16 ver(3) u16 sizeX u16 sizeZ u32 hash
         ///   i32 rectCount {u8 type, u16 x,z,w,h, u16 cover}[rectCount]   (cover: Dest의 엄폐물 id, 그 외 0xFFFF)
         ///   i32 coverCount {u8 maxHp}[coverCount]
         /// </summary>
@@ -98,8 +100,9 @@ namespace Blockov.Game
             using var br = new BinaryReader(new MemoryStream(data));
             if (new string(br.ReadChars(4)) != "BKOM") throw new InvalidDataException("obstacle_map: bad magic");
             ushort ver = br.ReadUInt16();
-            ushort size = br.ReadUInt16();
-            if (ver != 2 || size != Size) throw new InvalidDataException($"obstacle_map: unsupported ver {ver} size {size} (Blockov/Map 도구로 다시 가져오세요)");
+            ushort sx = br.ReadUInt16();
+            ushort sz = ver >= 3 ? br.ReadUInt16() : sx;
+            if (ver != FileVersion || sx != SizeX || sz != SizeZ) throw new InvalidDataException($"obstacle_map: unsupported ver {ver} size {sx}x{sz} (Blockov/Map 도구로 다시 가져오세요)");
             hash = br.ReadUInt32();
             int count = br.ReadInt32();
             var list = new List<RectCell>(count);
@@ -113,8 +116,8 @@ namespace Blockov.Game
         /// <summary>셀의 엄폐물 id (없으면 -1)</summary>
         public static int CoverAt(int x, int z)
         {
-            if (_coverOf == null || x < 0 || z < 0 || x >= Size || z >= Size) return -1;
-            return _coverOf[(long)z * Size + x] - 1;
+            if (_coverOf == null || x < 0 || z < 0 || x >= SizeX || z >= SizeZ) return -1;
+            return _coverOf[(long)z * SizeX + x] - 1;
         }
 
         public static bool IsDestroyed(int cover) => _destroyed != null && cover >= 0 && cover < _destroyed.Length && _destroyed[cover];
@@ -137,9 +140,9 @@ namespace Blockov.Game
 
         static bool Bit(ulong[] set, int x, int z)
         {
-            if (x < 0 || z < 0 || x >= Size || z >= Size) return true;  // 월드 밖 = 막힘
+            if (x < 0 || z < 0 || x >= SizeX || z >= SizeZ) return true;  // 월드 밖 = 막힘
             if (set == null) return false;
-            long i = (long)z * Size + x;
+            long i = (long)z * SizeX + x;
             return (set[i >> 6] & (1UL << (int)(i & 63))) != 0;
         }
 
@@ -147,8 +150,8 @@ namespace Blockov.Game
         public static bool BlocksMove(int x, int z)
         {
             if (!Bit(_move, x, z)) return false;
-            if (_destroyed == null || x < 0 || z < 0 || x >= Size || z >= Size) return true;
-            int c = _coverOf[(long)z * Size + x] - 1;
+            if (_destroyed == null || x < 0 || z < 0 || x >= SizeX || z >= SizeZ) return true;
+            int c = _coverOf[(long)z * SizeX + x] - 1;
             return c < 0 || !_destroyed[c];
         }
         public static bool BlocksBullet(int x, int z) => Bit(_bullet, x, z);
@@ -201,21 +204,22 @@ namespace Blockov.Game
             return tEnter;
         }
 
-        /// <summary>전체 맵 미니맵 텍스처 (px x px). 한 픽셀 = Size/px m, 칸 안에 엄폐물이 있으면 표시</summary>
-        public static Texture2D BuildMinimap(int px)
+        /// <summary>전체 맵 미니맵 텍스처 (px x pz). 한 픽셀 = SizeX/px m, 칸 안에 엄폐물이 있으면 표시</summary>
+        public static Texture2D BuildMinimap(int px, int pz)
         {
-            var tex = new Texture2D(px, px, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
-            var cols = new Color32[px * px];
+            var tex = new Texture2D(px, pz, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            var cols = new Color32[px * pz];
             var ground = new Color32(62, 70, 58, 255);
             var gridLine = new Color32(74, 83, 69, 255);
             var low = new Color32(222, 205, 150, 255);
             var wall = new Color32(20, 22, 26, 255);
             var dest = new Color32(140, 95, 55, 255);     // v8: 진영 빨강과 겹치지 않게 갈색 (18.10)
-            float scale = (float)px / Size;
+            float scale = (float)px / SizeX;
             // 섹터(50m)마다 격자선 (전체 맵에 섹터 번호를 함께 표시)
-            var sectorOf = new int[px];
-            for (int i = 0; i < px; i++) sectorOf[i] = Mathf.FloorToInt(i / scale / SectorGrid.DefaultSectorSize);
-            for (int y = 0; y < px; y++)
+            int pmax = Mathf.Max(px, pz);
+            var sectorOf = new int[pmax];
+            for (int i = 0; i < pmax; i++) sectorOf[i] = Mathf.FloorToInt(i / scale / SectorGrid.DefaultSectorSize);
+            for (int y = 0; y < pz; y++)
                 for (int x = 0; x < px; x++)
                 {
                     bool line = (x > 0 && sectorOf[x] != sectorOf[x - 1]) || (y > 0 && sectorOf[y] != sectorOf[y - 1]);
@@ -227,7 +231,7 @@ namespace Blockov.Game
                     if (r.Type != type) continue;
                     int x0 = Mathf.FloorToInt(r.X * scale), x1 = Mathf.Max(x0, Mathf.FloorToInt((r.X + r.W - 1) * scale));
                     int z0 = Mathf.FloorToInt(r.Z * scale), z1 = Mathf.Max(z0, Mathf.FloorToInt((r.Z + r.H - 1) * scale));
-                    for (int z = z0; z <= z1 && z < px; z++)
+                    for (int z = z0; z <= z1 && z < pz; z++)
                         for (int x = x0; x <= x1 && x < px; x++)
                             cols[z * px + x] = type == Wall ? wall : type == Dest ? dest : low;
                 }

@@ -31,7 +31,8 @@
     "start_bandages": 2,
     "max_bandages": 5,
     "test_mode": true,
-    "test_spawn_sector_x": 13,
+    "test_spawn_sector_x": 11,
     "test_spawn_sector_y": 13,
-    "test_spawn_radius": 12
+    "test_spawn_radius": 12,
+    "downed_decay_per_sec": 1000
 }

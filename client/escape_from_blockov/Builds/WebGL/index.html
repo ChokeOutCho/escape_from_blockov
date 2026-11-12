@@ -1,59 +1,67 @@
 <!DOCTYPE html>
-<html lang="en-us">
+<html lang="ko">
   <head>
     <meta charset="utf-8">
-    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-    <title>Unity Web Player | escape_from_blockov</title>
-    <link rel="shortcut icon" href="TemplateData/favicon.ico">
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, shrink-to-fit=yes, viewport-fit=cover">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#12141b">
+    <title>escape_from_blockov</title>
     <link rel="stylesheet" href="TemplateData/style.css">
   </head>
   <body>
-    <div id="unity-container" class="unity-desktop">
-      <div id="unity-fullscreen-container">
-        <canvas id="unity-canvas" width="960" height="600" tabindex="-1"></canvas>
-        <div id="unity-loading-container">
-          <div id="unity-loading-bar">
-            <div id="unity-logo"></div>
-            <div id="unity-progress-bar-empty">
-              <div id="unity-progress-bar-full"></div>
-            </div>
-          </div>
-        </div>
+    <!-- Blockov WebGL 템플릿 (game-spec 19.9~19.10): Unity 로고 없음, 창 전체 캔버스, 모바일은 가로 화면만 -->
+    <div id="game">
+      <canvas id="unity-canvas" tabindex="-1"></canvas>
+      <div id="loading">
+        <div class="title">ESCAPE FROM BLOCKOV</div>
+        <div class="bar"><div id="bar-full"></div></div>
+        <div id="loading-text">불러오는 중...</div>
       </div>
-      <div id="unity-warning"> </div>
-      <div id="unity-footer">
-        <div id="unity-logo-title-footer"></div>
-        <div id="unity-fullscreen-button"></div>
-        <div id="unity-build-title">escape_from_blockov</div>
-      </div>
+      <div id="warning"></div>
     </div>
-    <script>
-      let canvas = document.querySelector("#unity-canvas");
-      let fullscreenContainer = document.querySelector("#unity-fullscreen-container");
 
-      // Shows a temporary message banner/ribbon for a few seconds, or
-      // a permanent error message on top of the canvas if type=='error'.
-      // If type=='warning', a yellow highlight color is used.
-      // Modify or remove this function to customize the visually presented
-      // way that non-critical warnings and error messages are presented to the
-      // user.
+    <!-- 세로 화면 안내 (모바일·세로일 때만 CSS로 표시) -->
+    <div id="rotate">
+      <svg viewBox="0 0 200 200" width="180" height="180" aria-hidden="true">
+        <g class="phone">
+          <rect x="70" y="35" width="60" height="110" rx="10" fill="none" stroke="#f2c94c" stroke-width="6"/>
+          <circle cx="100" cy="132" r="5" fill="#f2c94c"/>
+          <rect x="80" y="48" width="40" height="70" rx="3" fill="#f2c94c" opacity="0.25"/>
+        </g>
+        <path d="M150 150 A70 70 0 0 1 60 168" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" opacity="0.8"/>
+        <path d="M60 168 l14 -12 m-14 12 l16 6" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" opacity="0.8"/>
+      </svg>
+      <div class="msg">휴대폰을 <b>가로</b>로 돌려 주세요</div>
+      <div class="sub">이 게임은 가로 화면에서만 플레이할 수 있습니다</div>
+    </div>
+
+    <script>
+      var canvas = document.querySelector("#unity-canvas");
+      var isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+      if (isMobile) document.body.classList.add("mobile");
+
       function unityShowBanner(msg, type) {
-        var warningBanner = document.querySelector("#unity-warning");
-        function updateBannerVisibility() {
-          warningBanner.style.display = warningBanner.children.length ? 'block' : 'none';
-        }
-        var div = document.createElement('div');
+        var w = document.querySelector("#warning");
+        var div = document.createElement("div");
         div.innerHTML = msg;
-        warningBanner.appendChild(div);
-        if (type == 'error') div.style = 'background: red; padding: 10px;';
-        else {
-          if (type == 'warning') div.style = 'background: yellow; padding: 10px;';
-          setTimeout(function() {
-            warningBanner.removeChild(div);
-            updateBannerVisibility();
-          }, 5000);
-        }
-        updateBannerVisibility();
+        div.className = type == "error" ? "error" : "warn";
+        w.appendChild(div);
+        if (type != "error") setTimeout(function () { w.removeChild(div); }, 5000);
+      }
+
+      // 모바일: 첫 터치에 전체 화면 + 가로 고정 시도 (지원하는 브라우저만, 실패해도 무시)
+      if (isMobile) {
+        var tried = false;
+        var goLandscape = function () {
+          if (tried) return;
+          tried = true;
+          var el = document.documentElement;
+          var p = el.requestFullscreen ? el.requestFullscreen({ navigationUI: "hide" }) : (el.webkitRequestFullscreen ? el.webkitRequestFullscreen() : null);
+          var lock = function () { try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(function () {}); } catch (e) {} };
+          if (p && p.then) p.then(lock).catch(function () {}); else lock();
+        };
+        document.addEventListener("touchend", goLandscape, { passive: true });
       }
 
       var buildUrl = "Build";
@@ -64,87 +72,29 @@
         frameworkUrl: buildUrl + "/WebGL.framework.js.unityweb",
         codeUrl: buildUrl + "/WebGL.wasm.unityweb",
         streamingAssetsUrl: "StreamingAssets",
-
-        // If you have a custom web site structure, or want to place multiple Unity build instances on the same page,
-        // you can pass fullscreenElementID: "my-unity-fullscreen-container-id", in this configuration field to
-        // explicitly point to the element tree root that is displayed in fullscreen mode.
-        fullscreenElementID: "unity-fullscreen-container",
-
         companyName: "DefaultCompany",
         productName: "escape_from_blockov",
         productVersion: "0.1.0",
         showBanner: unityShowBanner,
-        // errorHandler: function(err, url, line) {
-        //    alert("error " + err + " occurred at line " + line);
-        //    // Return 'true' if you handled this error and don't want Unity
-        //    // to process it further, 'false' otherwise.
-        //    return true;
-        // },
       };
-
-      // By default, Unity keeps WebGL canvas render target size matched with
-      // the DOM size of the canvas element (scaled by window.devicePixelRatio)
-      // Set this to false if you want to decouple this synchronization from
-      // happening inside the engine, and you would instead like to size up
-      // the canvas DOM size and WebGL render target sizes yourself.
-      // config.matchWebGLToCanvasSize = false;
-
-      // If you would like all file writes inside Unity Application.persistentDataPath
-      // directory to automatically persist so that the contents are remembered when
-      // the user revisits the site the next time, uncomment the following line:
-      // config.autoSyncPersistentDataPath = true;
-      // This autosyncing is currently not the default behavior to avoid regressing
-      // existing user projects that might rely on the earlier manual
-      // JS_FileSystem_Sync() behavior, but in future Unity version, this will be
-      // expected to change.
-
-      if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
-        // Mobile device style: fill the whole browser client area with the game canvas:
-
-        var meta = document.createElement('meta');
-        meta.name = 'viewport';
-        meta.content = 'width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, shrink-to-fit=yes';
-        document.getElementsByTagName('head')[0].appendChild(meta);
-        document.querySelector("#unity-container").className = "unity-mobile";
-        canvas.className = "unity-mobile";
-
-        // To lower canvas resolution on mobile devices to gain some
-        // performance, uncomment the following line:
-        // config.devicePixelRatio = 1;
-
-
-      } else {
-        // Desktop style: Render the game canvas container in a window that can be maximized to fullscreen:
-        fullscreenContainer.style.width = "960px";
-        fullscreenContainer.style.height = "600px";
-      }
-
+      if (isMobile) config.devicePixelRatio = Math.min(window.devicePixelRatio || 1, 2);   // 모바일 성능
 
       var script = document.createElement("script");
       script.src = loaderUrl;
-      script.onload = () => {
-        const loadingContainer = document.querySelector("#unity-loading-container");
-        const progressBarFull = document.querySelector("#unity-progress-bar-full");
-
-        createUnityInstance(canvas, config, (progress) => {
-          if (progress < 1) {
-            loadingContainer.style.display = "block";
-            progressBarFull.style.width = 100 * progress + "%";
-          } else {
-            loadingContainer.style.display = "none";
-          }
-        }).then((unityInstance) => {
-                document.querySelector("#unity-fullscreen-button").onclick = () => {
-                  unityInstance.SetFullscreen(1);
-                };
-
-              }).catch((message) => {
-                alert(message);
-              });
-            };
-
+      script.onload = function () {
+        var loading = document.querySelector("#loading");
+        var full = document.querySelector("#bar-full");
+        var text = document.querySelector("#loading-text");
+        createUnityInstance(canvas, config, function (progress) {
+          full.style.width = (100 * progress) + "%";
+          text.textContent = "불러오는 중... " + Math.round(100 * progress) + "%";
+        }).then(function () {
+          loading.style.display = "none";
+        }).catch(function (message) {
+          unityShowBanner(message, "error");
+        });
+      };
       document.body.appendChild(script);
-
     </script>
   </body>
 </html>

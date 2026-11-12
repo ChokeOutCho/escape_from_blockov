@@ -6,7 +6,9 @@ rem    start_server.bat           게임 서버 + WS 게이트웨이 + WebGL 웹서버(8090,
 rem    start_server.bat web       + 브라우저로 http://localhost:8090/ 열기
 rem                               외부 접속: 공유기 TCP 8090 포트포워딩 + 방화벽 허용 (GAME_SPEC.md 18.4)
 rem    start_server.bat build     서버를 Release x64로 다시 빌드한 뒤 실행
-rem    (web, build 는 함께 쓸 수 있음)   종료: stop_server.bat
+rem    start_server.bat https     + Caddy로 https://도메인/ (인증서 자동). 도메인 = deploy\domain.txt 첫 줄 또는 BLOCKOV_DOMAIN
+rem                               필요: caddy.exe (deploy\caddy.exe 또는 PATH), 도메인 → 공인 IP, TCP 80·443 포트포워딩 (GAME_SPEC.md 19.7)
+rem    (web, build, https 는 함께 쓸 수 있음)   종료: stop_server.bat
 rem  필요: Node.js 18+, Visual C++ 재배포 패키지(x64), (빌드 시) Visual Studio 2022
 rem  서버 실행 파일(x64\Release)과 WebGL 빌드는 저장소에 포함되어 있어 clone 후 바로 실행된다.
 rem ==========================================================================
@@ -18,9 +20,20 @@ set "CLIENT_DIR=%ROOT%client\escape_from_blockov"
 
 set DO_BUILD=0
 set DO_WEB=0
+set DO_HTTPS=0
 for %%A in (%*) do (
   if /I "%%A"=="build" set DO_BUILD=1
   if /I "%%A"=="web" set DO_WEB=1
+  if /I "%%A"=="https" set DO_HTTPS=1
+)
+
+set "CADDY=caddy"
+if exist "%ROOT%deploy\caddy.exe" set "CADDY=%ROOT%deploy\caddy.exe"
+if "%DO_HTTPS%"=="1" if "%BLOCKOV_DOMAIN%"=="" if exist "%ROOT%deploy\domain.txt" set /p BLOCKOV_DOMAIN=<"%ROOT%deploy\domain.txt"
+if "%DO_HTTPS%"=="1" if "%BLOCKOV_DOMAIN%"=="" (
+  echo [오류] https: 도메인이 없습니다. deploy\domain.txt 에 도메인 한 줄을 쓰거나 BLOCKOV_DOMAIN 을 설정하세요.
+  pause
+  exit /b 1
 )
 
 where node >nul 2>nul
@@ -56,7 +69,11 @@ start "Blockov GameServer" /D "%SERVER_DIR%" "%SERVER_EXE%"
 start "Blockov Gateway" /D "%GATEWAY_DIR%" cmd /k node index.js
 
 if not exist "%CLIENT_DIR%\Builds\WebGL\index.html" echo [경고] WebGL 빌드가 없습니다: client\escape_from_blockov\Builds\WebGL  (Unity에서 WebGL 빌드 후 사용)
+rem https: 웹서버는 이 PC에서만 받고(Caddy가 중계), Caddy가 넘긴 실제 접속 IP를 사용
+if "%DO_HTTPS%"=="1" set "SERVE_HOST=127.0.0.1"
+if "%DO_HTTPS%"=="1" set "TRUST_PROXY=1"
 start "Blockov WebGL" /D "%CLIENT_DIR%" cmd /k node Tools\serve_webgl.js 8090
+if "%DO_HTTPS%"=="1" start "Blockov Caddy" /D "%ROOT%deploy" cmd /k ""%CADDY%" run --config Caddyfile --adapter caddyfile"
 
 if "%DO_WEB%"=="1" (
   timeout /t 2 /nobreak >nul
@@ -67,6 +84,7 @@ echo.
 echo  GameServer : TCP 10301   (server\GameServer\game_config.txt)
 echo  Gateway    : ws://127.0.0.1:8080/   (이 PC 전용, Unity 에디터 접속용)
 echo  WebGL      : http://localhost:8090/   (LAN/외부 주소는 Blockov WebGL 창 참고)
+if "%DO_HTTPS%"=="1" echo  HTTPS      : https://%BLOCKOV_DOMAIN%/   (Caddy, TCP 80·443)
 echo  종료       : stop_server.bat
 exit /b 0
 

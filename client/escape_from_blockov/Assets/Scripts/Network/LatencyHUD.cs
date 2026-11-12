@@ -49,7 +49,7 @@ namespace Blockov.Net
                 string color = net.AvgRttMs <= goodMs ? "#6EE06E" : net.AvgRttMs <= warnMs ? "#F2C94C" : "#FF6B6B";
                 text = $"<color={color}>Ping {net.LastRttMs} ms</color>  (avg {net.AvgRttMs:0} / min {net.MinRttMs})";
             }
-            else if (net.CurrentState == NetworkManager.State.Disconnected)
+            else if (net.CurrentState == NetworkManager.State.Disconnected || net.CurrentState == NetworkManager.State.Title)
             {
                 return; // 타이틀/게임 화면이 자체적으로 사유를 표시한다
             }

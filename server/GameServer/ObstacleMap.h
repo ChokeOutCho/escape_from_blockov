@@ -10,30 +10,44 @@
 
 namespace MapConst
 {
+	// v9 (game-spec 3장): 가로 1050 x 세로 750m = 섹터 21 x 15 = 구역 7열 x 5행
 	const float SectorSize = 50.0f;
-	const int SectorCount = 30;                 // 30 x 30
-	const float WorldSize = SectorSize * SectorCount;   // 1500
-	const int WorldCells = 1500;                // 장애물 격자: 1m x 1m
+	const int SectorCountX = 21;                // 가로(X) 섹터 수
+	const int SectorCountY = 15;                // 세로(Z) 섹터 수
+	const int SectorCells = SectorCountX * SectorCountY;
+	const float WorldW = SectorSize * SectorCountX;     // 1050
+	const float WorldH = SectorSize * SectorCountY;     // 750
+	const int WorldCellsX = 1050;               // 장애물 격자: 1m x 1m
+	const int WorldCellsY = 750;
 	const float MinPos = 2.0f;                  // 외벽 두께 2
-	const float MaxPos = WorldSize - 2.0f;      // 1498
+	const float MaxPosX = WorldW - 2.0f;        // 1048
+	const float MaxPosZ = WorldH - 2.0f;        // 748
 
-	inline int ToSector(float v)
+	inline int ToSectorX(float v)
 	{
 		int s = (int)(v / SectorSize);
 		if (s < 0) s = 0;
-		if (s >= SectorCount) s = SectorCount - 1;
+		if (s >= SectorCountX) s = SectorCountX - 1;
+		return s;
+	}
+	inline int ToSectorZ(float v)
+	{
+		int s = (int)(v / SectorSize);
+		if (s < 0) s = 0;
+		if (s >= SectorCountY) s = SectorCountY - 1;
 		return s;
 	}
 
-	// 구역 (game-spec 3.4, 18.2): 섹터 3x3 = 150m, 10x10. 인덱스 r = cy*10 + cx (왼쪽 아래 (0,0))
+	// 구역 (game-spec 3.4, 18.2): 섹터 3x3 = 150m, 7열 x 5행. 인덱스 r = cy*7 + cx (왼쪽 아래 (0,0))
 	const int RegionSectors = 3;
-	const int RegionCount = 10;                  // 10 x 10
-	const int Regions = RegionCount * RegionCount;
+	const int RegionsX = 7;                      // 열
+	const int RegionsY = 5;                      // 행
+	const int Regions = RegionsX * RegionsY;     // 35
 	const float RegionSize = SectorSize * RegionSectors;   // 150
-	inline int RegionOfSector(int sx, int sy) { return (sy / RegionSectors) * RegionCount + sx / RegionSectors; }
-	inline int RegionOfPos(float x, float z) { return RegionOfSector(ToSector(x), ToSector(z)); }
-	inline float RegionCenterX(int r) { return ((r % RegionCount) + 0.5f) * RegionSize; }
-	inline float RegionCenterZ(int r) { return ((r / RegionCount) + 0.5f) * RegionSize; }
+	inline int RegionOfSector(int sx, int sy) { return (sy / RegionSectors) * RegionsX + sx / RegionSectors; }
+	inline int RegionOfPos(float x, float z) { return RegionOfSector(ToSectorX(x), ToSectorZ(z)); }
+	inline float RegionCenterX(int r) { return ((r % RegionsX) + 0.5f) * RegionSize; }
+	inline float RegionCenterZ(int r) { return ((r / RegionsX) + 0.5f) * RegionSize; }
 }
 
 ////////////////////////////////////////////////////////////////////////
@@ -72,7 +86,7 @@ public:
 		int x0, z0, x1, z1;         // 칸 범위 (포함)
 		float cx, cz;               // 중심
 		int sx, sy;                 // 중심 섹터
-		uint32_t cellStart, cellCount;   // CoverCells() 안의 범위 (z*1500+x)
+		uint32_t cellStart, cellCount;   // CoverCells() 안의 범위 (z*1050+x)
 	};
 	static const int MAX_COVERS = 65000;
 
@@ -81,9 +95,9 @@ public:
 
 	uint8_t At(int x, int z) const
 	{
-		if (x < 0 || z < 0 || x >= MapConst::WorldCells || z >= MapConst::WorldCells) return WALL;
+		if (x < 0 || z < 0 || x >= MapConst::WorldCellsX || z >= MapConst::WorldCellsY) return WALL;
 		if (!m_loaded) return EMPTY;
-		return (uint8_t)(m_cells[(size_t)z * MapConst::WorldCells + x] & 3);
+		return (uint8_t)(m_cells[(size_t)z * MapConst::WorldCellsX + x] & 3);
 	}
 	bool BlocksMove(int x, int z) const { return At(x, z) != EMPTY; }
 	// 방의 파괴 상태(엄폐물 id별)를 반영한 이동 차단. destroyed가 없으면 BlocksMove와 같다
@@ -103,8 +117,8 @@ public:
 	// 파괴 가능 엄폐물 id (없으면 -1)
 	int CoverAt(int x, int z) const
 	{
-		if (!m_loaded || x < 0 || z < 0 || x >= MapConst::WorldCells || z >= MapConst::WorldCells) return -1;
-		return (int)m_coverOf[(size_t)z * MapConst::WorldCells + x] - 1;
+		if (!m_loaded || x < 0 || z < 0 || x >= MapConst::WorldCellsX || z >= MapConst::WorldCellsY) return -1;
+		return (int)m_coverOf[(size_t)z * MapConst::WorldCellsX + x] - 1;
 	}
 	const std::vector<Cover>& Covers() const { return m_covers; }
 	const std::vector<uint32_t>& CoverCells() const { return m_coverCells; }
@@ -122,8 +136,8 @@ public:
 	bool FindFree(float& x, float& z, float r, float maxDist) const;
 
 	// 진영전 지점 확정 (LoadBmp 성공 여부와 관계없이 1번 호출). 경고 문장을 warnings에 넣는다
-	//  - 깃발: 본진(cx 0, 9)을 뺀 80구역마다 1개. 없으면 구역 중심 근처 빈 칸, 여러 개면 id 순 첫 번째, 본진 깃발은 무시
-	//  - 부활 거점: BMP 지점 전부 + 본진 열마다 3개 이상(모자라면 cy 1,4,7 구역 중심에 생성)
+	//  - 깃발: 본진(cx 0, 6)을 뺀 25구역마다 1개. 없으면 구역 중심 근처 빈 칸, 여러 개면 id 순 첫 번째, 본진 깃발은 무시
+	//  - 부활 거점: BMP 지점 전부 + 본진 열마다 3개 이상(모자라면 cy 0,2,4 구역 중심에 생성)
 	void FinalizeWarPoints(std::vector<std::string>& warnings);
 	// 구역 r의 깃발 (본진이면 nullptr)
 	const WarPoint* FlagOfRegion(int r) const { return (r >= 0 && r < MapConst::Regions && m_flagOf[r] >= 0) ? &m_flags[m_flagOf[r]] : nullptr; }

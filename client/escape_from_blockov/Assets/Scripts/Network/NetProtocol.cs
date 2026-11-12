@@ -11,12 +11,16 @@ namespace Blockov.Net
         public const int HeaderSize = 5;
         public const int MaxPayload = 512;    // 서버 PAYLOAD_LEN_DEFAULT
 
-        public const uint ProtocolVersion = 8;   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티 (game-spec 18장)
+        public const uint ProtocolVersion = 9;   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·빈사·로비 (game-spec 19장)
         public const int NameLength = 12;     // WCHAR Name[12]
         public const int MaxHitItems = 29;    // CS_HIT_REPORT (3 + 17n <= 512)
         public const uint HitTargetCover = 0x80000000u;   // CS_HIT_REPORT TargetID = 0x80000000 | CoverId
         public const byte CreateFlagSpawn = 0x01;         // SC_CREATE_CHARACTERS Flags bit0 = 방금 스폰
         public const byte CreateFlagTeamR = 0x02;         // v8: Flags bit1 = 진영 R
+        public const byte CreateFlagDowned = 0x04;        // v9: Flags bit2 = 빈사
+        public const uint SpectateNext = 0xFFFFFFFFu;     // v9 CS_SPECTATE: 다음 교전 중 플레이어
+        public const int LobbySlots = 4;
+        public const byte ItemSpecial = 1, ItemBandage = 3, ItemAll = 4;   // CS_TAKE_ITEM.Item (v9: 4 = 모두)
         public const int PartyCodeLength = 6;
         public const int DummyTokenLength = 16;
         public const byte SpawnPointBase = 255;           // CS_RESPAWN_SELECT: 본진 자동
@@ -36,16 +40,25 @@ namespace Blockov.Net
         CS_SWITCH_WEAPON = 3007,    // BYTE Slot (1 특수 무기, 2 기본 무기)
         CS_USE_BANDAGE = 3008,
         CS_OPEN_CONTAINER = 3009,   // UINT32 ContainerId
-        CS_TAKE_ITEM = 3010,        // UINT32 ContainerId, BYTE Item (1 특수 무기, 3 붕대)
+        CS_TAKE_ITEM = 3010,        // UINT32 ContainerId, BYTE Item (1 특수 무기, 3 붕대, 4 모두)
         // v8 진영전·파티 (game-spec 18.12)
-        CS_CAPTURE = 3011,          // BYTE Begin, BYTE Region
+        CS_CAPTURE = 3011,          // (v9 미사용: 영역 안에 서 있으면 점령)
         CS_RESPAWN_SELECT = 3012,   // BYTE SpawnPointId (255 = 본진)
-        CS_SPECTATE = 3013,         // UINT32 TargetId (0 = 사망 지점)
+        CS_SPECTATE = 3013,         // UINT32 TargetId (0 = 사망 지점, 0xFFFFFFFF = 다음 교전 중 플레이어)
         CS_PARTY_CREATE = 3014,
         CS_PARTY_INVITE = 3015,     // UINT32 TargetId
         CS_PARTY_INVITE_REPLY = 3016, // UINT32 InviterId, BYTE Accept
         CS_PARTY_LEAVE = 3017,
-        CS_PARTY_KICK = 3018,       // UINT32 TargetId
+        CS_PARTY_KICK = 3018,       // (v9 미사용)
+        // v9 빈사·타이틀 로비 (game-spec 19장)
+        CS_REVIVE = 3019,           // UINT32 TargetId, BYTE Begin (1 시작 / 0 그만)
+        CS_TEAM_COUNT_REQ = 3020,   // 입장 전 → SC_TEAM_COUNT
+        CS_LOBBY_CREATE = 3021,     // UINT32 Version, WCHAR Name[12]
+        CS_LOBBY_JOIN = 3022,       // UINT32 Version, WCHAR Name[12], char Code[6]
+        CS_LOBBY_KICK = 3023,       // BYTE Slot (파티장)
+        CS_LOBBY_BOT = 3024,        // BYTE Slot, BYTE Add (파티장)
+        CS_LOBBY_START = 3025,      // BYTE Team (파티장)
+        CS_LOBBY_LEAVE = 3026,
 
         // S -> C
         SC_ENTER_GAME = 3100,
@@ -81,13 +94,35 @@ namespace Blockov.Net
         SC_WAR_RESULT = 3129,       // BYTE Winner, UINT32 DurationSec, {UINT32 Id, WCHAR Name[12], UINT32 Score}[2]
         SC_WAR_RESET = 3130,        // UINT32 WarId
         SC_PARTY_INFO = 3131,       // char Code[6], UINT32 LeaderId, BYTE Count, {UINT32 Id, WCHAR Name[12], WORD Hp, BYTE Alive}[n]
-        SC_PARTY_POS = 3132,        // BYTE Count, {UINT32 Id, float X, Z, WORD Hp, UINT32 RespawnAtMs}[n]
+        SC_PARTY_POS = 3132,        // BYTE Count, {UINT32 Id, float X, Z, WORD Hp, UINT32 RespawnAtMs, BYTE State(0 생존 1 빈사 2 사망)}[n]
         SC_PARTY_INVITE = 3133,     // UINT32 InviterId, WCHAR InviterName[12]
         SC_PARTY_RESULT = 3134,     // BYTE Code
         SC_SPECTATE = 3135,         // UINT32 TargetId
         SC_TEAM_COUNT = 3136,       // WORD TotalL, WORD TotalR
         SC_WAR_POINTS = 3137,       // BYTE Kind(1 깃발, 2 부활 거점), BYTE Start, BYTE Count, {BYTE Region, float X, Z}[n]
+        // v9
+        SC_PLAYER_DOWN = 3138,      // UINT32 VictimId, AttackerId, WORD DownedHp, UINT32 RespawnAtMs, WORD DecayPerSec x100
+        SC_REVIVE = 3139,           // UINT32 TargetId, ReviverId, BYTE State(0 취소 1 시작 2 완료), UINT32 EndMs
+        SC_LOBBY_INFO = 3140,       // char Code[6], BYTE LeaderSlot, MySlot, {BYTE Kind(0 빈칸 1 사람 2 봇), WCHAR Name[12]}[4]
+        SC_LOBBY_RESULT = 3141,     // BYTE Code
+        SC_DUMMY_REQUEST = 3142,    // (더미 프로세스 전용)
     }
+
+    /// <summary>v9 SC_LOBBY_RESULT.Code</summary>
+    public enum LobbyResult : byte
+    {
+        Ok = 0,
+        NotFound = 1,
+        Full = 2,
+        NoPermission = 3,
+        TeamFull = 4,
+        Kicked = 5,
+        Version = 6,
+        Started = 7,
+    }
+
+    /// <summary>v9 SC_REVIVE.State</summary>
+    public enum ReviveState : byte { Cancel = 0, Begin = 1, Done = 2 }
 
     public enum EnterResult : byte
     {

@@ -55,15 +55,16 @@ namespace Blockov.Game
         public static PartyMode RequestedPartyMode = PartyMode.Solo;
         public static string RequestedPartyCode = "";
 
-        /// <summary>v8 내 진영 (SC_ENTER_GAME.Team). 0 = 왼쪽(L, 파랑), 1 = 오른쪽(R, 빨강)</summary>
+        /// <summary>v8 내 진영 (SC_ENTER_GAME.Team). 0 = 블루팀(L, 왼쪽), 1 = 레드팀(R, 오른쪽). v9: 영토 소유 2 = 중립</summary>
         public static byte MyTeam;
-        public const byte TeamL = 0, TeamR = 1;
-        public static string TeamName(byte t) => t == TeamL ? "왼쪽" : "오른쪽";
+        public const byte TeamL = 0, TeamR = 1, TeamNeutral = 2;
+        public static string TeamName(byte t) => t == TeamL ? "블루팀" : t == TeamR ? "레드팀" : "중립";
         public static readonly UnityEngine.Color ColorL = new UnityEngine.Color(0.3f, 0.6f, 1f);
         public static readonly UnityEngine.Color ColorR = new UnityEngine.Color(1f, 0.33f, 0.3f);
+        public static readonly UnityEngine.Color ColorNeutral = new UnityEngine.Color(0.72f, 0.72f, 0.72f);
         public static readonly UnityEngine.Color ColorParty = new UnityEngine.Color(0.55f, 0.95f, 0.35f);
-        public static UnityEngine.Color TeamColor(byte t) => t == TeamL ? ColorL : ColorR;
-        public const float CaptureRange = 3f;         // 서버 capture_range (18.3)
+        public static UnityEngine.Color TeamColor(byte t) => t == TeamL ? ColorL : t == TeamR ? ColorR : ColorNeutral;
+        public const float CaptureRange = 6f;         // 서버 capture_range (v9 19.3: 영역 안에 서 있으면 점령)
 
         public static uint MyPlayerId;
         public static string MyName = "";
@@ -160,9 +161,10 @@ namespace Blockov.Game
         public static WeaponDef MyWeapon => Weapons.TryGetValue(WeaponId, out var w) ? w : null;
 
         ////////////////////////////////////////////////////////////////
-        // 지도 좌표 (game-spec 3.4): 열 A..Z, AA..AD (sx), 행 1..30 (위쪽 = 북 = z 큰 쪽이 1)
+        // 지도 좌표 (game-spec 3.4): 열 A..U (sx), 행 1..15 (위쪽 = 북 = z 큰 쪽이 1). v9: 가로 21 x 세로 15 섹터
         ////////////////////////////////////////////////////////////////
-        public static int SectorCount => SectorGrid.DefaultSectorCount;
+        public static int SectorCountX => SectorGrid.DefaultSectorCountX;
+        public static int SectorCountY => SectorGrid.DefaultSectorCountY;
 
         public static string SectorColumn(int sx)
         {
@@ -172,36 +174,37 @@ namespace Blockov.Game
             return s;
         }
 
-        public static int SectorRow(int sy) => SectorCount - sy;
+        public static int SectorRow(int sy) => SectorCountY - sy;
 
         public static string SectorLabel(int sx, int sy) => SectorColumn(sx) + SectorRow(sy);
 
         public static string SectorLabelAt(UnityEngine.Vector2 worldXZ)
         {
-            int sx = UnityEngine.Mathf.Clamp(UnityEngine.Mathf.FloorToInt(worldXZ.x / SectorGrid.DefaultSectorSize), 0, SectorCount - 1);
-            int sy = UnityEngine.Mathf.Clamp(UnityEngine.Mathf.FloorToInt(worldXZ.y / SectorGrid.DefaultSectorSize), 0, SectorCount - 1);
+            int sx = UnityEngine.Mathf.Clamp(UnityEngine.Mathf.FloorToInt(worldXZ.x / SectorGrid.DefaultSectorSize), 0, SectorCountX - 1);
+            int sy = UnityEngine.Mathf.Clamp(UnityEngine.Mathf.FloorToInt(worldXZ.y / SectorGrid.DefaultSectorSize), 0, SectorCountY - 1);
             return SectorLabel(sx, sy);
         }
 
         ////////////////////////////////////////////////////////////////
-        // 구역 번호 (game-spec 3.4): 섹터 3x3 = 1구역, 10x10 = 1~100, 왼쪽 위(북서) 1부터 오른쪽으로, 행 단위로 아래로
+        // 구역 번호 (game-spec 3.4): 섹터 3x3 = 1구역, v9 7열 x 5행 = 1~35, 왼쪽 위(북서) 1부터 오른쪽으로, 행 단위로 아래로
         ////////////////////////////////////////////////////////////////
         public const int RegionSectors = 3;
-        public static int RegionCount => (SectorCount + RegionSectors - 1) / RegionSectors;
+        public static int RegionCountX => (SectorCountX + RegionSectors - 1) / RegionSectors;
+        public static int RegionCountY => (SectorCountY + RegionSectors - 1) / RegionSectors;
 
         public static int RegionNumber(int sx, int sy)
         {
-            int gx = UnityEngine.Mathf.Clamp(sx / RegionSectors, 0, RegionCount - 1);
-            int gy = UnityEngine.Mathf.Clamp(sy / RegionSectors, 0, RegionCount - 1);
-            return (RegionCount - 1 - gy) * RegionCount + gx + 1;
+            int gx = UnityEngine.Mathf.Clamp(sx / RegionSectors, 0, RegionCountX - 1);
+            int gy = UnityEngine.Mathf.Clamp(sy / RegionSectors, 0, RegionCountY - 1);
+            return (RegionCountY - 1 - gy) * RegionCountX + gx + 1;
         }
 
         public static string RegionLabel(int sx, int sy) => $"구역 {RegionNumber(sx, sy)}";
 
         public static string RegionLabelAt(UnityEngine.Vector2 worldXZ)
         {
-            int sx = UnityEngine.Mathf.Clamp(UnityEngine.Mathf.FloorToInt(worldXZ.x / SectorGrid.DefaultSectorSize), 0, SectorCount - 1);
-            int sy = UnityEngine.Mathf.Clamp(UnityEngine.Mathf.FloorToInt(worldXZ.y / SectorGrid.DefaultSectorSize), 0, SectorCount - 1);
+            int sx = UnityEngine.Mathf.Clamp(UnityEngine.Mathf.FloorToInt(worldXZ.x / SectorGrid.DefaultSectorSize), 0, SectorCountX - 1);
+            int sy = UnityEngine.Mathf.Clamp(UnityEngine.Mathf.FloorToInt(worldXZ.y / SectorGrid.DefaultSectorSize), 0, SectorCountY - 1);
             return RegionLabel(sx, sy);
         }
 
@@ -224,7 +227,12 @@ namespace Blockov.Game
         public const float BandageSeconds = 2f;
         public const int BandageHeal = 30;            // 서버 bandage_heal (22.3)
         public const float BandageMoveMult = 0.5f;     // 붕대 사용 중 걷기 속도 배율 (21.4)
-        public const float RollSeconds = 0.25f, RollSpeedMult = 3f, RollCooldown = 3f;
+        public const float RollSeconds = 0.25f, RollSpeedMult = 3f;      // v9: 구르기 쿨타임 없음 → 스태미나 (19.8)
+        // v9 스태미나 (서버 stamina_* 기본값과 같아야 한다, 19.8)
+        public const float StaminaMax = 100f, StaminaSprintPerSec = 20f, StaminaRoll = 30f, StaminaRegenPerSec = 25f, StaminaResume = 20f, StaminaRegenDelay = 0.8f;
+        // v9 빈사 (19.15): 빈사 체력 100, 기어가기 2m/s, 아군이 2m 안에서 F 5초 → 체력 30으로 부활
+        public const float DownedHpMax = 100f, DownedSpeed = 2f, ReviveRange = 2f, ReviveSeconds = 5f;
+        public const float DeathFallSeconds = 2f;      // 사망 쓰러짐 연출
         public const float InteractRange = 2.5f, LootCloseRange = 3f;
         public const float BagOpenSeconds = 1f, AirdropOpenSeconds = 2f;
 

@@ -5,22 +5,25 @@ using UnityEngine;
 namespace Blockov.Game
 {
     /// <summary>
-    /// v8 진영전 상태 (game-spec 18.2~18.6, 18.11). 패킷으로 받은 값 + 클라가 다시 계산하는 연결·점령 가능 여부.
-    ///  - 구역 인덱스 r = cy*10 + cx (왼쪽 아래 (0,0), 서버와 같음). 화면 표기는 GameSession.RegionNumber(구역 1~100)
-    ///  - 본진: L = cx 0, R = cx 9 (깃발 없음, 점령 불가)
-    ///  - 연결 영토: 본진에서 상하좌우로 자기 구역만 밟아 닿는 구역. 점령 가능 = 상대 소유 + 본진 아님 + 내 연결 영토와 맞닿음
+    /// v8 진영전 상태 (game-spec 18.2~18.6, 18.11, v9 19.1~19.5). 패킷으로 받은 값 + 클라가 다시 계산하는 연결·점령 가능 여부.
+    ///  - v9: 구역 7열 x 5행, 인덱스 r = cy*7 + cx (왼쪽 아래 (0,0), 서버와 같음). 화면 표기는 GameSession.RegionNumber(구역 1~35)
+    ///  - 본진: L(블루) = cx 0, R(레드) = cx 6 (깃발 없음, 점령 불가). 가운데 열(cx 3)은 중립으로 시작
+    ///  - 연결 영토: 본진에서 상하좌우로 자기 구역만 밟아 닿는 구역. 점령 가능 = 내 소유 아님(상대·중립) + 본진 아님 + 내 연결 영토와 맞닿음
+    ///  - 승리: 상대 본진 옆 열 구역 하나라도 소유
     /// </summary>
     public static class WarSession
     {
-        public const int RC = 10, Regions = 100;
+        public const int RX = 7, RY = 5, Regions = RX * RY;
         public const float RegionSize = 150f;
-        public const byte FlagIsolated = 0x01, FlagSpawnBlocked = 0x02;
+        public const byte FlagIsolated = 0x01, FlagSpawnBlocked = 0x02, FlagProgR = 0x04;
+        public const int NeutralBitBase = 56;           // SC_TERRITORY Owner 비트 56+r = 중립
 
         public struct RegionState
         {
-            public byte Progress;       // 0~100 (소유자가 아닌 진영 쪽으로)
-            public byte Attackers, Defenders;
+            public byte Progress;       // 0~100 (ProgTeam 쪽으로)
+            public byte Attackers, Defenders;   // v9: Attackers = 게이지 진영(ProgTeam) 쪽 영역 안 인원, Defenders = 반대쪽
             public byte Flags;
+            public byte ProgTeam;       // v9: 게이지 진영 (Flags bit2). 소유 구역은 항상 상대 진영
             public double IsolateFlipMs, SpawnUnblockMs;    // 서버 시각, 0 = 없음
         }
 
@@ -55,7 +58,7 @@ namespace Blockov.Game
         public static void Reset()
         {
             Known = false;
-            for (int r = 0; r < Regions; r++) { Owner[r] = RegionX(r) <= 4 ? GameSession.TeamL : GameSession.TeamR; State[r] = default; s_flagOfRegion[r] = -1; }
+            for (int r = 0; r < Regions; r++) { Owner[r] = StartOwner(r); State[r] = default; s_flagOfRegion[r] = -1; }
             Flags.Clear();
             SpawnPoints.Clear();
             WarStateValue = 0; Winner = 255; StateEndMs = 0;
@@ -64,30 +67,36 @@ namespace Blockov.Game
             Recompute();
         }
 
-        public static int RegionX(int r) => r % RC;
-        public static int RegionY(int r) => r / RC;
-        public static bool IsBase(int r) { int cx = RegionX(r); return cx == 0 || cx == RC - 1; }
+        public static byte StartOwner(int r)
+        {
+            int cx = RegionX(r);
+            return cx * 2 + 1 < RX ? GameSession.TeamL : (cx * 2 + 1 > RX ? GameSession.TeamR : GameSession.TeamNeutral);
+        }
+        public static int RegionX(int r) => r % RX;
+        public static int RegionY(int r) => r / RX;
+        public static bool IsBase(int r) { int cx = RegionX(r); return cx == 0 || cx == RX - 1; }
+        public static bool IsTeam(byte owner) => owner == GameSession.TeamL || owner == GameSession.TeamR;
         public static int RegionOf(Vector2 p)
         {
-            int cx = Mathf.Clamp(Mathf.FloorToInt(p.x / RegionSize), 0, RC - 1), cy = Mathf.Clamp(Mathf.FloorToInt(p.y / RegionSize), 0, RC - 1);
-            return cy * RC + cx;
+            int cx = Mathf.Clamp(Mathf.FloorToInt(p.x / RegionSize), 0, RX - 1), cy = Mathf.Clamp(Mathf.FloorToInt(p.y / RegionSize), 0, RY - 1);
+            return cy * RX + cx;
         }
         public static Vector2 RegionMin(int r) => new Vector2(RegionX(r) * RegionSize, RegionY(r) * RegionSize);
         /// <summary>화면 표기 "구역 37"</summary>
         public static string Label(int r) => $"구역 {GameSession.RegionNumber(RegionX(r) * GameSession.RegionSectors, RegionY(r) * GameSession.RegionSectors)}";
 
         public static bool[] Conn(byte team) => team == GameSession.TeamL ? ConnL : ConnR;
-        public static bool IsConnected(int r) => Conn(Owner[r])[r];
+        public static bool IsConnected(int r) => IsTeam(Owner[r]) && Conn(Owner[r])[r];
 
         public static bool CapturableBy(byte team, int r)
         {
             if (r < 0 || r >= Regions || IsBase(r) || Owner[r] == team) return false;
             var conn = Conn(team);
             int cx = RegionX(r), cy = RegionY(r);
-            if (cx + 1 < RC && Owner[r + 1] == team && conn[r + 1]) return true;
+            if (cx + 1 < RX && Owner[r + 1] == team && conn[r + 1]) return true;
             if (cx - 1 >= 0 && Owner[r - 1] == team && conn[r - 1]) return true;
-            if (cy + 1 < RC && Owner[r + RC] == team && conn[r + RC]) return true;
-            if (cy - 1 >= 0 && Owner[r - RC] == team && conn[r - RC]) return true;
+            if (cy + 1 < RY && Owner[r + RX] == team && conn[r + RX]) return true;
+            if (cy - 1 >= 0 && Owner[r - RX] == team && conn[r - RX]) return true;
             return false;
         }
 
@@ -127,17 +136,17 @@ namespace Blockov.Game
         {
             for (int r = 0; r < Regions; r++) outConn[r] = false;
             var q = new Queue<int>();
-            int bc = team == GameSession.TeamL ? 0 : RC - 1;
-            for (int cy = 0; cy < RC; cy++) { int r = cy * RC + bc; if (Owner[r] == team) { outConn[r] = true; q.Enqueue(r); } }
+            int bc = team == GameSession.TeamL ? 0 : RX - 1;
+            for (int cy = 0; cy < RY; cy++) { int r = cy * RX + bc; if (Owner[r] == team) { outConn[r] = true; q.Enqueue(r); } }
             while (q.Count > 0)
             {
                 int r = q.Dequeue();
                 int cx = RegionX(r), cy = RegionY(r);
                 void Visit(int n) { if (!outConn[n] && Owner[n] == team) { outConn[n] = true; q.Enqueue(n); } }
-                if (cx + 1 < RC) Visit(r + 1);
+                if (cx + 1 < RX) Visit(r + 1);
                 if (cx - 1 >= 0) Visit(r - 1);
-                if (cy + 1 < RC) Visit(r + RC);
-                if (cy - 1 >= 0) Visit(r - RC);
+                if (cy + 1 < RY) Visit(r + RX);
+                if (cy - 1 >= 0) Visit(r - RX);
             }
         }
 
@@ -154,7 +163,9 @@ namespace Blockov.Game
             bool first = !Known;
             for (int reg = 0; reg < Regions; reg++)
             {
-                byte o = ((bits[reg >> 3] >> (reg & 7)) & 1) != 0 ? GameSession.TeamR : GameSession.TeamL;
+                int nb = NeutralBitBase + reg;
+                byte o = ((bits[nb >> 3] >> (nb & 7)) & 1) != 0 ? GameSession.TeamNeutral
+                       : ((bits[reg >> 3] >> (reg & 7)) & 1) != 0 ? GameSession.TeamR : GameSession.TeamL;
                 byte old = Owner[reg];
                 Owner[reg] = o;
                 if (!first && old != o) RegionOwnerChanged?.Invoke(reg, old, o);
@@ -173,7 +184,9 @@ namespace Blockov.Game
                 byte prog = r.ReadByte(), holders = r.ReadByte(), flags = r.ReadByte();
                 uint iso = r.ReadUInt32(), unblock = r.ReadUInt32();
                 if (reg >= Regions) continue;
-                State[reg] = new RegionState { Progress = prog, Attackers = (byte)(holders >> 4), Defenders = (byte)(holders & 15), Flags = flags, IsolateFlipMs = iso, SpawnUnblockMs = unblock };
+                byte pt = (flags & FlagProgR) != 0 ? GameSession.TeamR : GameSession.TeamL;
+                if (IsTeam(Owner[reg])) pt = Owner[reg] == GameSession.TeamL ? GameSession.TeamR : GameSession.TeamL;
+                State[reg] = new RegionState { Progress = prog, Attackers = (byte)(holders >> 4), Defenders = (byte)(holders & 15), Flags = flags, ProgTeam = pt, IsolateFlipMs = iso, SpawnUnblockMs = unblock };
             }
         }
 

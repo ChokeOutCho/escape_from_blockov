@@ -41,6 +41,7 @@ struct Stats
 	std::atomic<long long> kicks[5]{};          // [1]타임아웃 [2]잘못된 패킷 [3]치트 의심 [4]서버 종료
 	std::atomic<long long> shots{ 0 }, hitsReported{ 0 }, hitsConfirmed{ 0 }, deaths{ 0 }, kills{ 0 }, rolls{ 0 }, specialPickups{ 0 };
 	std::atomic<long long> captureHolds{ 0 }, respawns{ 0 }, teamLocked{ 0 }, fillReleased{ 0 };    // v8
+	std::atomic<long long> downs{ 0 }, revives{ 0 }, quits{ 0 }, botsAdded{ 0 }, reviveClaims{ 0 }, reviveStarts{ 0 };                   // v9
 	std::atomic<long long> rttSum{ 0 }, rttCount{ 0 };
 	std::atomic<int> rttMax{ 0 };
 
@@ -63,6 +64,14 @@ extern std::atomic<int> g_connectTokens;    // 초당 접속 수 제한용 토큰
 extern std::atomic<uint32_t> g_serverMapHash;  // SC_ENTER_GAME의 서버 맵 해시 (대시보드에서 더미 맵과 비교)
 extern std::atomic<int> g_teamTotal[2];        // v8 SC_TEAM_COUNT: 서버 진영 총인원 (사람 + 더미, -1 = 모름)
 extern std::atomic<uint32_t> g_teamCountAt;    // 마지막 SC_TEAM_COUNT 수신 시각 (로컬 ms, 0 = 없음)
+
+// v9 로비 봇 요청 (SC_DUMMY_REQUEST, game-spec 19.17-6): 받은 더미가 쌓고 메인 스레드가 처리
+struct BotRequest { char code[PARTY_CODE_LEN]; uint8_t team; uint8_t count; };
+void PushBotRequest(const BotRequest& r);
+bool PopBotRequest(BotRequest& out);
+// v9 빈사 아군 구하기 예약 (19.17-9): 빈사 1명당 더미 1명. 성공하면 true (이미 내가 예약했으면 true)
+bool ClaimRevive(uint32_t downedId, int dummyIndex, uint32_t now);
+void ReleaseRevive(uint32_t downedId, int dummyIndex);
 
 inline bool TakeConnectToken()
 {

@@ -7,6 +7,8 @@ const T = {
   CS_ROLL: 3006, CS_SWITCH: 3007, CS_BANDAGE: 3008, CS_OPEN: 3009, CS_TAKE: 3010,
   CS_CAPTURE: 3011, CS_RESPAWN_SELECT: 3012, CS_SPECTATE: 3013, CS_PARTY_CREATE: 3014, CS_PARTY_INVITE: 3015,
   CS_PARTY_REPLY: 3016, CS_PARTY_LEAVE: 3017, CS_PARTY_KICK: 3018,
+  CS_REVIVE: 3019, CS_TEAM_COUNT_REQ: 3020, CS_LOBBY_CREATE: 3021, CS_LOBBY_JOIN: 3022, CS_LOBBY_KICK: 3023, CS_LOBBY_BOT: 3024,
+  CS_LOBBY_START: 3025, CS_LOBBY_LEAVE: 3026,
   SC_ENTER_GAME: 3100, SC_WEAPON_DEFS: 3101, SC_CREATE: 3102, SC_DELETE: 3103, SC_MOVE: 3104, SC_CORRECT: 3105,
   SC_FIRE: 3106, SC_DAMAGE: 3107, SC_DIE: 3108, SC_SCORE: 3110, SC_RANK: 3111, SC_KICK: 3112, SC_PONG: 3113,
   SC_PLAYER_COUNT: 3114, SC_INVENTORY: 3115, SC_HP: 3117, SC_C_CREATE: 3118, SC_C_DELETE: 3119, SC_AIRDROP: 3121,
@@ -14,13 +16,14 @@ const T = {
   SC_TERRITORY: 3125, SC_CAPTURE_STATE: 3126, SC_DEATH_INFO: 3127, SC_RESPAWN: 3128, SC_WAR_RESULT: 3129, SC_WAR_RESET: 3130,
   SC_PARTY_INFO: 3131, SC_PARTY_POS: 3132, SC_PARTY_INVITE: 3133, SC_PARTY_RESULT: 3134, SC_SPECTATE: 3135,
   SC_TEAM_COUNT: 3136, SC_WAR_POINTS: 3137,
+  SC_PLAYER_DOWN: 3138, SC_REVIVE: 3139, SC_LOBBY_INFO: 3140, SC_LOBBY_RESULT: 3141, SC_DUMMY_REQUEST: 3142,
 };
 const NAMES = Object.fromEntries(Object.entries(T).map(([k, v]) => [v, k]));
 
 let failures = 0;
 function check(cond, msg) { console.log(`${cond ? '  ok  ' : '  FAIL'} ${msg}`); if (!cond) failures++; }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-const region = (x, z) => Math.floor(Math.floor(z / 50) / 3) * 10 + Math.floor(Math.floor(x / 50) / 3);
+const region = (x, z) => Math.floor(Math.floor(z / 50) / 3) * 7 + Math.floor(Math.floor(x / 50) / 3);   // v9: 7열 x 5행
 
 class W {
   constructor(type) { this.b = Buffer.alloc(600); this.o = 0; this.u16(type); }
@@ -50,9 +53,11 @@ function parse(p) {
     case T.SC_SCORE: Object.assign(m, { score: p.readUInt32LE(2), kills: p.readUInt16LE(6) }); break;
     case T.SC_RANK: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 34; m.list.push({ rank: p[o], id: p.readUInt32LE(o + 1), score: p.readUInt32LE(o + 29), team: p[o + 33] }); } break;
     case T.SC_KICK: m.reason = p[2]; break;
+    case T.SC_HP: Object.assign(m, { id: p.readUInt32LE(2), hp: p.readUInt16LE(6) }); break;
     case T.SC_PONG: Object.assign(m, { client: p.readUInt32LE(2), server: p.readUInt32LE(6) }); break;
     case T.SC_TERRITORY: { Object.assign(m, { state: p[2], winner: p[3], endMs: p.readUInt32LE(4) }); m.owner = [];
-      for (let r = 0; r < 100; r++) m.owner.push((p[8 + (r >> 3)] >> (r & 7)) & 1); break; }
+      // v9: 구역 35개, bit r = R, bit 56+r = 중립(2)
+      for (let r = 0; r < 35; r++) { const nb = 56 + r; m.owner.push((p[8 + (nb >> 3)] >> (nb & 7)) & 1 ? 2 : (p[8 + (r >> 3)] >> (r & 7)) & 1); } break; }
     case T.SC_CAPTURE_STATE: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 12;
       m.list.push({ region: p[o], progress: p[o + 1], att: p[o + 2] >> 4, def: p[o + 2] & 15, flags: p[o + 3], iso: p.readUInt32LE(o + 4), unblock: p.readUInt32LE(o + 8) }); } break;
     case T.SC_DEATH_INFO: Object.assign(m, { killer: p.readUInt32LE(2), killerName: readName(p, 6), respawnAt: p.readUInt32LE(30) }); break;
@@ -61,8 +66,14 @@ function parse(p) {
     case T.SC_WAR_RESET: m.warId = p.readUInt32LE(2); break;
     case T.SC_PARTY_INFO: { m.code = p.subarray(2, 8).toString('latin1').replace(/\0/g, ''); m.leader = p.readUInt32LE(8); m.members = [];
       for (let i = 0; i < p[12]; i++) { const o = 13 + i * 31; m.members.push({ id: p.readUInt32LE(o), name: readName(p, o + 4), hp: p.readUInt16LE(o + 28), alive: p[o + 30] }); } break; }
-    case T.SC_PARTY_POS: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 18;
-      m.list.push({ id: p.readUInt32LE(o), x: p.readFloatLE(o + 4), z: p.readFloatLE(o + 8), hp: p.readUInt16LE(o + 12), respawnAt: p.readUInt32LE(o + 14) }); } break;
+    case T.SC_PARTY_POS: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 19;
+      m.list.push({ id: p.readUInt32LE(o), x: p.readFloatLE(o + 4), z: p.readFloatLE(o + 8), hp: p.readUInt16LE(o + 12), respawnAt: p.readUInt32LE(o + 14), state: p[o + 18] }); } break;
+    case T.SC_PLAYER_DOWN: Object.assign(m, { victim: p.readUInt32LE(2), attacker: p.readUInt32LE(6), downedHp: p.readUInt16LE(10), respawnAt: p.length >= 18 ? p.readUInt32LE(12) : 0, decay: p.length >= 18 ? p.readUInt16LE(16) / 100 : 0, len: p.length }); break;
+    case T.SC_REVIVE: Object.assign(m, { target: p.readUInt32LE(2), reviver: p.readUInt32LE(6), state: p[10], endMs: p.readUInt32LE(11) }); break;
+    case T.SC_LOBBY_INFO: { m.code = p.subarray(2, 8).toString('latin1').replace(/\0/g, ''); m.leader = p[8]; m.mySlot = p[9]; m.slots = [];
+      for (let i = 0; i < 4; i++) { const o = 10 + i * 25; m.slots.push({ kind: p[o], name: readName(p, o + 1) }); } break; }
+    case T.SC_LOBBY_RESULT: m.code = p[2]; break;
+    case T.SC_DUMMY_REQUEST: Object.assign(m, { code: p.subarray(2, 8).toString('latin1'), team: p[8], count: p[9] }); break;
     case T.SC_PARTY_INVITE: Object.assign(m, { inviter: p.readUInt32LE(2), inviterName: readName(p, 6) }); break;
     case T.SC_PARTY_RESULT: m.code = p[2]; break;
     case T.SC_SPECTATE: m.target = p.readUInt32LE(2); break;
@@ -106,7 +117,7 @@ class Bot {
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
   last(type, pred = () => true) { for (let i = this.all.length - 1; i >= 0; i--) if (this.all[i].type === type && pred(this.all[i])) return this.all[i]; return null; }
   // v8 입장: team 0 L / 1 R, mode 0 혼자 / 1 생성 / 2 참가, code 6자, token 16자
-  enterPacket(name, team = 0, mode = 0, code = '', token = '', version = 8) {
+  enterPacket(name, team = 0, mode = 0, code = '', token = '', version = 9) {
     return new W(T.CS_ENTER_GAME).u32(version).name(name).u8(team).u8(mode).ascii(code, 6).ascii(token, 16);
   }
   async enter(name, team = 0, mode = 0, code = '', token = '') {
@@ -134,6 +145,16 @@ class Bot {
     await sleep(60);
   }
   capture(regionNo, begin = 1) { this.send(new W(T.CS_CAPTURE).u8(begin).u8(regionNo)); }
+  // v9 로비 (입장 전)
+  lobbyCreate(name, version = 9) { this.send(new W(T.CS_LOBBY_CREATE).u32(version).name(name)); }
+  lobbyJoin(name, code, version = 9) { this.send(new W(T.CS_LOBBY_JOIN).u32(version).name(name).ascii(code, 6)); }
+  // 입장 시퀀스 뒤 위치·id 채우기 (로비 시작으로 들어간 경우)
+  async adopt(me) {
+    this.me = me; this.x = me.x; this.z = me.z; this.id = me.id; this.team = me.team;
+    const sent = this.now(); this.send(new W(T.CS_PING).u32(sent));
+    const pg = await this.wait(T.SC_PONG);
+    if (pg) this.offset = pg.server + (this.now() - sent) / 2 - this.now();
+  }
   fire(tx, tz) {
     const dx = tx - this.x, dz = tz - this.z, d = Math.hypot(dx, dz) || 1;
     const seq = ++this.shotSeq;
@@ -157,14 +178,14 @@ class Bot {
   close() { if (this.s) this.s.destroy(); }
 }
 
-// 테스트 BMP (8bit 팔레트: 0 흰색, 1 파랑(깃발), 2 초록(부활 거점)). points: [{x, z, c}]
-function writeBmp(path, points, size = 1500) {
+// 테스트 BMP (8bit 팔레트: 0 흰색, 1 파랑(깃발), 2 초록(부활 거점)). points: [{x, z, c}]. v9 맵 1050 x 750
+function writeBmp(path, points, width = 1050, height = 750) {
   const fs = require('fs');
-  const stride = Math.ceil(size / 4) * 4, pal = 256 * 4, off = 54 + pal, total = off + stride * size;
+  const stride = Math.ceil(width / 4) * 4, pal = 256 * 4, off = 54 + pal, total = off + stride * height;
   const b = Buffer.alloc(total);
   b.write('BM', 0); b.writeUInt32LE(total, 2); b.writeUInt32LE(off, 10); b.writeUInt32LE(40, 14);
-  b.writeInt32LE(size, 18); b.writeInt32LE(size, 22); b.writeUInt16LE(1, 26); b.writeUInt16LE(8, 28);
-  b.writeUInt32LE(stride * size, 34); b.writeUInt32LE(256, 46);
+  b.writeInt32LE(width, 18); b.writeInt32LE(height, 22); b.writeUInt16LE(1, 26); b.writeUInt16LE(8, 28);
+  b.writeUInt32LE(stride * height, 34); b.writeUInt32LE(256, 46);
   const setPal = (i, r, g, bl) => { b[54 + i * 4] = bl; b[54 + i * 4 + 1] = g; b[54 + i * 4 + 2] = r; };
   setPal(0, 255, 255, 255); setPal(1, 0, 0, 255); setPal(2, 0, 200, 0);
   for (const p of points) {

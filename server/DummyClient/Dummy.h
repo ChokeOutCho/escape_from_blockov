@@ -5,6 +5,7 @@
 //  - 객체는 프로그램 종료까지 해제하지 않는다 (진행 중 I/O가 있어도 안전)
 ////////////////////////////////////////////////////////////////////////
 #include "Common.h"
+#include "Nav.h"
 #include <vector>
 #include <unordered_map>
 #include <random>
@@ -24,6 +25,7 @@ struct RemotePlayer
 	float x, z, vx, vz;
 	uint32_t t;         // 마지막 수신 시각 (로컬 ms)
 	uint8_t team;       // v8: 0 L, 1 R (SC_CREATE_CHARACTERS Flags bit1)
+	bool downed = false; // v9 빈사
 };
 
 struct SpawnPointInfo
@@ -84,6 +86,24 @@ public:
 	void RequestRelease() { m_fillRelease = true; }     // 부활 대기 중이면 끊는다
 	bool ReleasePending() const { return m_fillRelease; }
 	uint8_t Team() const { return m_team; }
+	float PosX() const { return m_x; }
+	float PosZ() const { return m_z; }
+	bool CaptureHolding() const { return m_capHolding; }
+	// v9 파티 (main 조절기, lock 보유): mode 0 솔로, 1 만들기, 2 코드 참가. botAdded = 로비 [봇 추가] 더미
+	void SetParty(uint8_t mode, const char* code, bool botAdded)
+	{
+		m_partyMode = mode;
+		memset(m_partyCode, 0, sizeof(m_partyCode));
+		if (code) memcpy(m_partyCode, code, PARTY_CODE_LEN);
+		m_botAdded = botAdded;
+		m_origLeader = 0;
+	}
+	bool PartyCode(char out[PARTY_CODE_LEN]) const { if (!m_partyCode[0]) return false; memcpy(out, m_partyCode, PARTY_CODE_LEN); return true; }
+	uint8_t PartyMode() const { return m_partyMode; }
+	bool BotAdded() const { return m_botAdded; }
+	int Group() const { return m_group; }
+	void SetGroup(int g) { m_group = g; }
+	bool InCombat() const { return m_targetId != 0; }
 	std::string DebugState() const;     // 진단용 한 줄 (위치·목표·점령 상태)
 
 	// 대시보드용 (lock 없이 읽는 대략값)
@@ -133,12 +153,20 @@ private:
 	bool CaptureTick(uint32_t now, float dt);
 	void PickObjective(uint32_t now);
 	void ReleaseCaptureHold();
-	bool MoveToward(uint32_t now, float dt, float tx, float tz);     // 직진, 막히면 잠시 옆으로. 이동했으면 true
+	bool MoveToward(uint32_t now, float dt, float tx, float tz, int navRegion = -1);
+	bool MoveToPoint(uint32_t now, float dt, float tx, float tz);      // 움직이는 목표: 가까우면 국소 거리장, 멀면 목표 구역 거리장     // 직선이 막히면 깃발 거리장으로 돌아감. 이동했으면 true
 	void ChooseRespawnPoint();
 	void ResetWarState();
 	void RecomputeConn() { m_terr.Connected(War::TEAM_L, m_conn[0]); m_terr.Connected(War::TEAM_R, m_conn[1]); }
 	void ResetLoot() { m_lootId = 0; m_lootStage = 0; m_lootOpenSent = false; }
 	void EquipFromInventory();
+	// v9
+	bool FollowTick(uint32_t now, float dt);        // 파티장 따라가기 (19.13)
+	bool ReviveTick(uint32_t now, float dt);        // 빈사 아군 구하기 (19.17-9)
+	void StopReviving();
+	void UpdateStamina(uint32_t now, float dt);
+	bool CanSprint() const { return !m_exhausted && m_stamina > 0.0f; }
+	float SprintSpeed() const { return m_moveSpeed * (CanSprint() ? m_sprintMul : 1.0f); }
 	const char* StateName(GameState g) const;
 	uint32_t ServerNow(uint32_t now) const { return now + (uint32_t)m_clockOffset; }
 	float Rand01() { return std::uniform_real_distribution<float>(0.0f, 1.0f)(m_rng); }
@@ -223,8 +251,32 @@ private:
 	std::vector<SpawnPointInfo> m_spawns;
 	int m_objRegion = -1;               // 목표 깃발 구역
 	bool m_objDefend = false;
-	bool m_capHolding = false;          // CS_CAPTURE(1) 보낸 상태
+	bool m_capHolding = false;          // 점령 영역 안에 도착해 버티는 중 (v9)
+	int m_capSpotRegion = -1;           // 영역 안에 설 자리를 정한 구역
+	float m_capSpotX = 0, m_capSpotZ = 0;
 	uint32_t m_nextObjPick = 0, m_detourUntil = 0;
+	NavField::Local m_local;            // 국소 거리장 (MoveToPoint: 파티장·빈사 아군 쪽)
+
+	// v9 빈사·부활 (19.15)
+	bool m_downed = false;
+	uint32_t m_reviveTarget = 0;        // 구하러 가는 빈사 아군
+	bool m_reviveSent = false;
+	uint32_t m_reviveGiveUpAt = 0, m_reviveDoneAt = 0;
+	// v9 스태미나 (19.17-3)
+	float m_stamina = 100.0f;
+	bool m_exhausted = false;
+	uint32_t m_staminaUsedAt = 0;
+	// v9 파티 (19.13)
+	uint8_t m_partyMode = 0;
+	char m_partyCode[PARTY_CODE_LEN + 1] = {};
+	bool m_botAdded = false;
+	int m_group = -1;                   // fill 모드 더미 파티 묶음 (main이 관리)
+	uint32_t m_partyId = 0, m_partyLeader = 0, m_origLeader = 0;
+	float m_leaderX = 0, m_leaderZ = 0;
+	uint8_t m_leaderState = 2;          // 0 생존 1 빈사 2 사망/모름
+	uint32_t m_leaderPosAt = 0;
+	bool m_quitOnDeath = false;         // 사망하면 접속을 끊는다 (2%)
+	uint32_t m_nameSalt = 0;            // 다시 들어올 때 다른 이름
 
 	std::mt19937 m_rng;
 };

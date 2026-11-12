@@ -8,7 +8,7 @@ namespace Blockov.EditorTools
     /// <summary>
     /// 명령줄 빌드 (batchmode): 엄폐물 맵 임포트 후 WebGL 빌드 → Builds/WebGL.
     /// Unity.exe -batchmode -quit -projectPath client/escape_from_blockov -buildTarget WebGL -executeMethod Blockov.EditorTools.BlockovBuild.ImportAndBuildWebGL -logFile build.log
-    /// 메뉴 Blockov/Build/Import Map + WebGL 로도 실행할 수 있다.
+    /// 메뉴 Blockov/Build/Import Map + WebGL 로도 실행할 수 있다. 빌드 전에 시작 로고 끄기·WebGL 템플릿(Blockov)을 적용한다.
     /// </summary>
     public static class BlockovBuild
     {
@@ -22,8 +22,21 @@ namespace Blockov.EditorTools
             BuildWebGL();
         }
 
+        public const string WebGLTemplate = "PROJECT:Blockov";     // Assets/WebGLTemplates/Blockov (v9: Unity 로고 없음, 모바일 가로 안내)
+
+        /// <summary>v9 (19.9): 시작 Unity 로고 끄기 + Blockov WebGL 템플릿</summary>
+        public static void ApplyPlayerSettings()
+        {
+            PlayerSettings.SplashScreen.show = false;
+            PlayerSettings.SplashScreen.showUnityLogo = false;
+            PlayerSettings.WebGL.template = WebGLTemplate;
+            AssetDatabase.SaveAssets();
+            Debug.Log($"[BlockovBuild] splash off, template {PlayerSettings.WebGL.template}");
+        }
+
         public static void BuildWebGL()
         {
+            ApplyPlayerSettings();
             var scenes = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray();
             Debug.Log("[BlockovBuild] scenes: " + string.Join(", ", scenes));
             var opts = new BuildPlayerOptions { scenes = scenes, locationPathName = OutputDir, target = BuildTarget.WebGL, options = BuildOptions.None };

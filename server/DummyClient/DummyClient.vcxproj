@@ -16,6 +16,8 @@
     <ClInclude Include="Dummy.h" />
     <ClInclude Include="Network.h" />
     <ClInclude Include="EventLog.h" />
+    <ClInclude Include="Nav.h" />
+    <ClInclude Include="Fill.h" />
     <ClInclude Include="..\GameServer\GameProtocol.h" />
     <ClInclude Include="..\GameServer\ObstacleMap.h" />
     <ClInclude Include="..\GameServer\Territory.h" />
@@ -25,6 +27,8 @@
     <ClCompile Include="Dummy.cpp" />
     <ClCompile Include="Network.cpp" />
     <ClCompile Include="EventLog.cpp" />
+    <ClCompile Include="Nav.cpp" />
+    <ClCompile Include="Fill.cpp" />
     <ClCompile Include="..\GameServer\ObstacleMap.cpp" />
   </ItemGroup>
   <ItemGroup>

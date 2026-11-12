@@ -9,7 +9,10 @@ namespace Blockov.Game
     /// <summary>
     /// 로컬 플레이어 조작 (game-spec 4, 12.2, 6): 클라 권위 이동(예측) + 서버 검증.
     ///  - WASD 8방향(정규화), Shift 누르는 동안 달리기(속도 x SprintMultiplier), 마우스 조준(지면 y=0), 좌클릭 사격(누르고 있으면 연사)
-    ///  - 1/2 무기 전환(1 특수 무기, 2 권총), 3 붕대(2초), Space 구르기(마우스 방향, 이동속도 x3, 0.25초, 쿨 3초)
+    ///  - 1/2 무기 전환(1 특수 무기, 2 권총), 3 붕대(2초), Space 구르기(이동 방향, 이동속도 x3, 0.25초)
+    ///  - v9 스태미나 (19.8): 달리기 초당 20, 구르기 30, 0.8초 쉬면 초당 25 회복, 0이 되면 20까지 달리기 불가. 서버와 같은 규칙
+    ///  - v9 빈사 (19.15): 2m/s로 기어가기만 (사격·구르기·붕대·무기 전환·상자 없음)
+    ///  - v9 모바일 (19.10): TouchControls가 켜져 있으면 왼쪽 스틱 이동, 오른쪽 스틱 조준·사격
     ///  - 조준선: 캐릭터 → 마우스 지면 (사거리 밖 구간은 어둡게)
     ///  - CS_MOVE: 이동 중이거나 조준 5° 이상 변화 → 100ms마다, 속도 변화 → 즉시(최소 50ms 간격). 구르는 동안은 보내지 않음
     ///  - CS_FIRE: 흔들림(±JitterDeg) 적용 후 방향 + ViewTimeMs + SpreadSeed, 로컬 탄 생성
@@ -37,7 +40,11 @@ namespace Blockov.Game
         bool _forceSend;
 
         // 구르기
-        float _rollStart = -10f, _rollReadyAt;
+        float _rollStart = -10f;
+        // 스태미나
+        float _stamina = GameSession.StaminaMax;
+        bool _exhausted;
+        float _staminaUsedAt = -10f;
         Vector2 _rollFrom, _rollTo;
 
         // 붕대
@@ -55,8 +62,12 @@ namespace Blockov.Game
         /// <summary>이번 프레임에 이동 입력(WASD)이 있는가 → F 상호작용 취소</summary>
         public bool HasMoveInput { get; private set; }
         public bool IsRolling => Time.time - _rollStart < GameSession.RollSeconds;
-        /// <summary>구르기 쿨타임 남은 비율 (0 = 사용 가능)</summary>
-        public float RollCooldown01 => Mathf.Clamp01((_rollReadyAt - Time.time) / GameSession.RollCooldown);
+        /// <summary>v9 스태미나 0~100 / 바닥나서 회복 대기 중</summary>
+        public float Stamina => _stamina;
+        public bool Exhausted => _exhausted;
+        public bool CanRoll => _stamina >= GameSession.StaminaRoll && !IsDowned;
+        /// <summary>v9 빈사 중 (GameController가 SC_PLAYER_DOWN·SC_REVIVE로 바꾼다)</summary>
+        public bool IsDowned { get; set; }
         /// <summary>붕대 사용 진행률 (사용 중이 아니면 -1)</summary>
         public float BandageProgress => _usingBandage ? Mathf.Clamp01((Time.time - _bandageStart) / GameSession.BandageSeconds) : -1f;
         /// <summary>마지막 발사 시각 (Time.time) — 사격하면 깃발 점령 참여가 풀린다 (18.3)</summary>
@@ -104,6 +115,25 @@ namespace Blockov.Game
             _view.WeaponId = GameSession.WeaponId;
         }
 
+        /// <summary>부활(SC_RESPAWN): 스태미나 가득</summary>
+        public void ResetStamina()
+        {
+            _stamina = GameSession.StaminaMax;
+            _exhausted = false;
+            _staminaUsedAt = -10f;
+            IsDowned = false;
+        }
+
+        /// <summary>빈사 시작: 하던 일 취소</summary>
+        public void OnDowned()
+        {
+            IsDowned = true;
+            _usingBandage = false;
+            _rollStart = -10f;
+            IsSprinting = false;
+            _forceSend = true;
+        }
+
         /// <summary>서버 SC_HP(본인) 수신: 붕대 완료</summary>
         public void OnHealed()
         {
@@ -127,10 +157,11 @@ namespace Blockov.Game
             bool fireHeld = false, sprint = false, rollPressed = false;
             int slotPressed = 0;
             Vector2 mouseScreen = Vector2.zero;
+            bool touch = TouchControls.Active;
 #if ENABLE_INPUT_SYSTEM
             var kb = Keyboard.current;
-            var mouse = Mouse.current;
-            if (InputEnabled && kb != null)
+            var mouse = touch ? null : Mouse.current;     // 모바일: 터치가 마우스로도 들어오므로 마우스는 무시
+            if (InputEnabled && kb != null && !touch)
             {
                 if (kb.wKey.isPressed) input.y += 1;
                 if (kb.sKey.isPressed) input.y -= 1;
@@ -150,13 +181,36 @@ namespace Blockov.Game
                            && !(gcx != null && gcx.ShowMinimap);     // 전체 맵이 열려 있으면 사격 안 함 (휠 줌·드래그)
             }
 #endif
-            HasMoveInput = input.sqrMagnitude > 0;
+            // 모바일 트윈 스틱 (19.10): 왼쪽 = 이동(끝까지 밀면 달리기), 오른쪽 = 조준(밀고 있으면 사격)
+            Vector2 touchAim = Vector2.zero;
+            if (touch && InputEnabled)
+            {
+                var tc = TouchControls.Instance;
+                input = tc.Move;
+                sprint = tc.Sprint;
+                rollPressed = tc.ConsumeRoll();
+                slotPressed = tc.ConsumeSlot();
+                touchAim = tc.Aim;
+                fireHeld = tc.Fire && !(GameController.Instance != null && GameController.Instance.ShowMinimap);
+            }
+            if (IsDowned) { sprint = false; rollPressed = false; slotPressed = 0; fireHeld = false; }
+            HasMoveInput = input.sqrMagnitude > 0.0025f;
 
             // 조준 (구르는 중에도 갱신)
             Vector2 aimDir = new Vector2(Mathf.Cos(_aim * Mathf.Deg2Rad), Mathf.Sin(_aim * Mathf.Deg2Rad));
             Vector3 ground = default;
-            bool hasGround = Rig != null && Rig.MouseGround(mouseScreen, out ground);
-            if (hasGround)
+            bool hasGround = !touch && Rig != null && Rig.MouseGround(mouseScreen, out ground);
+            if (touch)
+            {
+                // 오른쪽 스틱 방향, 놓으면 이동 방향을 본다
+                var d = touchAim.sqrMagnitude > 0.01f ? touchAim : (HasMoveInput ? input : Vector2.zero);
+                if (d.sqrMagnitude > 0.0001f)
+                {
+                    aimDir = d.normalized;
+                    _aim = Mathf.Repeat(Mathf.Atan2(aimDir.y, aimDir.x) * Mathf.Rad2Deg, 360f);
+                }
+            }
+            else if (hasGround)
             {
                 var d = new Vector2(ground.x - _pos.x, ground.z - _pos.y);
                 if (d.sqrMagnitude > 0.01f)
@@ -170,7 +224,7 @@ namespace Blockov.Game
             else if (slotPressed == 3) UseBandage();
             // 구르기 방향 = 키보드 이동 방향, 입력이 없으면 마지막 이동 방향(한 번도 안 움직였으면 조준 방향) (21.5)
             if (HasMoveInput) _lastMoveDir = input.normalized;
-            if (rollPressed && !IsRolling && Time.time >= _rollReadyAt)
+            if (rollPressed && !IsRolling && CanRoll)
                 StartRoll(HasMoveInput ? input.normalized : (_lastMoveDir.sqrMagnitude > 0.5f ? _lastMoveDir : aimDir));
 
             if (IsRolling)
@@ -182,12 +236,16 @@ namespace Blockov.Game
             }
             else
             {
-                // 붕대 사용 중: 달리기 불가, 걷기 속도의 절반 (21.4)
-                IsSprinting = sprint && HasMoveInput && !_usingBandage;
-                float speed = GameSession.MoveSpeed * (_usingBandage ? GameSession.BandageMoveMult : (IsSprinting ? GameSession.SprintMultiplier : 1f));
-                _vel = HasMoveInput ? input.normalized * speed : Vector2.zero;
+                // 붕대 사용 중: 달리기 불가, 걷기 속도의 절반 (21.4). 스태미나가 바닥나면 회복될 때까지 걷기 (19.8). 빈사: 기어가기
+                IsSprinting = sprint && HasMoveInput && !_usingBandage && !_exhausted && _stamina > 0f && !IsDowned;
+                float speed = IsDowned ? GameSession.DownedSpeed
+                            : GameSession.MoveSpeed * (_usingBandage ? GameSession.BandageMoveMult : (IsSprinting ? GameSession.SprintMultiplier : 1f));
+                float mag = Mathf.Clamp01(input.magnitude);
+                if (!touch && HasMoveInput) mag = 1f;
+                _vel = HasMoveInput ? input.normalized * speed * (IsSprinting ? 1f : Mathf.Max(mag, 0.35f)) : Vector2.zero;
                 MoveWithCollision(_vel * dt);
             }
+            UpdateStamina(dt);
             _view.SetPosition(_pos.x, _pos.y);
             _view.SetAim(_aim);
 
@@ -195,7 +253,7 @@ namespace Blockov.Game
 
             if (!IsRolling) SendMoveIfNeeded();
 
-            if (fireHeld && !IsRolling && Time.time >= _nextFireTime) Fire(aimDir);
+            if (fireHeld && !IsRolling && !IsDowned && Time.time >= _nextFireTime) Fire(aimDir);
 
             UpdateAimLine(hasGround, ground, aimDir);
         }
@@ -203,6 +261,22 @@ namespace Blockov.Game
         ////////////////////////////////////////////////////////////////
         // 무기 전환 · 붕대 · 구르기
         ////////////////////////////////////////////////////////////////
+        // 서버와 같은 규칙 (BattleContent 스태미나): 달리는 동안 초당 20 감소, 쓰지 않은 지 0.8초 뒤 초당 25 회복
+        void UpdateStamina(float dt)
+        {
+            if (IsSprinting)
+            {
+                _stamina -= GameSession.StaminaSprintPerSec * dt;
+                _staminaUsedAt = Time.time;
+                if (_stamina <= 0f) { _stamina = 0f; _exhausted = true; }
+            }
+            else if (Time.time - _staminaUsedAt >= GameSession.StaminaRegenDelay)
+            {
+                _stamina = Mathf.Min(GameSession.StaminaMax, _stamina + GameSession.StaminaRegenPerSec * dt);
+            }
+            if (_exhausted && _stamina >= GameSession.StaminaResume) _exhausted = false;
+        }
+
         void SwitchWeapon(byte slot)
         {
             if (slot == GameSession.SlotSpecial && GameSession.SpecialWeaponId == 0) return;
@@ -217,6 +291,7 @@ namespace Blockov.Game
 
         void UseBandage()
         {
+            if (IsDowned) return;
             if (_usingBandage || IsRolling || GameSession.Bandages == 0 || GameSession.Hp >= GameSession.MaxHp) return;
             _usingBandage = true;
             _bandageStart = Time.time;
@@ -243,7 +318,9 @@ namespace Blockov.Game
             _rollFrom = _pos;
             _rollTo = c;
             _rollStart = Time.time;
-            _rollReadyAt = Time.time + GameSession.RollCooldown;
+            _stamina = Mathf.Max(0f, _stamina - GameSession.StaminaRoll);
+            _staminaUsedAt = Time.time;
+            if (_stamina <= 0f) _exhausted = true;
             _view.PlayRoll(dir);
             NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_ROLL)
                 .WriteFloat(_pos.x).WriteFloat(_pos.y).WriteFloat(dir.x).WriteFloat(dir.y));
@@ -274,9 +351,9 @@ namespace Blockov.Game
             if (blockedZ) _vel.y = 0;
         }
 
-        // 이동 가능 영역: 외벽 두께 2 → [2, 월드 크기 - 2] (서버 MapConst::MinPos/MaxPos)
-        const float MinPos = 2f, MaxPos = ObstacleMap.Size - 2f;
-        static Vector2 Clamp(Vector2 p) => new Vector2(Mathf.Clamp(p.x, MinPos, MaxPos), Mathf.Clamp(p.y, MinPos, MaxPos));
+        // 이동 가능 영역: 외벽 두께 2 → [2, 월드 크기 - 2] (서버 MapConst::MinPos/MaxPosX/MaxPosZ)
+        const float MinPos = 2f, MaxPosX = ObstacleMap.SizeX - 2f, MaxPosZ = ObstacleMap.SizeZ - 2f;
+        static Vector2 Clamp(Vector2 p) => new Vector2(Mathf.Clamp(p.x, MinPos, MaxPosX), Mathf.Clamp(p.y, MinPos, MaxPosZ));
 
         void SendMoveIfNeeded()
         {

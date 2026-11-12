@@ -13,12 +13,14 @@ namespace Blockov.Game
     ///  - SC_CONTAINER_CREATE/DELETE: 시야(3x3) 안 가방, 에어드랍 제거
     ///  - SC_AIRDROP: 방 전체 에어드랍 (IsNew=1이면 상단 공지)
     ///  - F 상호작용: 2.5m 이내 가장 가까운 대상 → F를 누르는 동안 원형 게이지(가방 1초 / 에어드랍 2초), 이동 입력·F 떼기로 취소
-    ///    → CS_OPEN_CONTAINER → SC_CONTAINER_CONTENTS 수신 시 루팅 창(획득 버튼), 3m 넘게 멀어지면 닫힘
+    ///    → CS_OPEN_CONTAINER → SC_CONTAINER_CONTENTS 수신 시 루팅 창(획득·모두 갖기 버튼), 3m 넘게 멀어지면 닫힘
+    ///  - v9: 깃발 점령은 F 없이 영역(반지름 capture_range 6m) 안에 서 있기만 하면 된다 → ZoneRegion은 표시용 (19.3)
+    ///  - v9: 2m 안에 빈사 아군이 있으면 F 대상은 아군 살리기 (누르고 있는 동안 CS_REVIVE, 떼거나 2m 벗어나면 취소, 19.15)
     /// </summary>
     public sealed class ContainerManager : MonoBehaviour
     {
         public const byte TypeBag = 1, TypeAirdrop = 2;
-        public const byte ItemSpecial = 1, ItemBandage = 3;
+        public const byte ItemSpecial = 1, ItemBandage = 3, ItemAll = 4;
 
         public sealed class Info
         {
@@ -60,14 +62,13 @@ namespace Blockov.Game
         public IEnumerable<Info> All => _items.Values;
         public IEnumerable<Info> Airdrops { get { foreach (var i in _items.Values) if (i.Type == TypeAirdrop) yield return i; } }
 
-        /// <summary>F 대상 (2.5m 이내 가장 가까운 것, 없으면 null). 깃발이 더 가까우면 null이고 FlagTarget이 잡힌다 (18.3)</summary>
+        /// <summary>F 대상 (2.5m 이내 가장 가까운 것, 없으면 null). 빈사 아군이 2m 안에 있으면 null (살리기가 먼저)</summary>
         public Info Target { get; private set; }
-        /// <summary>v8 F 대상 깃발의 구역 (-1 = 없음). 깃발(3m)·가방·에어드랍(2.5m) 중 범위 안 가장 가까운 하나만 대상</summary>
-        public int FlagTarget { get; private set; } = -1;
-        /// <summary>v8 깃발을 잡고 있는 중 (CS_CAPTURE 시작을 보냄)</summary>
-        public bool Capturing { get; private set; }
-        int _capRegion = -1;
-        float _capStart;
+        /// <summary>v9 지금 서 있는 점령 영역의 구역 (-1 = 없음, 19.3). 서버가 위치로 판정하고, 클라는 표시만</summary>
+        public int ZoneRegion { get; private set; } = -1;
+        /// <summary>v9 F로 살릴 수 있는 빈사 아군 (0 = 없음) / 살리는 중</summary>
+        public uint ReviveTarget { get; private set; }
+        public bool Reviving { get; private set; }
         readonly List<GameObject> _forecastViews = new List<GameObject>();
         /// <summary>F 누르는 중 진행률 (0~1, 누르지 않으면 -1)</summary>
         public float HoldProgress { get; private set; } = -1f;
@@ -92,18 +93,34 @@ namespace Blockov.Game
             foreach (var v in _forecastViews) if (v != null) Destroy(v);
         }
 
-        void SendCapture(bool begin, int region)
+        uint _reviveSentTo;
+
+        void SendRevive(uint target, bool begin)
         {
             if (NetworkManager.Instance != null)
-                NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_CAPTURE).WriteByte((byte)(begin ? 1 : 0)).WriteByte((byte)Mathf.Max(0, region)));
+                NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_REVIVE).WriteUInt32(target).WriteByte((byte)(begin ? 1 : 0)));
         }
 
-        void StopCapture(bool send)
+        void StopRevive(bool send)
         {
-            if (!Capturing) return;
-            Capturing = false;
-            if (send) SendCapture(false, _capRegion);
-            _capRegion = -1;
+            if (_reviveSentTo != 0 && send) SendRevive(_reviveSentTo, false);
+            _reviveSentTo = 0;
+            Reviving = false;
+        }
+
+        /// <summary>v9 2m 안 가장 가까운 빈사 아군 (살리는 사람이 이미 있으면 제외)</summary>
+        uint FindDownedAlly(Vector2 me)
+        {
+            uint best = 0;
+            float bestD = GameSession.ReviveRange;
+            foreach (var rc in _gc.RemoteCharacters)
+            {
+                if (rc == null || !rc.IsDowned || rc.IsDying || rc.Team != GameSession.MyTeam) continue;
+                if (rc.ReviverId != 0 && rc.ReviverId != GameSession.MyPlayerId) continue;
+                float d = Vector2.Distance(me, rc.PosXZ);
+                if (d <= bestD) { bestD = d; best = rc.PlayerId; }
+            }
+            return best;
         }
 
         ////////////////////////////////////////////////////////////////
@@ -294,14 +311,21 @@ namespace Blockov.Game
                     i.View.transform.position = new Vector3(i.Pos.x, 0.05f + Mathf.Sin((Time.time - i.Spawned) * 3f) * 0.05f, i.Pos.y);
 
             var local = _gc != null ? _gc.Local : null;
-            if (local == null || _gc.LocalDead)
+            if (local == null || _gc.LocalDead || local.IsDowned)
             {
                 Target = null; HoldProgress = -1f; OpenContainer = null; WaitingOpen = false;
-                FlagTarget = -1;
-                StopCapture(false);     // 서버가 사망 시 참여를 해제한다
+                ZoneRegion = -1;
+                ReviveTarget = 0;
+                StopRevive(false);      // 서버가 빈사·사망 시 살리기를 취소한다
                 return;
             }
             Vector2 me = local.Position;
+
+            // 점령 영역 (표시용): 깃발에서 capture_range 안
+            ZoneRegion = -1;
+            if (WarSession.WarStateValue == 0)
+                foreach (var f in WarSession.Flags)
+                    if ((f.Pos - me).sqrMagnitude <= GameSession.CaptureRange * GameSession.CaptureRange) { ZoneRegion = f.Region; break; }
 
             // 루팅 창 자동 닫기 (3m 초과)
             if (OpenContainer != null && Vector2.Distance(me, OpenContainer.Pos) > GameSession.LootCloseRange) OpenContainer = null;
@@ -316,13 +340,6 @@ namespace Blockov.Game
                 if (d <= bestD) { bestD = d; best = i; }
             }
             Target = best;
-            // 깃발이 더 가까우면 깃발이 F 대상 (18.3)
-            FlagTarget = -1;
-            if (WarSession.WarStateValue == 0 && TerritoryManager.FlagInRange(me, out var flag, out float fd) && (best == null || fd < bestD))
-            {
-                FlagTarget = flag.Region;
-                Target = null;
-            }
 
             bool fDown = false, fHeld = false, esc = false;
 #if ENABLE_INPUT_SYSTEM
@@ -334,23 +351,29 @@ namespace Blockov.Game
                 esc = kb.escapeKey.wasPressedThisFrame;
             }
 #endif
+            if (TouchControls.Active && local.InputEnabled)
+            {
+                fDown |= TouchControls.Instance.InteractPressed;
+                fHeld |= TouchControls.Instance.InteractHeld;
+            }
             if (esc) OpenContainer = null;
             if (!fHeld) _needRelease = false;
 
-            // v8 깃발 점령: F를 누르고 있는 동안 참여. 떼기·이동 입력·구르기·사격·붕대·대상 변경이면 끝 (18.3)
-            if (Capturing)
+            // v9 아군 살리기 (19.15): 2m 안 빈사 아군이 F 대상. 누르고 있는 동안 유지, 떼거나 2m 벗어나면 취소
+            ReviveTarget = Reviving ? _reviveSentTo : FindDownedAlly(me);
+            if (Reviving)
             {
-                bool stop = !fHeld || FlagTarget != _capRegion || local.HasMoveInput || local.IsRolling || local.LastFireTime > _capStart
-                            || local.BandageProgress >= 0 || OpenContainer != null;
-                if (stop) StopCapture(true);
+                bool gone = !_gc.Remotes.TryGetValue(_reviveSentTo, out var rt) || rt == null || !rt.IsDowned ||
+                            Vector2.Distance(me, rt.PosXZ) > GameSession.ReviveRange || (rt.ReviverId != 0 && rt.ReviverId != GameSession.MyPlayerId);
+                if (!fHeld || gone || local.IsRolling) StopRevive(true);
             }
-            else if (FlagTarget >= 0 && fHeld && !_needRelease && !local.HasMoveInput && !local.IsRolling && OpenContainer == null && !WaitingOpen)
+            else if (ReviveTarget != 0 && fHeld && !_needRelease && OpenContainer == null && !WaitingOpen)
             {
-                Capturing = true;
-                _capRegion = FlagTarget;
-                _capStart = Time.time;
-                SendCapture(true, _capRegion);
+                Reviving = true;
+                _reviveSentTo = ReviveTarget;
+                SendRevive(ReviveTarget, true);
             }
+            if (ReviveTarget != 0) { Target = null; _holdStart = -1f; HoldProgress = -1f; return; }
 
             // 창이 열려 있으면 F로 닫기
             if (OpenContainer != null && fDown)
@@ -362,7 +385,7 @@ namespace Blockov.Game
                 return;
             }
 
-            if (FlagTarget >= 0 || Target == null || OpenContainer != null || WaitingOpen) { _holdStart = -1f; HoldProgress = -1f; return; }
+            if (Target == null || OpenContainer != null || WaitingOpen) { _holdStart = -1f; HoldProgress = -1f; return; }
 
             // 누르는 동안 게이지 (대상에 다가가며 누르고 있던 경우도 시작)
             if ((fDown || (fHeld && _holdStart < 0)) && !_needRelease) { _holdStart = Time.time; _holdId = Target.Id; }
@@ -390,5 +413,16 @@ namespace Blockov.Game
         }
 
         public void CloseLoot() => OpenContainer = null;
+
+        /// <summary>v9 SC_REVIVE: 내가 살리던 대상의 취소·완료</summary>
+        public void OnReviveState(uint target, uint reviver, ReviveState st)
+        {
+            if (reviver == GameSession.MyPlayerId && st != ReviveState.Begin && _reviveSentTo == target)
+            {
+                _reviveSentTo = 0;
+                Reviving = false;
+                _needRelease = true;
+            }
+        }
     }
 }

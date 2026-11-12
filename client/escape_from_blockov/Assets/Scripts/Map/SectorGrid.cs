@@ -7,13 +7,14 @@ using UnityEngine;
 public class SectorGrid : MonoBehaviour
 {
     public const int DefaultSectorSize = 50;
-    public const int DefaultSectorCount = 30;
+    public const int DefaultSectorCountX = 21;     // v9: 가로 1050m
+    public const int DefaultSectorCountY = 15;     // v9: 세로 750m
 
     [Tooltip("섹터 한 변 길이 (유닛)")]
     public int sectorSize = DefaultSectorSize;
     [Tooltip("한 축당 섹터 개수")]
-    public int sectorCountX = DefaultSectorCount;
-    public int sectorCountY = DefaultSectorCount;
+    public int sectorCountX = DefaultSectorCountX;
+    public int sectorCountY = DefaultSectorCountY;
 
     [Header("Gizmo")]
     public bool drawGrid = true;

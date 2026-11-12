@@ -8,7 +8,7 @@
     "team": "auto",
     "capture": true,
     "defend_chance": 0.5,
-    "capture_range": 3.0,
+    "capture_range": 6.0,
 
     "count": 0,
     "max_dummies": 20000,
@@ -34,6 +34,19 @@
     "names_file": "dummy_names.txt",
     "loot": true,
     "loot_range": 50,
+
+    "fill_max": 185,
+    "party_ratio": 0.6,
+    "follow_range": 15,
+    "revive_search_range": 40,
+    "quit_on_death_chance": 0.02,
+    "stamina_max": 100,
+    "stamina_sprint_per_sec": 20,
+    "stamina_roll": 30,
+    "stamina_regen_per_sec": 25,
+    "stamina_regen_delay_ms": 800,
+    "stamina_resume": 20,
+    "revive_ms": 5000,
 
     "obstacle_map": "../../map/obstacles.bmp"
 }

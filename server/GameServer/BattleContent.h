@@ -29,6 +29,11 @@ public:
 	ReserveResult TryReserve(uint8_t team, bool isDummy);
 	void Unreserve(uint8_t team, bool isDummy);
 	int Reserved() const { return m_reserved.load(); }
+	// v9: 타이틀 팀 선택 표시용 진영 인원(예약 포함, 원자적일 필요 없음), 사람 수
+	int TeamReserved(int team) const { return m_teamReserved[team ? 1 : 0].load(); }
+	int TeamHumanReserved(int team) const { return m_teamHumanReserved[team ? 1 : 0].load(); }
+	// v9 봇 추가 요청을 보낼 더미 연결 (0 = 더미 없음). EntryContent가 SendPacket으로 보낸다
+	unsigned long long DummyController() const { return m_dummyCtl.load(); }
 	int PlayerCount() const { return m_playerCount.load(); }
 	int RoomNo() const { return m_roomNo; }
 	// 서버 전체 접속 인원 (모든 방 합계). 입장 시 +1, 연결 해제 시 -1
@@ -87,7 +92,11 @@ private:
 	void SendViewDiffTo(GamePlayer* p, int osx, int osy, int nsx, int nsy);
 	void MoveObserver(GamePlayer* p, int nsx, int nsy);
 	void OnPlayerMovedSector(GamePlayer* p);     // 이 플레이어를 관전 중인 파티원 기준점 이동
-	void OnPlayerGone(GamePlayer* p);            // 사망·퇴장: 관전 중이던 파티원 대상 전환
+	void OnPlayerGone(GamePlayer* p);            // 사망·퇴장: 관전 중이던 사람 대상 전환
+	bool HasAlivePartyMember(GamePlayer* viewer, uint32_t exclude) const;
+	uint32_t PickCombatTarget(GamePlayer* viewer, uint32_t exclude, uint32_t now);   // v9 교전 중 무작위 (0 = 없음)
+	void SetSpectate(GamePlayer* q, uint32_t target);
+	static const int SPECTATE_COMBAT_MS = 5000;  // 이 시간 안에 쏘거나 맞았으면 교전 중
 	void AddContribution(GamePlayer* p, float amount, uint32_t now);
 	void AddScore(GamePlayer* p, int amount, uint32_t now);
 	void SendScore(GamePlayer* p);
@@ -145,6 +154,12 @@ private:
 	void ChangeSector(GamePlayer* p, int nsx, int nsy);
 	void ApplyDamage(GamePlayer* shooter, GamePlayer* victim, uint32_t shotSeq, uint16_t damage, uint32_t now);
 	void Kill(GamePlayer* victim, GamePlayer* killer, uint32_t now);
+	// v9 빈사 (19.15)
+	void Down(GamePlayer* victim, GamePlayer* attacker, uint32_t now);
+	void HandleRevive(GamePlayer* p, uint32_t targetId, uint8_t begin, uint32_t now);
+	void CancelRevivingBy(GamePlayer* p, uint32_t now);
+	void Revive(GamePlayer* t, GamePlayer* reviver, uint32_t now);
+	void BroadcastRevive(GamePlayer* target, uint32_t reviverId, uint8_t state);
 	void Kick(GamePlayer* p, uint8_t reason, uint32_t now);
 	void ScheduleDisconnect(GamePlayer* p, uint32_t at);
 	void RemoveFromWorld(GamePlayer* p);
@@ -202,19 +217,21 @@ private:
 	const ObstacleMap& m_obstacles;
 
 	std::atomic<int> m_reserved{ 0 };
+	std::atomic<unsigned long long> m_dummyCtl{ 0 };
 	std::atomic<int> m_teamReserved[2]{ {0}, {0} };        // 진영별 예약(사람 + 더미)
 	std::atomic<int> m_teamHumanReserved[2]{ {0}, {0} };   // 진영별 예약(사람)
 
 	// v8 진영전 상태
 	War::TerritoryMap m_terr;
 	bool m_conn[2][War::REGIONS] = {};          // 진영별 연결 영토
-	float m_progress[War::REGIONS] = {};        // 0~100, 소유자 아닌 진영 쪽
+	float m_downedDecay = 6.0f;                 // 실제 빈사 감소량 (빈사 지속이 respawn_ms를 넘지 않게, 19.15)
+	float m_progress[War::REGIONS] = {};        // 0~100, m_progTeam 쪽으로 차오름
+	uint8_t m_progTeam[War::REGIONS] = {};      // 게이지 진영: 소유 구역 = 상대 진영, 중립 = 먼저 올린 진영 (NO_TEAM = 없음)
 	uint8_t m_holdA[War::REGIONS] = {}, m_holdD[War::REGIONS] = {};   // 이번 틱 공격·수비 참여 인원
 	uint32_t m_isolateFlipAt[War::REGIONS] = {};    // 고립 → 넘어가는 시각 (0 = 고립 아님)
 	uint32_t m_lastEnemyProgress[War::REGIONS] = {};    // 상대가 게이지를 마지막으로 올린 시각
 	bool m_everEnemyProgress[War::REGIONS] = {};
 	std::vector<uint32_t> m_capParticipants[War::REGIONS];
-	std::vector<GamePlayer*> m_capHolders[War::REGIONS];    // 이번 틱 깃발 참여자 (스크래치)   // 게이지가 0에서 오른 뒤 공격 참여자
 	struct CaptureSent { uint8_t progress, holders, flags; uint32_t iso, unblock; };
 	CaptureSent m_capSent[War::REGIONS] = {};
 	uint32_t m_lastCaptureFlush = 0;

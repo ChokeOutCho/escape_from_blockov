@@ -1,6 +1,6 @@
 #pragma once
 ////////////////////////////////////////////////////////////////////////
-// 섹터 그리드 (game-spec 10.4). 50x50, 셀마다 플레이어 목록.
+// 섹터 그리드 (game-spec 10.4). 섹터 50m, 21x15, 셀마다 플레이어 목록.
 // BattleContent 전용(단일 스레드).
 ////////////////////////////////////////////////////////////////////////
 #include <vector>
@@ -12,7 +12,7 @@
 class SectorMap
 {
 public:
-	SectorMap() : m_cells(MapConst::SectorCount * MapConst::SectorCount), m_obs(MapConst::SectorCount * MapConst::SectorCount) {}
+	SectorMap() : m_cells(MapConst::SectorCells), m_obs(MapConst::SectorCells) {}
 
 	// 관전자 (v8, game-spec 18.4): 사망 중인 플레이어. 방송은 받지만 시야 조회(ForEachInView) 대상은 아니다
 	void AddObserver(GamePlayer* p, int sx, int sy)
@@ -58,7 +58,7 @@ public:
 
 	const std::vector<GamePlayer*>& Cell(int sx, int sy) const { return m_cells[Index(sx, sy)]; }
 
-	static bool InRange(int sx, int sy) { return sx >= 0 && sy >= 0 && sx < MapConst::SectorCount && sy < MapConst::SectorCount; }
+	static bool InRange(int sx, int sy) { return sx >= 0 && sy >= 0 && sx < MapConst::SectorCountX && sy < MapConst::SectorCountY; }
 
 	// (cx,cy) 중심 반경 r 섹터 안의 모든 플레이어에 fn 호출
 	template <typename Fn>
@@ -87,7 +87,7 @@ public:
 	}
 
 private:
-	static int Index(int sx, int sy) { return sy * MapConst::SectorCount + sx; }
+	static int Index(int sx, int sy) { return sy * MapConst::SectorCountX + sx; }
 	std::vector<std::vector<GamePlayer*>> m_cells;
 	std::vector<std::vector<GamePlayer*>> m_obs;
 };
