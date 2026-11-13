@@ -1451,6 +1451,7 @@ void BattleContent::HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now)
 		CountCheat(p, now, VIOL_ROLL_DIR);
 		return;
 	}
+	CancelReload(p);	// v10.2: 구르면 재장전이 끊긴다 (클라는 보내기 전에 끊음, 20.15)
 	// v9 스태미나 (19.17-3): 쿨타임 대신 stamina_roll 필요 (지연 여유 8). 거부 시 서버 위치로 보정
 	if (p->rolling || p->stamina < m_cfg.staminaRoll - 8.0f)
 	{

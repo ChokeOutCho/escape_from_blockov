@@ -130,15 +130,15 @@ namespace Blockov.Game
         {
 #if ENABLE_INPUT_SYSTEM
             var kb = UnityEngine.InputSystem.Keyboard.current;
-            // v10.1: 전체 지도는 부활 위치를 고를 수 있을 때(사망 중)만 (20.15)
-            if (kb != null && kb.mKey.wasPressedThisFrame && LocalDead) ShowMinimap = !ShowMinimap;
-            bool ctrl = kb != null && (kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed);
-            if (ctrl && kb.oKey.wasPressedThisFrame) FogOfWar.Enabled = !FogOfWar.Enabled;      // 숨은 기능: 안개 끄기/켜기
-            if (ctrl && kb.pKey.wasPressedThisFrame && Rig != null) Rig.ResetView();            // 카메라 기본값
+            // v10.2: M은 살아 있을 때도 전체 지도를 연다 (20.15)
+            if (kb != null && kb.mKey.wasPressedThisFrame) ShowMinimap = !ShowMinimap;
+            // v10.2: 디버그 키는 Alt (20.15)
+            bool alt = kb != null && (kb.leftAltKey.isPressed || kb.rightAltKey.isPressed);
+            if (alt && kb.oKey.wasPressedThisFrame) FogOfWar.Enabled = !FogOfWar.Enabled;      // 숨은 기능: 안개 끄기/켜기
+            if (alt && kb.pKey.wasPressedThisFrame && Rig != null) Rig.ResetView();            // 카메라 기본값
             if (kb != null && kb.escapeKey.wasPressedThisFrame) ShowMinimap = false;   // Esc로 맵 닫기 (21.3)
 #endif
-            if (TouchControls.Active && TouchControls.Instance.ConsumeMap() && LocalDead) ShowMinimap = !ShowMinimap;
-            if (!LocalDead && ShowMinimap) ShowMinimap = false;
+            if (TouchControls.Active && TouchControls.Instance.ConsumeMap()) ShowMinimap = !ShowMinimap;
             _hits.Update();
             _observerShots.RemoveAll(p => p == null);
             if (LocalDead) UpdateSpectate();

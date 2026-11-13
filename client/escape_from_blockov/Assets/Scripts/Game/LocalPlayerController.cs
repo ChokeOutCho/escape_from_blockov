@@ -324,6 +324,7 @@ namespace Blockov.Game
             if (dir.sqrMagnitude < 0.01f) return;
             dir.Normalize();
             CancelBandage();
+            GameSession.Reloading = false;      // v10.2: 구르면 재장전이 끊긴다 (서버와 같음, 20.15)
             // 서버와 같은 계산: 0.25m 단위 직진, 엄폐물(반지름 그대로)에 닿으면 그 앞에서 멈춤
             StopSpin();
             float dist = GameSession.RollDistance;      // v10: 거리 6m 고정
@@ -515,7 +516,7 @@ namespace Blockov.Game
         public void StartReload()
         {
             var w = GameSession.MyWeapon;
-            if (w == null || w.MagazineSize == 0 || GameSession.Reloading || IsDowned) return;
+            if (w == null || w.MagazineSize == 0 || GameSession.Reloading || IsDowned || IsRolling) return;
             StopSpin();
             GameSession.Reloading = true;
             GameSession.ReloadStart = Time.time;

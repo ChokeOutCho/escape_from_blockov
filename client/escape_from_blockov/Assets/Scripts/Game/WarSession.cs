@@ -103,6 +103,17 @@ namespace Blockov.Game
         /// <summary>어느 진영이든 점령 가능한 구역 (에어드랍·화면 표시 기준)</summary>
         public static bool Contested(int r) => CapturableBy(GameSession.TeamL, r) || CapturableBy(GameSession.TeamR, r);
 
+        /// <summary>
+        /// v10.2 점령 게이지 색 (20.15): 진영 소유 구역을 상대가 점령하는 첫 단계(소유 → 중립)는 중립색,
+        /// 중립 구역을 점령하는 단계(중립 → 소유)는 게이지 진영색
+        /// </summary>
+        public static Color GaugeColor(int r)
+        {
+            byte owner = Owner[r], prog = State[r].ProgTeam;
+            bool toNeutral = owner != GameSession.TeamNeutral && owner != prog;
+            return toNeutral ? GameSession.ColorNeutral : GameSession.TeamColor(prog);
+        }
+
         public static int CountOwned(byte team) { int n = 0; for (int r = 0; r < Regions; r++) if (Owner[r] == team) n++; return n; }
 
         public static bool TryFlag(int r, out WarPoint f)

@@ -44,8 +44,8 @@ namespace Blockov.Game
 #if ENABLE_INPUT_SYSTEM
             // 줌: [ 줌인 / ] 줌아웃, 누르는 동안 연속 (game-spec 3.5). 마우스 휠은 전체 맵 줌 전용
             var kb = UnityEngine.InputSystem.Keyboard.current;
-            // v10.1: Ctrl+[ 줌인 / Ctrl+] 줌아웃 (디버그, 화면 안내 없음)
-            if (kb != null && (kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed))
+            // v10.2: Alt+[ 줌인 / Alt+] 줌아웃 (디버그, 화면 안내 없음)
+            if (kb != null && (kb.leftAltKey.isPressed || kb.rightAltKey.isPressed))
             {
                 float dir = (kb.rightBracketKey.isPressed ? 1f : 0f) - (kb.leftBracketKey.isPressed ? 1f : 0f);
                 if (dir != 0f)
@@ -65,7 +65,7 @@ namespace Blockov.Game
             transform.position = _focus - rot * Vector3.forward * Distance;
         }
 
-        /// <summary>v10.1 Ctrl+P: 카메라 기본값 (줌 20, 바로 대상 위치로)</summary>
+        /// <summary>v10.2 Alt+P: 카메라 기본값 (줌 20, 바로 대상 위치로)</summary>
         public const float DefaultZoom = 20f;
         public void ResetView()
         {

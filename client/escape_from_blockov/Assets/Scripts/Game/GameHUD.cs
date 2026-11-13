@@ -524,7 +524,7 @@ namespace Blockov.Game
             byte me = GameSession.MyTeam;
             float rad = UiKit.Px(26);
             UiKit.Rect(new Rect(c.x - rad * 0.7f, c.y - rad * 0.7f, rad * 1.4f, rad * 1.4f), new Color(0, 0, 0, 0.35f));
-            Ring(c, rad, s.Progress / 100f, GameSession.TeamColor(s.ProgTeam), new Color(1, 1, 1, 0.25f));
+            Ring(c, rad, s.Progress / 100f, WarSession.GaugeColor(f.Region), new Color(1, 1, 1, 0.25f));
             UiKit.ShadowLabel(new Rect(c.x - rad, c.y - rad, rad * 2, rad * 2), $"{s.Progress}%", UiKit.Sized(UiKit.LabelCenter, 13));
             // 내 쪽·상대 쪽 영역 안 인원
             bool mineIsProg = s.ProgTeam == me;
@@ -839,7 +839,7 @@ namespace Blockov.Game
             Key(new Rect(x2, y2, k, k), "F", f);
             Caption(new Rect(x2 - UiKit.Px(10), y2 + k + 1, k + UiKit.Px(20), UiKit.Px(14)), "살리기·무기", cap);
             Key(new Rect(x2 + (k + g), y2, k, k), "M", m);
-            Caption(new Rect(x2 + (k + g) - UiKit.Px(14), y2 + k + 1, k + UiKit.Px(28), UiKit.Px(14)), "지도(사망)", cap);
+            Caption(new Rect(x2 + (k + g) - UiKit.Px(14), y2 + k + 1, k + UiKit.Px(28), UiKit.Px(14)), "지도", cap);
             // 카메라 줌 [ ]은 디버그용이라 표시하지 않는다 (3.2)
 
             // 마우스 그림
@@ -1255,7 +1255,7 @@ namespace Blockov.Game
                 if (st.Progress > 0)
                 {
                     float pulse = st.Attackers > 0 ? 0.75f + 0.25f * blink : 0.6f;
-                    Ring(new Vector2(p.x, p.y - fh * 0.5f), UiKit.Px(22), st.Progress / 100f, GameSession.TeamColor(st.ProgTeam) * pulse, new Color(1, 1, 1, 0.25f), 36);
+                    Ring(new Vector2(p.x, p.y - fh * 0.5f), UiKit.Px(22), st.Progress / 100f, WarSession.GaugeColor(f.Region) * pulse, new Color(1, 1, 1, 0.25f), 36);
                     UiKit.ShadowLabel(new Rect(p.x - 40, p.y + UiKit.Px(4), 80, UiKit.Px(18)), $"<b>{st.Progress}%</b>", UiKit.Sized(UiKit.LabelCenter, 14));
                 }
             }

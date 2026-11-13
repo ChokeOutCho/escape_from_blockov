@@ -269,7 +269,7 @@ namespace Blockov.Game
                 float k = s.Progress / 100f;
                 float d = GameSession.CaptureRange * 2f * Mathf.Sqrt(k);
                 v.Gauge.localScale = new Vector3(Mathf.Max(0.01f, d), 0.01f, Mathf.Max(0.01f, d));
-                var gc = GameSession.TeamColor(s.ProgTeam);
+                var gc = WarSession.GaugeColor(v.Region);      // v10.2: 상대 소유 → 중립 단계는 중립색
                 gc.a = 0.55f;
                 SetColor(v.GaugeR, gc);
             }

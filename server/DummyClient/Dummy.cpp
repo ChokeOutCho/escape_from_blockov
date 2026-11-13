@@ -938,6 +938,7 @@ bool Dummy::TryRoll(uint32_t now, float dx, float dz)
 	w.WF(m_x); w.WF(m_z); w.WF(dx); w.WF(dz);
 	Send(w);
 	m_spinning = false;     // v10: 서버는 구르면 기관총 회전을 멈춘다 → 다시 예열
+	m_reloading = false;    // v10.2: 구르면 재장전도 끊긴다 → 탄이 0이면 AmmoReady가 다시 시작
 	g_stats.rolls++;
 	m_rolling = true;
 	m_rollStart = now;
