@@ -40,6 +40,7 @@ struct Stats
 	std::atomic<long long> corrections{ 0 };
 	std::atomic<long long> kicks[5]{};          // [1]타임아웃 [2]잘못된 패킷 [3]치트 의심 [4]서버 종료
 	std::atomic<long long> shots{ 0 }, hitsReported{ 0 }, hitsConfirmed{ 0 }, deaths{ 0 }, kills{ 0 }, rolls{ 0 }, specialPickups{ 0 };
+	std::atomic<long long> rackTakes{ 0 }, ammoCorrections{ 0 };     // v10: 진열대 무기 획득, 서버 탄 보정(SC_AMMO)
 	std::atomic<long long> captureHolds{ 0 }, respawns{ 0 }, teamLocked{ 0 }, fillReleased{ 0 };    // v8
 	std::atomic<long long> downs{ 0 }, revives{ 0 }, quits{ 0 }, botsAdded{ 0 }, reviveClaims{ 0 }, reviveStarts{ 0 };                   // v9
 	std::atomic<long long> rttSum{ 0 }, rttCount{ 0 };

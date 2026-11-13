@@ -23,6 +23,37 @@ uint32_t g_fillCooldown[2] = { 0, 0 };
 struct FillGroup { int team; int leader; std::vector<int> waiting; uint32_t createdAt; };
 std::unordered_map<int, FillGroup> g_groups;
 int g_nextGroup = 1;
+
+// v10 (20.14): 진영마다 더미 난이도 비율 낮음 50% · 보통 30% · 높음 20%. 들어가는 더미에게 가장 모자란 난이도를 준다
+//  (빠질 때는 고르지 않는다 = 무작위). self는 호출자가 잠그고 있으므로 건너뛴다
+const float LEVEL_RATIO[3] = { 0.5f, 0.3f, 0.2f };
+int ChooseLevel(FillHost& H, int team, Dummy* self)
+{
+	int cnt[3] = { 0, 0, 0 }, total = 0;
+	int n = H.Allocated();
+	for (int i = 0; i < n; i++)
+	{
+		Dummy* d = H.At(i);
+		if (d == self) continue;
+		AcquireSRWLockShared(&d->lock);
+		int t = d->FillTeam(), lv = d->Level();
+		ReleaseSRWLockShared(&d->lock);
+		if (t != team || lv < 0 || lv > 2) continue;
+		cnt[lv]++; total++;
+	}
+	int best = 0; float bestGap = -1e9f;
+	for (int lv = 0; lv < 3; lv++)
+	{
+		float gap = LEVEL_RATIO[lv] * (float)(total + 1) - (float)cnt[lv];
+		if (gap > bestGap) { bestGap = gap; best = lv; }
+	}
+	return best;
+}
+void AssignTeam(FillHost& H, Dummy* d, int team)     // d->lock 보유 상태에서
+{
+	d->SetFillTeam(team);
+	d->SetLevel(ChooseLevel(H, team, d));
+}
 }
 
 void FillControl(FillHost& H, uint32_t now)
@@ -50,7 +81,7 @@ void FillControl(FillHost& H, uint32_t now)
 			Dummy* d = H.At(pick);
 			AcquireSRWLockExclusive(&d->lock);
 			d->SetParty(PARTY_MODE_JOIN, req.code, true);
-			d->SetFillTeam(req.team);
+			AssignTeam(H, d, req.team);
 			ReleaseSRWLockExclusive(&d->lock);
 			g_stats.botsAdded++;
 		}
@@ -117,7 +148,7 @@ void FillControl(FillHost& H, uint32_t now)
 				Dummy* d = H.At(i);
 				AcquireSRWLockExclusive(&d->lock);
 				d->SetParty(PARTY_MODE_JOIN, code, false);
-				d->SetFillTeam(g.team);
+				AssignTeam(H, d, g.team);
 				ReleaseSRWLockExclusive(&d->lock);
 			}
 			g.waiting.clear();
@@ -153,7 +184,7 @@ void FillControl(FillHost& H, uint32_t now)
 				AcquireSRWLockExclusive(&L->lock);
 				L->SetParty(PARTY_MODE_CREATE, nullptr, false);
 				L->SetGroup(gid);
-				L->SetFillTeam(t);
+				AssignTeam(H, L, t);
 				ReleaseSRWLockExclusive(&L->lock);
 				for (int i : g.waiting) { Dummy* d = H.At(i); AcquireSRWLockExclusive(&d->lock); d->SetGroup(gid); ReleaseSRWLockExclusive(&d->lock); }
 				g_groups[gid] = g;
@@ -166,7 +197,7 @@ void FillControl(FillHost& H, uint32_t now)
 				AcquireSRWLockExclusive(&d->lock);
 				d->SetParty(PARTY_MODE_SOLO, nullptr, false);
 				d->SetGroup(-1);
-				d->SetFillTeam(t);
+				AssignTeam(H, d, t);
 				ReleaseSRWLockExclusive(&d->lock);
 				mine[t]++; count--; room--;
 			}

@@ -317,9 +317,19 @@ namespace Blockov.Game
         }
 
         // 마우스를 올린 버튼의 설명 (GUIContent.tooltip)
+        // v10 (20.1): GUI.tooltip은 버튼이 사라지거나 마우스가 캔버스를 벗어나도 남는 일이 있어서,
+        // 이번 Repaint에서 마우스가 실제로 올라가 있는 버튼의 설명만 직접 모은다
+        string _hoverTip;
+        bool TipButton(Rect r, string text, string tip, GUIStyle style)
+        {
+            if (Event.current.type == EventType.Repaint && GUI.enabled && r.Contains(Event.current.mousePosition)) _hoverTip = tip;
+            return GUI.Button(r, text, style);
+        }
+
         void DrawTooltip()
         {
-            string tip = GUI.tooltip;
+            string tip = _hoverTip;
+            if (Event.current.type == EventType.Repaint) _hoverTip = null;
             if (string.IsNullOrEmpty(tip) || Application.isMobilePlatform) return;     // 터치에는 마우스 올리기가 없다
             if (_tipScreen != _screen) { _tipScreen = _screen; return; }               // 화면이 바뀐 직후의 이전 툴팁은 버림
             if (Event.current.type == EventType.MouseDown) return;
@@ -362,8 +372,8 @@ namespace Blockov.Game
         ////////////////////////////////////////////////////////////////
         static readonly string[,] Controls =
         {
-            { "WASD", "이동" }, { "Shift", "달리기 (스태미나)" }, { "Space", "구르기 (스태미나 30)" }, { "마우스 / 좌클릭", "조준 / 사격" },
-            { "1 · 2", "특수 무기 · 권총" }, { "3", "붕대 (2초)" }, { "F", "상자 열기 · 빈사 아군 살리기 (누르고 있기)" },
+            { "WASD", "이동" }, { "R", "재장전 (탄을 다 쓰면 자동)" }, { "Space", "구르기 (게이지 2칸, 한 칸 3초)" }, { "마우스 / 좌클릭", "조준 / 사격" },
+            { "1 · 2", "특수 무기 · 권총" }, { "3", "붕대 (3초)" }, { "F", "빈사 아군 살리기 (누르고 있기) · 본진 진열대 무기 들기" },
             { "M", "전체 지도" }, { "← →", "사망 중 관전 대상 바꾸기" },
         };
 
@@ -422,8 +432,8 @@ namespace Blockov.Game
             float half = (fw - UiKit.Px(10)) / 2;
             bool ok = Connected;
             GUI.enabled = GUI.enabled && ok;
-            if (GUI.Button(new Rect(x, y, half, UiKit.Px(56)), new GUIContent("솔로", "혼자 들어갑니다. 다음 화면에서 진영을 고릅니다."), UiKit.Button)) GoSolo();
-            if (GUI.Button(new Rect(x + half + UiKit.Px(10), y, half, UiKit.Px(56)), new GUIContent("파티", "최대 4명. 파티를 만들어 코드를 나눠 주거나, 받은 코드로 참가합니다. 빈 칸에는 봇을 넣을 수 있습니다."), UiKit.Button))
+            if (TipButton(new Rect(x, y, half, UiKit.Px(56)), "솔로", "혼자 들어갑니다. 다음 화면에서 진영을 고릅니다.", UiKit.Button)) GoSolo();
+            if (TipButton(new Rect(x + half + UiKit.Px(10), y, half, UiKit.Px(56)), "파티", "최대 4명. 파티를 만들어 코드를 나눠 주거나, 받은 코드로 참가합니다. 빈 칸에는 봇을 넣을 수 있습니다.", UiKit.Button))
                 _screen = Screen_.PartyMenu;
             GUI.enabled = true;
         }
@@ -475,7 +485,7 @@ namespace Blockov.Game
             GUI.Label(new Rect(x, y, fw, UiKit.Px(32)), "<b>파티</b>  <color=#999999>최대 4명 · 같은 진영</color>", UiKit.Sized(UiKit.Label, 22));
             y += UiKit.Px(44);
             GUI.enabled = GUI.enabled && Connected;
-            if (GUI.Button(new Rect(x, y, fw, UiKit.Px(56)), new GUIContent("파티 만들기", "초대 코드가 생깁니다. 친구에게 코드를 알려 주고, 빈 칸에는 [봇 추가]로 봇을 넣을 수 있습니다."), UiKit.Button)) CreateLobby();
+            if (TipButton(new Rect(x, y, fw, UiKit.Px(56)), "파티 만들기", "초대 코드가 생깁니다. 친구에게 코드를 알려 주고, 빈 칸에는 [봇 추가]로 봇을 넣을 수 있습니다.", UiKit.Button)) CreateLobby();
             y += UiKit.Px(76);
             GUI.Label(new Rect(x, y, fw, UiKit.Px(28)), "코드로 참가", UiKit.Sized(UiKit.Label, 18));
             y += UiKit.Px(30);
@@ -490,7 +500,7 @@ namespace Blockov.Game
             {
                 _code = GUI.TextField(codeRect, _code ?? "", NetConst.PartyCodeLength, UiKit.Field).ToUpperInvariant();
             }
-            if (GUI.Button(new Rect(x + half + UiKit.Px(10), y, half, UiKit.Px(50)), new GUIContent("참가", "파티장이 시작할 때까지 기다립니다. 진영은 파티장이 고릅니다."), UiKit.Sized(UiKit.Button, 20))) JoinLobby();
+            if (TipButton(new Rect(x + half + UiKit.Px(10), y, half, UiKit.Px(50)), "참가", "파티장이 시작할 때까지 기다립니다. 진영은 파티장이 고릅니다.", UiKit.Sized(UiKit.Button, 20))) JoinLobby();
             GUI.enabled = true;
             y += UiKit.Px(72);
             if (GUI.Button(new Rect(x, y, fw, UiKit.Px(48)), "뒤로", UiKit.Sized(UiKit.Button, 20))) Back();
@@ -504,7 +514,7 @@ namespace Blockov.Game
             GUI.Label(new Rect(x, y, fw, UiKit.Px(32)), $"<b>파티 로비</b>  <color=#999999>{(IsLeader ? "파티장" : "파티원")}</color>", UiKit.Sized(UiKit.Label, 22));
             y += UiKit.Px(42);
             GUI.Label(new Rect(x, y, fw, UiKit.Px(40)), $"초대 코드  <b><size={UiKit.Px(30)}><color=#f2c94c>{_lobbyCode}</color></size></b>", UiKit.Sized(UiKit.Label, 18));
-            if (GUI.Button(new Rect(x + fw - UiKit.Px(100), y, UiKit.Px(100), UiKit.Px(40)), new GUIContent("복사", "코드를 클립보드에 복사합니다."), UiKit.Sized(UiKit.Button, 18)))
+            if (TipButton(new Rect(x + fw - UiKit.Px(100), y, UiKit.Px(100), UiKit.Px(40)), "복사", "코드를 클립보드에 복사합니다.", UiKit.Sized(UiKit.Button, 18)))
             {
                 PartyManager.CopyText(_lobbyCode);
                 Notify($"코드 {_lobbyCode} 복사됨");
@@ -528,7 +538,7 @@ namespace Blockov.Game
                         string crown = i == _leaderSlot ? "<color=#f2c94c>★</color> " : "";
                         string me = i == _mySlot ? "  <color=#999999>(나)</color>" : "";
                         GUI.Label(new Rect(r.x + UiKit.Px(12), r.y, fw, r.height), $"{crown}{s.Name}{me}", new GUIStyle(nameStyle) { alignment = TextAnchor.MiddleLeft });
-                        if (IsLeader && i != _mySlot && GUI.Button(br, new GUIContent("내보내기", "이 사람을 파티에서 내보냅니다."), btn))
+                        if (IsLeader && i != _mySlot && TipButton(br, "내보내기", "이 사람을 파티에서 내보냅니다.", btn))
                             SendTitle(new PacketWriter(PacketType.CS_LOBBY_KICK).WriteByte((byte)i));
                         break;
                     }
@@ -539,7 +549,7 @@ namespace Blockov.Game
                         break;
                     default:
                         GUI.Label(new Rect(r.x + UiKit.Px(12), r.y, fw, r.height), "<color=#666666>빈 칸</color>", new GUIStyle(nameStyle) { alignment = TextAnchor.MiddleLeft });
-                        if (IsLeader && GUI.Button(br, new GUIContent("봇 추가", "이 칸에 봇을 넣습니다. 시작하면 봇이 파티원으로 들어와 파티장을 따라다닙니다."), btn))
+                        if (IsLeader && TipButton(br, "봇 추가", "이 칸에 봇을 넣습니다. 시작하면 봇이 파티원으로 들어와 파티장을 따라다닙니다.", btn))
                             SendTitle(new PacketWriter(PacketType.CS_LOBBY_BOT).WriteByte((byte)i).WriteByte(1));
                         break;
                 }
@@ -550,7 +560,7 @@ namespace Blockov.Game
             if (GUI.Button(new Rect(x, y, half, UiKit.Px(52)), "나가기", UiKit.Sized(UiKit.Button, 20))) LeaveLobby();
             if (IsLeader)
             {
-                if (GUI.Button(new Rect(x + half + UiKit.Px(10), y, half, UiKit.Px(52)), new GUIContent("시작", "진영을 고르면 파티 전원이 함께 들어갑니다."), UiKit.Button))
+                if (TipButton(new Rect(x + half + UiKit.Px(10), y, half, UiKit.Px(52)), "시작", "진영을 고르면 파티 전원이 함께 들어갑니다.", UiKit.Button))
                 {
                     _screen = Screen_.LobbyTeam;
                     RequestCounts();

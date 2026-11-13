@@ -219,6 +219,29 @@ namespace Blockov.Game
             w.MvpL = r.ReadUInt32(); w.MvpLName = r.ReadName(); w.MvpLScore = r.ReadUInt32();
             w.MvpR = r.ReadUInt32(); w.MvpRName = r.ReadName(); w.MvpRScore = r.ReadUInt32();
             LastResult = w;
+            Stats = null;
+        }
+
+        /// <summary>v10 결과창 통계 (SC_WAR_STATS, game-spec 20.7)</summary>
+        public sealed class StatsEntry { public string Name; public int Kills, Caps; public uint Damage; }
+        public sealed class WarStats
+        {
+            public uint[] Kills = new uint[2], Captures = new uint[2];
+            public List<StatsEntry>[] Top = { new List<StatsEntry>(), new List<StatsEntry>() };
+            public int MyKills, MyCaps; public uint MyDamage;
+        }
+        public static WarStats Stats { get; private set; }
+        public static void ReadWarStats(PacketReader r)
+        {
+            var s = new WarStats();
+            s.Kills[0] = r.ReadUInt32(); s.Kills[1] = r.ReadUInt32();
+            s.Captures[0] = r.ReadUInt32(); s.Captures[1] = r.ReadUInt32();
+            int n0 = r.ReadByte(), n1 = r.ReadByte();
+            for (int k = 0; k < 2; k++)
+                for (int i = 0; i < (k == 0 ? n0 : n1); i++)
+                    s.Top[k].Add(new StatsEntry { Name = r.ReadName(), Kills = r.ReadUInt16(), Caps = r.ReadUInt16(), Damage = r.ReadUInt32() });
+            s.MyKills = r.ReadUInt16(); s.MyCaps = r.ReadUInt16(); s.MyDamage = r.ReadUInt32();
+            Stats = s;
         }
 
         public static void OnWarReset(PacketReader r)
@@ -226,6 +249,7 @@ namespace Blockov.Game
             WarId = r.ReadUInt32();
             for (int i = 0; i < Regions; i++) State[i] = default;
             LastResult = null;
+            Stats = null;
         }
     }
 }

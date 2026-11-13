@@ -37,7 +37,7 @@ function parse(p) {
   const t = p.readUInt16LE(0); const m = { type: t, name: NAMES[t] || t, len: p.length };
   switch (t) {
     case T.SC_ENTER_GAME: Object.assign(m, { result: p[2], id: p.readUInt32LE(3), x: p.readFloatLE(8), z: p.readFloatLE(12), hp: p.readUInt16LE(16), weapon: p[28] }); break;
-    case T.SC_WEAPON_DEFS: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 36;
+    case T.SC_WEAPON_DEFS: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 42;
       m.list.push({ id: p[o], damage: p.readUInt16LE(o + 1), range: p.readFloatLE(o + 3), speed: p.readFloatLE(o + 7), interval: p.readUInt16LE(o + 11),
         spread: p.readFloatLE(o + 21), pellets: p[o + 25], pierce: p[o + 26], jitter: p.readFloatLE(o + 27), durability: p.readUInt16LE(o + 31), slot: p[o + 33] }); } break;
     case T.SC_CREATE: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 54; m.list.push({ id: p.readUInt32LE(o), x: p.readFloatLE(o + 28), z: p.readFloatLE(o + 32) }); } break;
@@ -89,7 +89,7 @@ class Bot {
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
   async enter(name, team = nextTeam()) {
     this.team = team;
-    this.send(new W(T.CS_ENTER_GAME).u32(9).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0));
+    this.send(new W(T.CS_ENTER_GAME).u32(10).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0));
     this.me = await this.wait(T.SC_ENTER_GAME);
     this.x = this.me.x; this.z = this.me.z; this.id = this.me.id;
     const sent = this.now(); this.send(new W(T.CS_PING).u32(sent));

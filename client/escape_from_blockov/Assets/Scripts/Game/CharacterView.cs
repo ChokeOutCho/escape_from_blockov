@@ -86,7 +86,7 @@ namespace Blockov.Game
         {
             Team = team;
             IsPartyMember = partyMember;
-            var c = partyMember ? GameSession.ColorParty : GameSession.TeamColor(team);
+            var c = GameSession.TeamColor(team);     // v10 (20.9): 파티원도 진영색 (이름만 초록)
             _baseColor = IsLocal ? Color.Lerp(c, Color.white, 0.25f) : c * 0.85f;
             _baseColor.a = 1f;
             if (!IsDying) ApplyColor(_baseColor);
@@ -206,6 +206,8 @@ namespace Blockov.Game
             {
                 case 2: s = new Vector3(0.3f, 0.24f, 1.1f); break;
                 case 3: s = new Vector3(0.14f, 0.14f, 1.7f); break;
+                case 4: s = new Vector3(0.3f, 0.28f, 1.35f); break;    // v10 기관총
+                case 5: s = new Vector3(0.16f, 0.16f, 1.3f); break;    // v10 소총
                 default: s = new Vector3(0.18f, 0.18f, 0.9f); break;
             }
             _gunLen = s.z;
@@ -213,10 +215,164 @@ namespace Blockov.Game
             SetAim(AimAngle);
         }
 
+        ////////////////////////////////////////////////////////////////
+        // v10 (game-spec 20장): 시야(안개)·총구 화염·기관총 회전 소리·민병대·발소리
+        ////////////////////////////////////////////////////////////////
+        /// <summary>시야 밖이면 false (FogOfWar가 매 프레임 정한다). 로컬은 항상 true</summary>
+        public bool FogVisible { get; private set; } = true;
+        public void SetFogVisible(bool v)
+        {
+            if (FogVisible == v || _renderers == null) return;
+            FogVisible = v;
+            foreach (var r in _renderers) if (r != null) r.enabled = v;
+            if (_militiaFx != null) _militiaFx.gameObject.SetActive(v && MilitiaStart >= 0);
+        }
+
+        /// <summary>총구 끝 (월드)</summary>
+        public Vector3 MuzzlePos
+        {
+            get
+            {
+                float rad = AimAngle * Mathf.Deg2Rad;
+                var dir = new Vector3(Mathf.Cos(rad), 0, Mathf.Sin(rad));
+                return transform.position + new Vector3(0, 1.3f, 0) + dir * (0.3f + _gunLen + 0.1f);
+            }
+        }
+        Transform _flash;
+        float _flashUntil;
+        public void MuzzleFlash()
+        {
+            if (_flash == null)
+            {
+                var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                go.name = "MuzzleFlash";
+                Destroy(go.GetComponent<Collider>());
+                RuntimeMaterials.Apply(go);
+                var mpb = new MaterialPropertyBlock();
+                var c = new Color(1f, 0.85f, 0.35f);
+                mpb.SetColor(BaseColorId, c); mpb.SetColor(ColorId, c);
+                mpb.SetColor("_EmissionColor", c * 3f);
+                var rr = go.GetComponent<Renderer>();
+                rr.SetPropertyBlock(mpb);
+                rr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                _flash = go.transform;
+                _flash.SetParent(transform, true);
+            }
+            float rad = AimAngle * Mathf.Deg2Rad;
+            _flash.position = MuzzlePos;
+            _flash.rotation = Quaternion.LookRotation(new Vector3(Mathf.Cos(rad), 0, Mathf.Sin(rad)));
+            float s = Random.Range(0.35f, 0.5f);
+            _flash.localScale = new Vector3(s, s, s * 1.8f);
+            _flash.gameObject.SetActive(true);
+            _flashUntil = Time.time + 0.05f;
+        }
+
+        AudioSource _spinSrc;
+        bool _spinning;
+        float _spinStart;
+        /// <summary>기관총 회전 소리: 켜면 예열 '위잉'(1초) → 회전 반복, 끄면 1초 동안 멈추는 소리</summary>
+        public void SetSpinning(bool on)
+        {
+            if (_spinning == on) return;
+            _spinning = on;
+            if (_spinSrc == null) _spinSrc = SoundManager.MakeSource(gameObject);
+            _spinSrc.Stop();
+            _spinSrc.loop = false;
+            _spinSrc.clip = SoundManager.GetClip(on ? SoundManager.SpinUp : SoundManager.SpinDown);
+            _spinStart = Time.time;
+            if (_spinSrc.clip != null) _spinSrc.Play();
+        }
+        void UpdateSpinSound()
+        {
+            if (_spinSrc == null) return;
+            if (_spinning && !_spinSrc.loop && Time.time - _spinStart >= 0.98f)
+            {
+                _spinSrc.clip = SoundManager.GetClip(SoundManager.SpinLoop);
+                _spinSrc.loop = true;
+                if (_spinSrc.clip != null) _spinSrc.Play();
+            }
+            float v = IsLocal ? SoundManager.MasterVolume : SoundManager.VolumeAt(PosXZ, out float pan);
+            _spinSrc.volume = v * 0.7f;
+            if (!IsLocal) { SoundManager.VolumeAt(PosXZ, out float p2); _spinSrc.panStereo = p2; }
+        }
+
+        /// <summary>민병대 시작 (Time.time, 음수 = 없음). 발밑에 도는 고리</summary>
+        public float MilitiaStart { get; set; } = -100f;
+        Transform _militiaFx;
+        Transform[] _militiaOrbs;
+        void UpdateMilitia()
+        {
+            float k = MilitiaStart >= 0 ? 1f - (Time.time - MilitiaStart) / GameSession.MilitiaSeconds : 0f;
+            if (k <= 0f || IsDying || IsDowned)
+            {
+                if (_militiaFx != null) _militiaFx.gameObject.SetActive(false);
+                return;
+            }
+            if (_militiaFx == null)
+            {
+                _militiaFx = new GameObject("Militia").transform;
+                _militiaFx.SetParent(transform, false);
+                var disc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                Destroy(disc.GetComponent<Collider>());
+                RuntimeMaterials.Apply(disc);
+                disc.transform.SetParent(_militiaFx, false);
+                disc.transform.localScale = new Vector3(1.6f, 0.01f, 1.6f);
+                disc.transform.localPosition = new Vector3(0, 0.02f, 0);
+                var mpb = new MaterialPropertyBlock();
+                var c = new Color(0.45f, 0.85f, 1f);
+                mpb.SetColor(BaseColorId, c); mpb.SetColor(ColorId, c); mpb.SetColor("_EmissionColor", c * 1.5f);
+                disc.GetComponent<Renderer>().SetPropertyBlock(mpb);
+                disc.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                _militiaOrbs = new Transform[3];
+                for (int i = 0; i < 3; i++)
+                {
+                    var o = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    Destroy(o.GetComponent<Collider>());
+                    RuntimeMaterials.Apply(o);
+                    o.GetComponent<Renderer>().SetPropertyBlock(mpb);
+                    o.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    o.transform.SetParent(_militiaFx, false);
+                    o.transform.localScale = new Vector3(0.18f, 0.06f, 0.4f);
+                    _militiaOrbs[i] = o.transform;
+                }
+            }
+            _militiaFx.gameObject.SetActive(FogVisible);
+            float s = 0.6f + 0.4f * k;
+            _militiaFx.GetChild(0).localScale = new Vector3(1.6f * s, 0.01f, 1.6f * s);
+            float spin = Time.time * 360f;
+            for (int i = 0; i < 3; i++)
+            {
+                float a = (spin + i * 120f) * Mathf.Deg2Rad;
+                _militiaOrbs[i].localPosition = new Vector3(Mathf.Cos(a) * 0.95f * s, 0.06f, Mathf.Sin(a) * 0.95f * s);
+                _militiaOrbs[i].localRotation = Quaternion.Euler(0, -spin - i * 120f, 0);
+            }
+        }
+
+        // 발소리: 걷는 원격 캐릭터 (시야 밖이어도 들린다). 한 프레임에 몇 개만
+        float _nextStep;
+        static int s_stepFrame, s_stepCount;
+        Vector3 _stepLastPos;
+        void UpdateFootsteps()
+        {
+            var pos = transform.position;
+            float dt = Time.deltaTime;
+            float speed = dt > 0 ? (pos - _stepLastPos).magnitude / dt : 0f;
+            _stepLastPos = pos;
+            if (IsLocal || IsDying || IsDowned || speed < 1.5f || Time.time < _nextStep) return;
+            _nextStep = Time.time + 0.36f;
+            if (s_stepFrame != Time.frameCount) { s_stepFrame = Time.frameCount; s_stepCount = 0; }
+            if (++s_stepCount > 2) return;
+            SoundManager.PlayAt(SoundManager.Step, PosXZ, 0.35f);
+        }
+
         protected virtual void LateUpdate()
         {
             if (_renderers == null) return;
             UpdateWeaponVisual();
+            if (_flash != null && _flash.gameObject.activeSelf && Time.time >= _flashUntil) _flash.gameObject.SetActive(false);
+            UpdateSpinSound();
+            UpdateMilitia();
+            UpdateFootsteps();
             if (IsDying)
             {
                 // 2초 쓰러짐 (19.16): 0.35초 동안 넘어짐 → 누운 채 → 마지막 0.4초 동안 가라앉으며 사라짐

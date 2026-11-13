@@ -37,3 +37,5 @@ client/escape_from_blockov/AgentScripts/
 deploy/caddy.exe
 deploy/domain.txt
 deploy/caddy_access.log
+deploy/caddy.log
+deploy/acme_email.txt

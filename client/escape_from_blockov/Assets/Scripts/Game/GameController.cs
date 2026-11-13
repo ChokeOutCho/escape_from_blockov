@@ -16,7 +16,7 @@ namespace Blockov.Game
 
         public struct KillFeed { public string Text; public float Time; }
         /// <summary>v9 피해 숫자 (19.14): 맞은 위치 위로 떠오르며 사라진다</summary>
-        public struct DamageNumber { public Vector3 World; public int Value; public float Time; public bool ToMe; public bool Downed; }
+        public struct DamageNumber { public Vector3 World; public int Value; public float Time; public bool ToMe; public bool Downed; public bool Heal; }
 
         public CharacterView LocalView { get; private set; }
         public LocalPlayerController Local { get; private set; }
@@ -101,6 +101,12 @@ namespace Blockov.Game
             Party = GetComponent<PartyManager>();
             if (Party == null) Party = gameObject.AddComponent<PartyManager>();
             if (GetComponent<TouchControls>() == null) gameObject.AddComponent<TouchControls>();     // v9 모바일 (19.10)
+            // v10 (game-spec 20장): 시야(안개), 본진 무기 진열대
+            if (GetComponent<FogOfWar>() == null) gameObject.AddComponent<FogOfWar>();
+            if (GetComponent<WeaponRackManager>() == null) gameObject.AddComponent<WeaponRackManager>();
+            GameSession.RefillAmmo();
+            GameSession.MilitiaStart = -100f;
+            GameSession.MilitiaStartMs = -1;
 
             // 스폰 이펙트 (본인)
             SpawnEffect.Play(new Vector2(GameSession.SpawnX, GameSession.SpawnZ));
@@ -124,10 +130,15 @@ namespace Blockov.Game
         {
 #if ENABLE_INPUT_SYSTEM
             var kb = UnityEngine.InputSystem.Keyboard.current;
-            if (kb != null && kb.mKey.wasPressedThisFrame) ShowMinimap = !ShowMinimap;
+            // v10.1: 전체 지도는 부활 위치를 고를 수 있을 때(사망 중)만 (20.15)
+            if (kb != null && kb.mKey.wasPressedThisFrame && LocalDead) ShowMinimap = !ShowMinimap;
+            bool ctrl = kb != null && (kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed);
+            if (ctrl && kb.oKey.wasPressedThisFrame) FogOfWar.Enabled = !FogOfWar.Enabled;      // 숨은 기능: 안개 끄기/켜기
+            if (ctrl && kb.pKey.wasPressedThisFrame && Rig != null) Rig.ResetView();            // 카메라 기본값
             if (kb != null && kb.escapeKey.wasPressedThisFrame) ShowMinimap = false;   // Esc로 맵 닫기 (21.3)
 #endif
-            if (TouchControls.Active && TouchControls.Instance.ConsumeMap()) ShowMinimap = !ShowMinimap;
+            if (TouchControls.Active && TouchControls.Instance.ConsumeMap() && LocalDead) ShowMinimap = !ShowMinimap;
+            if (!LocalDead && ShowMinimap) ShowMinimap = false;
             _hits.Update();
             _observerShots.RemoveAll(p => p == null);
             if (LocalDead) UpdateSpectate();
@@ -182,7 +193,16 @@ namespace Blockov.Game
         {
             switch (r.Type)
             {
-                case PacketType.SC_WEAPON_DEFS: GameSession.ReadWeaponDefs(r); break;
+                case PacketType.SC_WEAPON_DEFS: GameSession.ReadWeaponDefs(r); GameSession.RefillAmmo(); break;
+                case PacketType.SC_AMMO: OnAmmo(r); break;
+                case PacketType.SC_SPIN:
+                {
+                    // v10.1: 다른 사람의 기관총 회전 소리는 재생하지 않는다 (내 것만, 20.2)
+                    r.ReadUInt32(); r.ReadByte();
+                    break;
+                }
+                case PacketType.SC_MILITIA: OnMilitia(r); break;
+                case PacketType.SC_WAR_STATS: WarSession.ReadWarStats(r); break;
                 case PacketType.SC_CREATE_CHARACTERS: OnCreate(r); break;
                 case PacketType.SC_DELETE_CHARACTERS: OnDelete(r); break;
                 case PacketType.SC_MOVE: OnMove(r); break;
@@ -356,7 +376,12 @@ namespace Blockov.Game
             float ox = r.ReadFloat(), oz = r.ReadFloat(), dx = r.ReadFloat(), dz = r.ReadFloat();
             byte seed = r.ReadByte();
             if (!GameSession.Weapons.TryGetValue(weaponId, out var w)) return;
-            if (_remotes.TryGetValue(shooter, out var src) && src != null) src.WeaponId = weaponId;
+            if (_remotes.TryGetValue(shooter, out var src) && src != null)
+            {
+                src.WeaponId = weaponId;
+                src.SetAim(Mathf.Atan2(dz, dx) * Mathf.Rad2Deg);
+                src.MuzzleFlash();      // v10: 총구 화염은 시야 밖에서도 보인다 (20.10)
+            }
 
             var dir = new Vector2(dx, dz);
             SoundManager.PlayAt(SoundManager.FireClip(w), new Vector2(ox, oz));
@@ -382,15 +407,28 @@ namespace Blockov.Game
         {
             uint id = r.ReadUInt32();
             ushort hp = r.ReadUInt16();
+            CharacterView hv = null;
+            int gain = 0;
             if (id == GameSession.MyPlayerId)
             {
+                gain = hp - GameSession.Hp;
                 GameSession.Hp = hp;
                 if (LocalView != null) LocalView.Hp = hp;
                 if (Local != null) Local.OnHealed();
+                hv = LocalView;
             }
             else if (_remotes.TryGetValue(id, out var rc) && rc != null)
             {
+                gain = hp - rc.Hp;
                 rc.Hp = hp;
+                hv = rc;
+            }
+            // v10 (20.4): 회복 수치를 초록 글씨로
+            if (hv != null && gain > 0 && hv.FogVisible)
+            {
+                var jitter = new Vector3(Random.Range(-0.4f, 0.4f), 0, 0);
+                DamageNumbers.Add(new DamageNumber { World = hv.transform.position + Vector3.up * 2.2f + jitter, Value = gain, Time = Time.time, Heal = true });
+                if (DamageNumbers.Count > 40) DamageNumbers.RemoveAt(0);
             }
         }
 
@@ -497,6 +535,10 @@ namespace Blockov.Game
             SpectateTarget = 0;
             if (LocalView != null) { LocalView.MaxHp = GameSession.MaxHp; LocalView.Revive(); LocalView.Hp = hp; }
             if (Local != null) { Local.ResetStamina(); Local.Teleport(x, z); Local.InputEnabled = true; }
+            GameSession.RefillAmmo();
+            GameSession.MilitiaStart = -100f;
+            GameSession.MilitiaStartMs = -1;
+            if (LocalView != null) { LocalView.MilitiaStart = -100f; LocalView.SetSpinning(false); }
             if (Rig != null && LocalView != null) { Rig.Target = LocalView.transform; Rig.SnapTo(LocalView.transform.position); }
             ShowMinimap = false;
             SpawnEffect.Play(new Vector2(x, z));
@@ -549,6 +591,46 @@ namespace Blockov.Game
         {
             foreach (var kv in _remotes)
                 if (kv.Value != null) kv.Value.SetTeam(kv.Value.Team, Party.IsMember(kv.Key));
+        }
+
+        // v10 (20.2): 서버가 탄 수·재장전을 바로잡을 때만 온다
+        void OnAmmo(PacketReader r)
+        {
+            byte wid = r.ReadByte();
+            ushort ammo = r.ReadUInt16();
+            uint endMs = r.ReadUInt32();
+            int slot = wid == GameSession.PistolWeaponId ? 1 : 0;
+            GameSession.Ammo[slot] = ammo;
+            if (slot == GameSession.AmmoSlot)
+            {
+                var net = NetworkManager.Instance;
+                if (endMs != 0 && net != null)
+                {
+                    GameSession.Reloading = true;
+                    float left = Mathf.Max(0f, (float)((endMs - net.EstServerNow) / 1000.0));
+                    var w = GameSession.MyWeapon;
+                    GameSession.ReloadEnd = Time.time + left;
+                    GameSession.ReloadStart = GameSession.ReloadEnd - (w != null ? w.ReloadMs / 1000f : left);
+                }
+                else GameSession.Reloading = false;
+            }
+        }
+
+        // v10 민병대 (20.5): 시작 시각(서버) → Time.time
+        void OnMilitia(PacketReader r)
+        {
+            uint id = r.ReadUInt32();
+            uint start = r.ReadUInt32();
+            float t = -100f;
+            var net = NetworkManager.Instance;
+            if (start != 0 && net != null) t = Time.time - Mathf.Max(0f, (float)((net.EstServerNow - start) / 1000.0));
+            if (id == GameSession.MyPlayerId)
+            {
+                GameSession.MilitiaStart = t;
+                GameSession.MilitiaStartMs = start != 0 ? (double)start : -1;
+                if (LocalView != null) LocalView.MilitiaStart = t;
+            }
+            else if (_remotes.TryGetValue(id, out var rc) && rc != null) rc.MilitiaStart = t;
         }
 
         void OnRanking(PacketReader r)

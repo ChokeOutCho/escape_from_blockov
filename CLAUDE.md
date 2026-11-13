@@ -15,7 +15,7 @@ WebGL 빌드 2.5D PvP 슈팅 게임(동시 50인) 클라이언트(`client/`)와 
   - Unity 에셋: `AssetDatabase.MoveAssetToTrash(path)`
 
 ## 구성 (2026-09-30)
-- 게임 명세: 프로젝트 문서 `claude/game-spec.md` (v0.17, 이 저장소의 `GAME_SPEC.md`는 사본). 프로토콜 v8 (진영전·파티는 명세 18장)
+- 게임 명세: 프로젝트 문서 `claude/game-spec.md` (v0.19, 이 저장소의 `GAME_SPEC.md`는 사본). 프로토콜 v10 (진영전·파티 18장, v9 19장, v10 20장)
 - 조작: 카메라 줌 `[` `]`은 디버그용(화면 안내 없음), 마우스 휠은 전체 맵(M) 줌 전용. 위치 표기는 구역 번호 1~100(`GameSession.RegionLabel`)
 - 더미 강도: `server/DummyClient/dummy_config.txt`의 `weakness_min/max`, `reaction_base_ms`, `aim_error_max_deg` (명세 17.5)
 - 실행: 저장소 최상단 `start_server.bat` [`build`] [`web`] / `stop_server.bat` (명세 17장). 게임 서버·게이트웨이·WebGL 웹서버를 한 번에 실행, `web`은 브라우저 열기
@@ -29,9 +29,10 @@ WebGL 빌드 2.5D PvP 슈팅 게임(동시 50인) 클라이언트(`client/`)와 
 - 효과음: `client/.../Assets/Resources/Audio/*.wav` (`client/escape_from_blockov/Tools/make_sfx.py`로 합성)
 - 크래시 덤프: 서버·더미 모두 작업 폴더 `dumps/` (`Utils/CrashDump.h`)
 - 섹터: 50m × 30×30 = 월드 1500m (`SectorGrid.cs` / 서버 `ObstacleMap.h`의 `MapConst`). 방 정원 300
-- 아이템(명세 5·6장): 슬롯 1 특수 무기(샷건·저격총, 내구도) / 2 기본 무기(권총) / 3 붕대, Space 구르기, F 가방·에어드랍. 무기는 `weapons.txt`(15열: … jitterDeg durability slot). 수치는 `game_config.txt`(airdrop_*, bag_*, roll_*, bandage_* 등)
-  - 클라는 구르기·붕대·상호작용 시간(0.25/3/2초, 2.5m, 1/2초)을 `GameSession` 상수로 가지고 있다. 서버 설정을 바꾸면 함께 바꿀 것
-  - 서버 기능 테스트: `server/GameServer/README.md` 표 (run 10501 / item 10502 / obs 10502 / cover 10503 / spawn 10504)
+- 아이템(명세 5·6·20장): 슬롯 1 특수 무기(샷건·저격총·기관총·소총, 본진 진열대 F) / 2 기본 무기(권총) / 3 붕대, Space 구르기(6m, 게이지 2칸), R 재장전. 내구도·달리기·가방·에어드랍 없음(설정으로 끔). 무기는 `weapons.txt`(17열: … jitterDeg durability slot movePct spinUpMs). 수치는 `game_config.txt`
+  - 클라는 구르기·붕대·스태미나·민병대·점령 범위(0.25초·6m / 3초 / 200·100·33.34 / 10초·+200% / 20m)를 `GameSession` 상수로 가지고 있다. 서버 설정을 바꾸면 함께 바꿀 것
+  - 탄 수는 서버 권위 + 클라 예측(`CS_RELOAD`, 어긋나면 `SC_AMMO`). 시야(안개)는 클라 전용(`FogOfWar`)
+  - 서버 기능 테스트: `server/GameServer/README.md` 표 (run 10501 / item 10502 / obs 10502 / cover 10503 / spawn 10504 / v10 10512)
 - 클라: `client/escape_from_blockov` — 씬 Title(0) → TestArena(1), 스크립트 `Assets/Scripts/Network`, `Assets/Scripts/Game`, `Assets/Scripts/Map`, 에디터 도구 `Assets/Editor`
 - WebGL: `start_server.bat` → `http://localhost:8090/` (웹서버가 `/ws`로 게임 WS 중계). 외부 접속은 공유기 TCP 8090 포트포워딩(명세 17.4). 8080·10301은 외부에 열지 않음
 

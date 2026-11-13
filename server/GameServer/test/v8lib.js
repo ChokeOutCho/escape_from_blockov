@@ -117,7 +117,7 @@ class Bot {
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
   last(type, pred = () => true) { for (let i = this.all.length - 1; i >= 0; i--) if (this.all[i].type === type && pred(this.all[i])) return this.all[i]; return null; }
   // v8 입장: team 0 L / 1 R, mode 0 혼자 / 1 생성 / 2 참가, code 6자, token 16자
-  enterPacket(name, team = 0, mode = 0, code = '', token = '', version = 9) {
+  enterPacket(name, team = 0, mode = 0, code = '', token = '', version = 10) {
     return new W(T.CS_ENTER_GAME).u32(version).name(name).u8(team).u8(mode).ascii(code, 6).ascii(token, 16);
   }
   async enter(name, team = 0, mode = 0, code = '', token = '') {
@@ -146,8 +146,8 @@ class Bot {
   }
   capture(regionNo, begin = 1) { this.send(new W(T.CS_CAPTURE).u8(begin).u8(regionNo)); }
   // v9 로비 (입장 전)
-  lobbyCreate(name, version = 9) { this.send(new W(T.CS_LOBBY_CREATE).u32(version).name(name)); }
-  lobbyJoin(name, code, version = 9) { this.send(new W(T.CS_LOBBY_JOIN).u32(version).name(name).ascii(code, 6)); }
+  lobbyCreate(name, version = 10) { this.send(new W(T.CS_LOBBY_CREATE).u32(version).name(name)); }
+  lobbyJoin(name, code, version = 10) { this.send(new W(T.CS_LOBBY_JOIN).u32(version).name(name).ascii(code, 6)); }
   // 입장 시퀀스 뒤 위치·id 채우기 (로비 시작으로 들어간 경우)
   async adopt(me) {
     this.me = me; this.x = me.x; this.z = me.z; this.id = me.id; this.team = me.team;

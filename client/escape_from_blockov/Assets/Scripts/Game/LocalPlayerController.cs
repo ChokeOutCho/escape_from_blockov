@@ -128,6 +128,8 @@ namespace Blockov.Game
         public void OnDowned()
         {
             IsDowned = true;
+            StopSpin();
+            GameSession.Reloading = false;
             _usingBandage = false;
             _rollStart = -10f;
             IsSprinting = false;
@@ -137,9 +139,13 @@ namespace Blockov.Game
         /// <summary>서버 SC_HP(본인) 수신: 붕대 완료</summary>
         public void OnHealed()
         {
-            if (_usingBandage) SoundManager.Play(SoundManager.Heal);
+            // v10.1: 영역 회복(+2)도 SC_HP로 온다 → 붕대 시간이 거의 끝났을 때만 붕대 완료로 본다 (전에는 게이지가 중간에 끊겨도 서버는 계속 감았다)
+            if (!_usingBandage || Time.time - _bandageStart < GameSession.BandageSeconds - 0.4f) return;
+            SoundManager.Play(SoundManager.Heal);
             _usingBandage = false;
         }
+        /// <summary>서버가 붕대를 취소하는 행동(진열대 무기 교체 등)을 클라에서 했을 때</summary>
+        public void CancelBandagePublic() => _usingBandage = false;
 
         void CancelBandage() => _usingBandage = false;
 
@@ -154,7 +160,7 @@ namespace Blockov.Game
 
             // 입력
             Vector2 input = Vector2.zero;
-            bool fireHeld = false, sprint = false, rollPressed = false;
+            bool fireHeld = false, sprint = false, rollPressed = false, reloadPressed = false;
             int slotPressed = 0;
             Vector2 mouseScreen = Vector2.zero;
             bool touch = TouchControls.Active;
@@ -167,8 +173,9 @@ namespace Blockov.Game
                 if (kb.sKey.isPressed) input.y -= 1;
                 if (kb.dKey.isPressed) input.x += 1;
                 if (kb.aKey.isPressed) input.x -= 1;
-                sprint = kb.shiftKey.isPressed;
+                sprint = false;     // v10: 달리기 없음 (20.1)
                 rollPressed = kb.spaceKey.wasPressedThisFrame;
+                reloadPressed = kb.rKey.wasPressedThisFrame;
                 if (kb.digit1Key.wasPressedThisFrame || kb.numpad1Key.wasPressedThisFrame) slotPressed = 1;
                 else if (kb.digit2Key.wasPressedThisFrame || kb.numpad2Key.wasPressedThisFrame) slotPressed = 2;
                 else if (kb.digit3Key.wasPressedThisFrame || kb.numpad3Key.wasPressedThisFrame) slotPressed = 3;
@@ -187,13 +194,14 @@ namespace Blockov.Game
             {
                 var tc = TouchControls.Instance;
                 input = tc.Move;
-                sprint = tc.Sprint;
+                sprint = false;     // v10: 달리기 없음
                 rollPressed = tc.ConsumeRoll();
                 slotPressed = tc.ConsumeSlot();
                 touchAim = tc.Aim;
                 fireHeld = tc.Fire && !(GameController.Instance != null && GameController.Instance.ShowMinimap);
             }
-            if (IsDowned) { sprint = false; rollPressed = false; slotPressed = 0; fireHeld = false; }
+            if (IsDowned) { sprint = false; rollPressed = false; slotPressed = 0; fireHeld = false; reloadPressed = false; }
+            UpdateReload(reloadPressed);
             HasMoveInput = input.sqrMagnitude > 0.0025f;
 
             // 조준 (구르는 중에도 갱신)
@@ -238,8 +246,11 @@ namespace Blockov.Game
             {
                 // 붕대 사용 중: 달리기 불가, 걷기 속도의 절반 (21.4). 스태미나가 바닥나면 회복될 때까지 걷기 (19.8). 빈사: 기어가기
                 IsSprinting = sprint && HasMoveInput && !_usingBandage && !_exhausted && _stamina > 0f && !IsDowned;
+                // v10: 무기 이동속도 배율 × 민병대 (20.3, 20.5)
+                var mw = GameSession.MyWeapon;
+                float wmul = (mw != null ? mw.MoveMult : 1f) * GameSession.MilitiaMultNow();
                 float speed = IsDowned ? GameSession.DownedSpeed
-                            : GameSession.MoveSpeed * (_usingBandage ? GameSession.BandageMoveMult : (IsSprinting ? GameSession.SprintMultiplier : 1f));
+                            : GameSession.MoveSpeed * wmul * (_usingBandage ? GameSession.BandageMoveMult : (IsSprinting ? GameSession.SprintMultiplier : 1f));
                 float mag = Mathf.Clamp01(input.magnitude);
                 if (!touch && HasMoveInput) mag = 1f;
                 _vel = HasMoveInput ? input.normalized * speed * (IsSprinting ? 1f : Mathf.Max(mag, 0.35f)) : Vector2.zero;
@@ -253,7 +264,14 @@ namespace Blockov.Game
 
             if (!IsRolling) SendMoveIfNeeded();
 
-            if (fireHeld && !IsRolling && !IsDowned && Time.time >= _nextFireTime) Fire(aimDir);
+            // v10 기관총 예열 (20.2): 누르고 있는 동안 회전, 1초 뒤부터 연사. 손을 떼거나 재장전·구르기·빈사면 멈춤
+            var fw = GameSession.MyWeapon;
+            bool wantSpin = fireHeld && !IsRolling && !IsDowned && !GameSession.Reloading && fw != null && fw.SpinUpMs > 0 && CurrentAmmo() > 0;
+            if (wantSpin && !_spinning) StartSpin();
+            else if (!wantSpin && _spinning) StopSpin();
+            bool spinReady = fw == null || fw.SpinUpMs == 0 || (_spinning && Time.time - _spinStart >= fw.SpinUpMs / 1000f);
+            if (fireHeld && !IsRolling && !IsDowned && Time.time >= _nextFireTime && spinReady && !GameSession.Reloading && CurrentAmmo() > 0) Fire(aimDir);
+            else if (fireHeld && !GameSession.Reloading && CurrentAmmo() == 0 && fw != null && fw.MagazineSize > 0) StartReload();
 
             UpdateAimLine(hasGround, ground, aimDir);
         }
@@ -282,6 +300,8 @@ namespace Blockov.Game
             if (slot == GameSession.SlotSpecial && GameSession.SpecialWeaponId == 0) return;
             if (slot == GameSession.Equipped) return;
             CancelBandage();
+            StopSpin();
+            GameSession.Reloading = false;      // v10: 무기를 바꾸면 재장전 취소 (서버와 같음)
             GameSession.Equipped = slot;
             GameSession.WeaponId = slot == GameSession.SlotSpecial ? GameSession.SpecialWeaponId : GameSession.PistolWeaponId;
             _view.WeaponId = GameSession.WeaponId;
@@ -305,7 +325,8 @@ namespace Blockov.Game
             dir.Normalize();
             CancelBandage();
             // 서버와 같은 계산: 0.25m 단위 직진, 엄폐물(반지름 그대로)에 닿으면 그 앞에서 멈춤
-            float dist = GameSession.MoveSpeed * GameSession.RollSpeedMult * GameSession.RollSeconds;
+            StopSpin();
+            float dist = GameSession.RollDistance;      // v10: 거리 6m 고정
             int steps = Mathf.Max(1, Mathf.CeilToInt(dist / 0.25f));
             float stepLen = dist / steps;
             Vector2 c = _pos;
@@ -388,6 +409,10 @@ namespace Blockov.Game
             CancelBandage();
             LastFireTime = Time.time;
             _nextFireTime = Time.time + w.FireIntervalMs / 1000f;
+            GameSession.MilitiaStart = -100f; GameSession.MilitiaStartMs = -1; _view.MilitiaStart = -100f;      // v10: 쏘면 민병대 끝 (서버도 같은 규칙)
+            if (w.MagazineSize > 0 && GameSession.Ammo[GameSession.AmmoSlot] > 0) GameSession.Ammo[GameSession.AmmoSlot]--;
+            _view.MuzzleFlash();
+            GameHUD.CrosshairKick();
             _shotSeq++;
             var net = NetworkManager.Instance;
             uint viewTime = net.ViewTimeMs;
@@ -413,6 +438,7 @@ namespace Blockov.Game
             for (byte i = 0; i < w.Pellets; i++)
                 Projectile.Spawn(GameSession.MyPlayerId, _shotSeq, i, true, _pos, GameSession.PelletDir(dir, seed, i, w.SpreadDeg), w);
             SoundManager.Play(SoundManager.FireClip(w), 0.9f);
+            if (w.MagazineSize > 0 && GameSession.Ammo[GameSession.AmmoSlot] == 0) StartReload();     // 다 쓰면 자동 재장전
 
             // 특수 무기 내구도 (서버와 같은 규칙: 0이 되면 사라지고 권총으로)
             if (GameSession.Equipped == GameSession.SlotSpecial && w.Durability > 0)
@@ -433,9 +459,12 @@ namespace Blockov.Game
         ////////////////////////////////////////////////////////////////
         /// <summary>조준선 길이 (game-spec 4.3): 마우스와 무관하게 고정, 벽(Wall)에서 끊김</summary>
         public const float AimLineLength = 20f;
+        /// <summary>v10 (20.10): 기본 상태에서는 조준선 없음. 나중에 악세서리로 켤 예정</summary>
+        public static bool AimLineAccessory = false;
 
         void UpdateAimLine(bool hasGround, Vector3 ground, Vector2 aimDir)
         {
+            if (!AimLineAccessory) { ShowAimLine(false, default, default, 0); return; }
             if (GameSession.MyWeapon == null || !InputEnabled || aimDir.sqrMagnitude < 0.5f) { ShowAimLine(false, default, default, 0); return; }
             float len = AimLineLength;
             float t = ObstacleMap.RaycastBullet(_pos, _pos + aimDir * len);
@@ -460,6 +489,53 @@ namespace Blockov.Game
             t.position = new Vector3(mid.x, 0.06f, mid.y);
             t.rotation = Quaternion.LookRotation(new Vector3(dir.x, 0, dir.y), Vector3.up);
             t.localScale = new Vector3(width, 0.02f, b - a);
+        }
+
+        ////////////////////////////////////////////////////////////////
+        // v10 탄창 · 재장전 · 기관총 예열 (game-spec 20.2): 클라가 먼저 처리하고 서버는 같은 규칙으로 검증, 어긋나면 SC_AMMO
+        ////////////////////////////////////////////////////////////////
+        bool _spinning;
+        float _spinStart;
+        static int CurrentAmmo()
+        {
+            var w = GameSession.MyWeapon;
+            if (w == null) return 0;
+            return w.MagazineSize == 0 ? 1 : GameSession.Ammo[GameSession.AmmoSlot];
+        }
+        void UpdateReload(bool pressed)
+        {
+            var w = GameSession.MyWeapon;
+            if (GameSession.Reloading && Time.time >= GameSession.ReloadEnd)
+            {
+                GameSession.Reloading = false;
+                if (w != null) GameSession.Ammo[GameSession.AmmoSlot] = w.MagazineSize;
+            }
+            if (pressed && w != null && w.MagazineSize > 0 && GameSession.Ammo[GameSession.AmmoSlot] < w.MagazineSize) StartReload();
+        }
+        public void StartReload()
+        {
+            var w = GameSession.MyWeapon;
+            if (w == null || w.MagazineSize == 0 || GameSession.Reloading || IsDowned) return;
+            StopSpin();
+            GameSession.Reloading = true;
+            GameSession.ReloadStart = Time.time;
+            GameSession.ReloadEnd = Time.time + w.ReloadMs / 1000f;
+            NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_RELOAD).WriteByte(w.Id));
+            SoundManager.Play(SoundManager.Reload, 0.8f);
+        }
+        void StartSpin()
+        {
+            _spinning = true;
+            _spinStart = Time.time;
+            _view.SetSpinning(true);
+            NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_SPIN).WriteByte(1));
+        }
+        public void StopSpin()
+        {
+            if (!_spinning) return;
+            _spinning = false;
+            _view.SetSpinning(false);
+            if (NetworkManager.Instance != null) NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_SPIN).WriteByte(0));
         }
     }
 }

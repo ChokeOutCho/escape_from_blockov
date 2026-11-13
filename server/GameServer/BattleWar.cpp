@@ -94,6 +94,7 @@ void BattleContent::CompleteCapture(int r, uint32_t now)
 {
 	uint8_t attacker = m_progTeam[r];
 	if (!War::IsTeam(attacker)) return;
+	m_teamCaptures[attacker]++;
 	std::vector<uint32_t> ids = m_capParticipants[r];
 	for (uint32_t id : ids)
 	{
@@ -102,7 +103,9 @@ void BattleContent::CompleteCapture(int r, uint32_t now)
 		q->capturesDone++;
 		AddScore(q, m_cfg.scoreCaptureDone, now);
 	}
-	FlipRegion(r, attacker, now, "captured");
+	// v10 (20.4): 상대 소유 → 중립 → 내 소유, 단계마다 capture_base_ms
+	if (m_cfg.captureViaNeutral && War::IsTeam(m_terr.owner[r])) FlipRegion(r, War::NEUTRAL, now, "neutralized");
+	else FlipRegion(r, attacker, now, "captured");
 }
 
 ////////////////////////////////////////////////////////////////////////
@@ -167,7 +170,7 @@ void BattleContent::UpdateCapture(float dt, uint32_t now)
 			int n = std::clamp(a - d, -maxHold, maxHold);      // 실제 인원 차를 ±4로 자름
 			if (n != 0)
 			{
-				float rate = baseRate * (1.0f + m_cfg.captureExtraMult * (float)(std::abs(n) - 1));
+				float rate = baseRate * (1.0f + m_cfg.captureExtraMult * (float)(std::abs(n) - 1));   // v10 기본 설정은 배율 0 (20.4)
 				if (n > 0)
 				{
 					float delta = std::min(rate * dt, 100.0f - prog);
@@ -203,6 +206,7 @@ void BattleContent::UpdateCapture(float dt, uint32_t now)
 		m_progTeam[r] = pt;
 		if (prog >= 100.0f)
 		{
+			for (GamePlayer* q : inZone[pt]) if (q->capContrib < 0xFFFF) q->capContrib++;    // 점령 기여 (20.7)
 			CompleteCapture(r, now);
 			if (InWarResult()) return;
 		}
@@ -255,7 +259,7 @@ void BattleContent::UpdateWar(float dt, uint32_t now)
 		// 고립 영토 넘어감
 		for (int r = 0; r < War::REGIONS && !InWarResult(); r++)
 			if (m_isolateFlipAt[r] != 0 && TimeDiff(now, m_isolateFlipAt[r]) >= 0 && War::IsTeam(m_terr.owner[r]))
-				FlipRegion(r, War::Other(m_terr.owner[r]), now, "isolated");
+				FlipRegion(r, m_cfg.captureViaNeutral ? War::NEUTRAL : War::Other(m_terr.owner[r]), now, "isolated");      // v10: 고립되면 중립 (20.4)
 	}
 	if (m_terrDirty)
 	{
@@ -309,9 +313,83 @@ void BattleContent::CheckVictory(uint32_t now)
 	{
 		GamePlayer* q = kv.second;
 		if (q->isDummy || q->disconnecting) continue;
-		GameLog("[room %d] war %u stat player %u team %s score %u kills %u contrib %.0f captures %u result %s", m_roomNo, m_warId,
-			q->playerId, TeamName(q->team), q->score, q->kills, q->contribTotal, q->capturesDone, q->team == w ? "win" : "lose");
+		GameLog("[room %d] war %u stat player %u team %s score %u kills %u contrib %.0f captures %u damage %u result %s", m_roomNo, m_warId,
+			q->playerId, TeamName(q->team), q->score, q->kills, q->contribTotal, q->capturesDone, q->damageDealt, q->team == w ? "win" : "lose");
 	}
+	SendWarStats();
+}
+
+// v10 결과창 통계 (20.7): 진영별 킬·점령 수, 진영별 피해량 상위 5명, 내 기록. 플레이어마다 따로 보낸다
+void BattleContent::SendWarStats()
+{
+	std::vector<GamePlayer*> t[2];
+	uint32_t kills[2] = { 0, 0 };
+	for (auto& kv : m_players)
+	{
+		GamePlayer* q = kv.second;
+		if (q->disconnecting || q->team > War::TEAM_R) continue;
+		kills[q->team] += q->kills;
+		t[q->team].push_back(q);
+	}
+	for (int k = 0; k < 2; k++)
+	{
+		std::sort(t[k].begin(), t[k].end(), [](const GamePlayer* a, const GamePlayer* b) {
+			return a->damageDealt != b->damageDealt ? a->damageDealt > b->damageDealt : a->playerId < b->playerId; });
+		if (t[k].size() > (size_t)WAR_STATS_TOP) t[k].resize(WAR_STATS_TOP);
+	}
+	for (auto& kv : m_players)
+	{
+		GamePlayer* q = kv.second;
+		if (q->disconnecting) continue;
+		Packet* pkt = Packet::NetAlloc();
+		W16(pkt, PT_SC_WAR_STATS);
+		W32(pkt, kills[0]); W32(pkt, kills[1]);
+		W32(pkt, m_teamCaptures[0]); W32(pkt, m_teamCaptures[1]);
+		W8(pkt, (uint8_t)t[0].size()); W8(pkt, (uint8_t)t[1].size());
+		for (int k = 0; k < 2; k++)
+			for (GamePlayer* e : t[k])
+			{
+				WName(pkt, e->name, NAME_LEN);
+				W16(pkt, (uint16_t)std::min<uint32_t>(e->kills, 0xFFFF));
+				W16(pkt, e->capContrib);
+				W32(pkt, e->damageDealt);
+			}
+		W16(pkt, (uint16_t)std::min<uint32_t>(q->kills, 0xFFFF));
+		W16(pkt, q->capContrib);
+		W32(pkt, q->damageDealt);
+		SendTo(q, pkt);
+	}
+}
+
+// v10 (20.4, 20.5): 영역 회복 + 민병대. 살아 있는 플레이어마다 매 틱
+void BattleContent::UpdateZoneEffects(GamePlayer* p, uint32_t now)
+{
+	int r = MapConst::RegionOfPos(p->x, p->z);
+	if (r < 0 || r >= War::REGIONS) return;
+	bool inBase = War::RegionX(r) == War::BaseColumn(p->team);
+	if (inBase && !p->inBaseCol) SetMilitia(p, now ? now : 1);       // 본진 열에 들어갈 때마다 다시 걸림
+	p->inBaseCol = inBase;
+	if (p->militiaStart && (TimeDiff(now, p->militiaStart) >= m_cfg.militiaMs || m_terr.owner[r] != p->team))
+		SetMilitia(p, 0);                                             // 시간 끝 또는 우리 영토 밖
+
+	bool zone = inBase;
+	if (!zone && m_terr.owner[r] == p->team)
+	{
+		const ObstacleMap::WarPoint* f = m_obstacles.FlagOfRegion(r);
+		float range = std::max(0.5f, m_cfg.captureRange);
+		if (f) zone = (p->x - f->x) * (p->x - f->x) + (p->z - f->z) * (p->z - f->z) <= range * range;
+	}
+	if (zone && p->hp < p->maxHp && m_cfg.zoneHealPerSec > 0)
+	{
+		if (p->nextHealAt == 0) p->nextHealAt = now + 1000;
+		else if (TimeDiff(now, p->nextHealAt) >= 0)
+		{
+			p->hp = (uint16_t)std::min<int>(p->maxHp, p->hp + m_cfg.zoneHealPerSec);
+			p->nextHealAt = now + 1000;
+			SendHp(p);
+		}
+	}
+	else p->nextHealAt = 0;
 }
 
 void BattleContent::EndWarResult(uint32_t now)
@@ -358,11 +436,15 @@ void BattleContent::EndWarResult(uint32_t now)
 		}
 	}
 	// 4) 점수 0, 전원 본진 부활
+	m_partyBaseSpawn.clear();       // 파티는 새 본진 거점에 함께 (20.6)
+	m_teamCaptures[0] = m_teamCaptures[1] = 0;
 	for (auto& kv : m_players)
 	{
 		GamePlayer* q = kv.second;
 		q->score = 0;
 		q->kills = 0;
+		q->damageDealt = 0;
+		q->capContrib = 0;
 		q->contribAccum = q->contribTotal = 0;
 		q->capturesDone = 0;
 		q->scoreReachedTick = now;
@@ -548,6 +630,18 @@ void BattleContent::ChooseSpawnFor(GamePlayer* p, uint32_t now, bool forceBase, 
 	if (!forceBase && p->spawnPointId != SPAWN_POINT_BASE && SpawnPointUsable(p->spawnPointId, p->team, now)) id = p->spawnPointId;
 	// 테스트 모드: 본진 대신 테스트 섹터 (고른 거점이 사용 가능하면 그 거점)
 	if (m_cfg.testMode && id < 0) { ChooseTestSpawn(outX, outZ); return; }
+	// v10 (20.6): 파티는 같은 본진 거점에 모여서 (입장·본진 부활·초기화)
+	uint32_t pid = p->partyId ? p->partyId : p->pendingPartyId;
+	bool partySpawn = false;
+	if (id < 0 && pid)
+	{
+		auto it = m_partyBaseSpawn.find(pid);
+		const auto& sps = m_obstacles.SpawnPoints();
+		if (it != m_partyBaseSpawn.end() && it->second >= 0 && it->second < (int)sps.size() &&
+			War::RegionX(sps[it->second].region) == War::BaseColumn(p->team)) id = it->second;
+		if (id < 0) { id = PickBaseSpawn(p->team); if (id >= 0) m_partyBaseSpawn[pid] = id; }
+		partySpawn = id >= 0;
+	}
 	if (id < 0) id = PickBaseSpawn(p->team);
 	float cx, cz;
 	if (id >= 0)
@@ -562,7 +656,7 @@ void BattleContent::ChooseSpawnFor(GamePlayer* p, uint32_t now, bool forceBase, 
 		cx = MapConst::RegionCenterX(r);
 		cz = MapConst::RegionCenterZ(r);
 	}
-	float rad = std::max(0.0f, m_cfg.spawnRadius);
+	float rad = std::max(0.0f, partySpawn ? std::min(m_cfg.spawnRadius, m_cfg.partySpawnRadius) : m_cfg.spawnRadius);
 	std::uniform_real_distribution<float> ang(0, 2 * PI_F), u(0.0f, 1.0f);
 	float a = ang(m_rng), d = sqrtf(u(m_rng)) * rad;
 	outX = ClampF(cx + cosf(a) * d, MapConst::MinPos, MapConst::MaxPosX);
@@ -580,6 +674,11 @@ void BattleContent::ResetForRespawn(GamePlayer* p, uint32_t now)
 	p->equipped = SLOT_PISTOL;
 	p->specialWeaponId = 0;
 	p->specialDurability = 0;
+	RefillAmmo(p);
+	p->spinning = false;
+	p->militiaStart = 0;
+	p->inBaseCol = false;
+	p->nextHealAt = 0;
 	p->bandages = (uint8_t)std::clamp(m_cfg.startBandages, 0, std::max(0, m_cfg.maxBandages));
 	p->rolling = p->rollCheckPending = false;
 	p->rollUntil = now;

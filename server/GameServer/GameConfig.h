@@ -94,6 +94,14 @@ struct GameConfig
 	int partyInviteMs = 10000;
 	int partyPosIntervalMs = 1000;
 	int captureStateIntervalMs = 250;
+	// v10 (game-spec 20장)
+	float rollDistance = 0.0f;        // 구르기 거리 (이동속도와 무관). 0 = 이전 규칙(이동속도 × roll_speed_mult)
+	bool captureViaNeutral = false;   // 점령: 상대 소유 → 중립 → 내 소유 (고립도 중립으로). false = 이전 규칙
+	int militiaMs = 10000;            // 민병대: 본진 열에 들어가면 +militia_bonus에서 0으로 줄어듦
+	float militiaBonus = 2.0f;        // +200%
+	int zoneHealPerSec = 2;           // 우리 깃발 점령 원·본진 열 안에서 초당 회복
+	float rackRange = 12.0f;          // 본진 진열대(본진 부활 거점)에서 무기를 가져갈 수 있는 거리
+	float partySpawnRadius = 3.0f;    // 파티원은 같은 거점에 이 반경으로 모여서 스폰
 
 	// 테스트 모드: 모든 플레이어를 한 섹터(test_spawn_sector_x/y, 기본 0,0)에 스폰
 	bool testMode = false;
@@ -221,6 +229,13 @@ private:
 		else if (k == "party_invite_ms") partyInviteMs = n;
 		else if (k == "party_pos_interval_ms") partyPosIntervalMs = n;
 		else if (k == "capture_state_interval_ms") captureStateIntervalMs = n;
+		else if (k == "roll_distance") rollDistance = fl;
+		else if (k == "capture_via_neutral") captureViaNeutral = ToBool(v);
+		else if (k == "militia_ms") militiaMs = n;
+		else if (k == "militia_bonus") militiaBonus = fl;
+		else if (k == "zone_heal_per_sec") zoneHealPerSec = n;
+		else if (k == "rack_range") rackRange = fl;
+		else if (k == "party_spawn_radius") partySpawnRadius = fl;
 		else if (k == "test_mode") testMode = ToBool(v);
 		else if (k == "test_spawn_sector_x") testSpawnSectorX = n;
 		else if (k == "test_spawn_sector_y") testSpawnSectorY = n;

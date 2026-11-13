@@ -55,6 +55,8 @@ struct WeaponInfo
 	uint8_t pellets = 1;
 	uint16_t durability = 0;
 	uint8_t slot = 2;
+	uint16_t magazine = 0, reloadMs = 0, spinUpMs = 0;     // v10 탄창·재장전·예열
+	float moveMult = 1.0f;                                  // v10 들고 있을 때 이동속도 배율
 };
 
 struct AirdropInfo
@@ -110,6 +112,10 @@ public:
 	NetState Net() const { return net; }
 	GameState Game() const { return game; }
 	float Weakness() const { return m_weak; }
+	// v10 난이도 (20.14): 0 낮음(weakness_max) 1 보통(가운데) 2 높음(weakness_min), -1 = 무작위(fill 아님)
+	int Level() const { return m_level; }
+	void SetLevel(int lv);
+	int m_level = -1;
 
 public:
 	int index = 0;
@@ -166,7 +172,16 @@ private:
 	void StopReviving();
 	void UpdateStamina(uint32_t now, float dt);
 	bool CanSprint() const { return !m_exhausted && m_stamina > 0.0f; }
-	float SprintSpeed() const { return m_moveSpeed * (CanSprint() ? m_sprintMul : 1.0f); }
+	float Speed() const { return m_moveSpeed * m_weapon.moveMult; }      // v10 무기 이동속도 배율
+	float SprintSpeed() const { return Speed() * (CanSprint() ? m_sprintMul : 1.0f); }
+	// v10 (game-spec 20장)
+	int AmmoSlot() const { return (m_equipped == 1 && m_specialId != 0) ? 0 : 1; }
+	void RefillAmmo();
+	bool AmmoReady(uint32_t now);
+	void StartReload(uint32_t now);
+	void SetSpin(bool on, uint32_t now);
+	void RackTick(uint32_t now);
+	void UpdateFacing(uint32_t now, float dt);
 	const char* StateName(GameState g) const;
 	uint32_t ServerNow(uint32_t now) const { return now + (uint32_t)m_clockOffset; }
 	float Rand01() { return std::uniform_real_distribution<float>(0.0f, 1.0f)(m_rng); }
@@ -277,6 +292,18 @@ private:
 	uint32_t m_leaderPosAt = 0;
 	bool m_quitOnDeath = false;         // 사망하면 접속을 끊는다 (2%)
 	uint32_t m_nameSalt = 0;            // 다시 들어올 때 다른 이름
+
+	// v10 탄창·예열·진열대·시야·회전 (game-spec 20장)
+	uint16_t m_ammo[2] = { 0, 0 };
+	bool m_reloading = false;
+	uint32_t m_reloadUntil = 0;
+	bool m_spinning = false;
+	uint32_t m_spinStart = 0;
+	uint32_t m_rackAt = 0;              // 이 시각에 본진 진열대에서 특수 무기 가져가기 (0 = 없음)
+	float m_wantAim = 0, m_aimVel = 0;  // 바라볼 방향(도), 회전 속도(도/초): m_aim은 보간된 실제 방향
+	float m_hitLookAim = 0;
+	uint32_t m_hitLookUntil = 0;        // 대상 없이 맞으면 공격 방향을 돌아본다
+	bool m_followBack = false;          // 파티장에게서 너무 멀어져 돌아가는 중
 
 	std::mt19937 m_rng;
 };

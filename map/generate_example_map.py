@@ -2,7 +2,7 @@
 #   검정 = 벽(이동·총알 차단), 회색 = 낮은 엄폐물(이동만 차단), 흰색 = 빈 곳
 #   빨강 계열 = 파괴 가능한 엄폐물 (R 150~255, G·B 40 → 체력 10~100, game-spec 3.3)
 #   파랑 = 진영전 깃발 (본진을 뺀 25구역마다 1개), 초록 = 부활 거점 (본진 열마다 3개 + 그 밖 약 3구역에 1개, game-spec 18.7)
-#   구역 7열 x 5행(150m). 깃발 주변 반지름 9m는 비워 점령 영역(6m)이 잘 보이게 한다.
+#   구역 7열 x 5행(150m). 깃발은 구역 중심에서 20m(섹터의 2/5) 안 무작위, 주변 반지름 9m는 비운다 (점령 영역은 20m).
 #   막다른 주머니(지름 1m 캐릭터가 바깥과 오갈 수 없는 빈 곳)는 낮은 엄폐물로 메운다 → 더미가 갇히지 않게.
 # 사용: python generate_example_map.py [out=obstacles.bmp] [seed=20260930] [destructibles=1050]
 import sys, os, random, struct
@@ -149,6 +149,7 @@ while placed < crates_target and tries < crates_target * 100:
 #  부활 거점은 중심에서 자기 본진 쪽 30m(가운데 중립 열은 중심). 주변 5x5 칸이 모두 빈 곳인 가장 가까운 칸에 찍는다
 REGION = 150
 FLAG_CLEAR = 9
+FLAG_RANDOM_R = SECTOR * 2 // 5     # 20m
 marks = {}          # (x, z) -> 'flag' | 'spawn'
 def clear_circle(cx, cz, r):
     zz, xx = np.ogrid[0:NZ, 0:NX]
@@ -172,8 +173,11 @@ for cy in range(RY):
         ccx, ccz = cx * REGION + REGION // 2, cy * REGION + REGION // 2
         base = cx in (0, RX - 1)
         if not base:
-            clear_circle(ccx, ccz, FLAG_CLEAR)
-            marks[(ccx, ccz)] = 'flag'; flags += 1
+            # v10 (game-spec 20.11): 깃발은 구역 중심에서 반지름 섹터의 2/5(20m) 원 안 무작위 위치
+            ang = rng.uniform(0, 2 * np.pi); rad = FLAG_RANDOM_R * np.sqrt(rng.random())
+            fx, fz = int(round(ccx + np.cos(ang) * rad)), int(round(ccz + np.sin(ang) * rad))
+            clear_circle(fx, fz, FLAG_CLEAR)
+            marks[(fx, fz)] = 'flag'; flags += 1
         # 부활 거점: 본진 cy 0·2·4, 그 밖은 (cx + 2*cy) % 3 == 0 인 구역
         if (base and cy in (0, 2, 4)) or (not base and (cx + 2 * cy) % 3 == 0):
             toward = 0 if base or cx == mid else (-30 if cx < mid else 30)

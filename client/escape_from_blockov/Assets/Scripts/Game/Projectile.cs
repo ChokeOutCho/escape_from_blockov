@@ -27,12 +27,12 @@ namespace Blockov.Game
         public static Projectile Spawn(uint shooterId, uint shotSeq, byte pellet, bool isLocal,
                                        Vector2 origin, Vector2 dir, WeaponDef w)
         {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            // v10 (20.10): 구체 대신 짧고 약간 두꺼운 궤적 (진행 방향으로 늘린 상자, 꼬리가 탄 위치를 따라온다)
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             Destroy(go.GetComponent<Collider>());
             RuntimeMaterials.Apply(go);
             go.name = $"Projectile_{shooterId}_{shotSeq}_{pellet}";
-            float visual = Mathf.Max(0.35f, w.ProjectileRadius * 2f);
-            go.transform.localScale = Vector3.one * visual;
+            go.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             var p = go.AddComponent<Projectile>();
             p.ShooterId = shooterId;
             p.ShotSeq = shotSeq;
@@ -46,15 +46,32 @@ namespace Blockov.Game
             p._hitsLeft = 1 + w.Pierce;
 
             var mpb = new MaterialPropertyBlock();
-            var c = isLocal ? new Color(1f, 0.92f, 0.3f) : new Color(1f, 0.55f, 0.2f);
+            var c = isLocal ? new Color(1f, 0.92f, 0.45f) : new Color(1f, 0.7f, 0.35f);
             mpb.SetColor(BaseColorId, c);
             mpb.SetColor(ColorId, c);
-            go.GetComponent<Renderer>().SetPropertyBlock(mpb);
+            mpb.SetColor("_EmissionColor", c * 2f);
+            p._renderer = go.GetComponent<Renderer>();
+            p._renderer.SetPropertyBlock(mpb);
+            p._width = Mathf.Clamp(w.ProjectileRadius * 0.6f, 0.1f, 0.18f);
+            p._origin = origin;
             p.Place();
             return p;
         }
 
-        void Place() => transform.position = new Vector3(_pos.x, 1.2f, _pos.y);
+        const float TracerLength = 1.6f;
+        Renderer _renderer;
+        float _width = 0.12f;
+        Vector2 _origin;
+        void Place()
+        {
+            float len = Mathf.Clamp(_traveled + 0.3f, 0.3f, TracerLength);
+            var tail = _pos - _dir * len;
+            var mid = (_pos + tail) * 0.5f;
+            transform.position = new Vector3(mid.x, 1.3f, mid.y);
+            transform.rotation = Quaternion.LookRotation(new Vector3(_dir.x, 0, _dir.y), Vector3.up);
+            transform.localScale = new Vector3(_width, _width * 0.8f, len);
+            if (_renderer != null && !IsLocal) _renderer.enabled = FogOfWar.Visible(_pos);     // 시야 밖 탄은 숨김
+        }
 
         void Update()
         {
@@ -98,7 +115,50 @@ namespace Blockov.Game
             Place();
             if (hitWall && cover >= 0 && IsLocal && GameController.Instance != null)
                 GameController.Instance.OnLocalCoverHit(this, cover, to);
+            if (hitWall && (IsLocal || FogOfWar.Visible(to))) ImpactSpark.Spawn(new Vector3(to.x, 1.3f, to.y), -_dir);   // v10 벽 피격 이펙트
             if (hitWall || _traveled >= _range - 1e-3f) Destroy(gameObject);
+        }
+    }
+
+    /// <summary>v10 탄이 벽·엄폐물에 막힐 때 튀는 불꽃 (작은 상자 6개, 0.3초)</summary>
+    public sealed class ImpactSpark : MonoBehaviour
+    {
+        Vector3 _vel;
+        float _born;
+        static int s_frame, s_count;
+
+        public static void Spawn(Vector3 pos, Vector2 back)
+        {
+            if (s_frame != Time.frameCount) { s_frame = Time.frameCount; s_count = 0; }
+            if (++s_count > 6) return;      // 산탄이 한꺼번에 막혀도 프레임당 6번까지
+            var mpb = new MaterialPropertyBlock();
+            var c = new Color(1f, 0.8f, 0.4f);
+            mpb.SetColor("_BaseColor", c); mpb.SetColor("_Color", c); mpb.SetColor("_EmissionColor", c * 2.5f);
+            for (int i = 0; i < 6; i++)
+            {
+                var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Destroy(go.GetComponent<Collider>());
+                RuntimeMaterials.Apply(go);
+                var r = go.GetComponent<Renderer>();
+                r.SetPropertyBlock(mpb);
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                go.transform.position = pos;
+                go.transform.localScale = Vector3.one * Random.Range(0.06f, 0.11f);
+                var s = go.AddComponent<ImpactSpark>();
+                var spread = Random.insideUnitCircle * 0.9f;
+                var d = (back + spread).normalized;
+                s._vel = new Vector3(d.x, Random.Range(0.3f, 1.2f), d.y) * Random.Range(3f, 7f);
+                s._born = Time.time;
+            }
+        }
+
+        void Update()
+        {
+            float age = Time.time - _born;
+            if (age > 0.3f) { Destroy(gameObject); return; }
+            _vel += Vector3.down * 18f * Time.deltaTime;
+            transform.position += _vel * Time.deltaTime;
+            transform.localScale *= 1f - 2.5f * Time.deltaTime;
         }
     }
 }

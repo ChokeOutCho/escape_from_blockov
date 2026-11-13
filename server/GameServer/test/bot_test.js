@@ -85,7 +85,7 @@ class Bot {
     }
     return null;
   }
-  async enter(name, team = nextTeam()) { this.team = team; this.send(new W(T.CS_ENTER_GAME).u32(9).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0)); this.me = await this.wait(T.SC_ENTER_GAME); return this.me; }
+  async enter(name, team = nextTeam()) { this.team = team; this.send(new W(T.CS_ENTER_GAME).u32(10).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0)); this.me = await this.wait(T.SC_ENTER_GAME); return this.me; }
   now() { return Date.now() - this.t0; }
 }
 
@@ -98,7 +98,7 @@ class Bot {
   check(ea && ea.hp === 100 && Math.abs(ea.speed - 12) < 1e-4 && ea.weapon === 1, 'HP/속도/무기 초기값');
   check(ea && ea.len === 66 && Math.abs(ea.sprint - 1.2) < 1e-4, `SC_ENTER_GAME 66B(v8), 달리기 배율 ${ea && ea.sprint}`);
   const wd = await a.wait(T.SC_WEAPON_DEFS);
-  check(wd && wd.count === 3 && wd.len === 3 + 36 * 3 && wd.first.damage === 20 && Math.abs(wd.first.range - 32) < 1e-4 && Math.abs(wd.first.speed - 100) < 1e-4, `SC_WEAPON_DEFS v6 (3종, 36B 항목, 권총 사거리 32·탄속 100) len ${wd && wd.len}`);
+  check(wd && wd.count === 3 && wd.len === 3 + 42 * 3 && wd.first.damage === 20 && Math.abs(wd.first.range - 32) < 1e-4 && Math.abs(wd.first.speed - 100) < 1e-4, `SC_WEAPON_DEFS v6 (3종, 42B 항목, 권총 사거리 32·탄속 100) len ${wd && wd.len}`);
   const pc1 = await a.wait(T.SC_PLAYER_COUNT);
   check(pc1 && pc1.total === 1, `입장 시 SC_PLAYER_COUNT 수신 → ${pc1 && pc1.total}`);
   const rk0 = await a.wait(T.SC_RANK);

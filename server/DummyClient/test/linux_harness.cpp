@@ -176,6 +176,7 @@ int main(int argc, char** argv)
 				(long long)g_stats.captureHolds, (long long)g_stats.respawns, (long long)g_stats.kills, (long long)g_stats.shots,
 				(long long)g_stats.hitsConfirmed, (long long)g_stats.corrections, (long long)g_stats.kicks[2], (long long)g_stats.kicks[3],
 				(long long)g_stats.teamLocked, (long long)g_stats.fillReleased);
+			printf("      v10: rack %lld ammoCorr %lld\n", (long long)g_stats.rackTakes.load(), (long long)g_stats.ammoCorrections.load());
 			printf("      v9: party %d bots %d | downs %lld claims %lld starts %lld revives %lld quits %lld botsAdded %lld\n", g_fillParty, g_botCount,
 				(long long)g_stats.downs, (long long)g_stats.reviveClaims, (long long)g_stats.reviveStarts, (long long)g_stats.revives, (long long)g_stats.quits, (long long)g_stats.botsAdded);
 #ifdef HARNESS_DEBUG

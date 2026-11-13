@@ -63,7 +63,9 @@ struct DummyConfig
 	int fillMax = 185;                  // fill 모드 더미 최대 수 (로비 봇 추가 더미는 별개)
 	float quitOnDeathChance = 0.02f;    // 사망할 때 접속을 끊을 확률 → reconnect_delay_ms 뒤 다른 이름으로 다시 채움
 	float partyRatio = 0.6f;            // 더미 중 파티(더미끼리 2~4명)를 이루는 비율
-	float followRange = 15.0f;          // 파티원 더미는 파티장 이 거리 안을 따라다닌다
+	float followRange = 60.0f;          // 파티원 더미는 파티장 이 거리 안에서 자유롭게 움직인다 (v10)
+	float rollDistance = 6.0f;          // v10 서버 roll_distance (0 = 이동속도 × roll_speed_mult)
+	float viewConeDeg = 160.0f;         // v10 더미 시야: 바라보는 방향 앞 이 각도 + engage_range
 	float reviveSearchRange = 40.0f;    // 빈사 아군을 구하러 가는 거리
 	// 서버와 같은 스태미나 (서버 stamina_*)
 	float staminaMax = 100.0f, staminaSprintPerSec = 20.0f, staminaRoll = 30.0f, staminaRegenPerSec = 25.0f, staminaResume = 20.0f;
@@ -158,6 +160,8 @@ private:
 		else if (k == "quit_on_death_chance") quitOnDeathChance = fl;
 		else if (k == "party_ratio") partyRatio = fl;
 		else if (k == "follow_range") followRange = fl;
+		else if (k == "roll_distance") rollDistance = fl;
+		else if (k == "view_cone_deg") viewConeDeg = fl;
 		else if (k == "revive_search_range") reviveSearchRange = fl;
 		else if (k == "stamina_max") staminaMax = fl;
 		else if (k == "stamina_sprint_per_sec") staminaSprintPerSec = fl;

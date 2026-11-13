@@ -125,6 +125,12 @@ void BattleContent::OnEnter(unsigned long long sessionHandle, void* completionKe
 	p->equipped = SLOT_PISTOL;
 	p->specialWeaponId = 0;
 	p->specialDurability = 0;
+	RefillAmmo(p);
+	p->spinning = false;
+	p->militiaStart = 0;
+	p->inBaseCol = false;
+	p->damageDealt = 0;
+	p->capContrib = 0;
 	p->bandages = (uint8_t)std::clamp(m_cfg.startBandages, 0, std::max(0, m_cfg.maxBandages));
 	p->rolling = p->rollCheckPending = false;
 	p->rollUntil = now;
@@ -218,7 +224,8 @@ void BattleContent::SendEnterSequence(GamePlayer* p)
 			W8(w, d.id); W16(w, d.damage); WF(w, d.range); WF(w, d.projectileSpeed);
 			W16(w, d.fireIntervalMs); WF(w, d.projectileRadius); W16(w, d.magazineSize);
 			W16(w, d.reloadMs); WF(w, d.spreadDeg); W8(w, d.pellets); W8(w, d.pierce);
-			WF(w, d.jitterDeg); W16(w, d.durability); W8(w, d.slot); W8(w, 0); W8(w, 0);   // v6 (36B)
+			WF(w, d.jitterDeg); W16(w, d.durability); W8(w, d.slot); W8(w, 0); W8(w, 0);   // v6 (36B, v10 무기표는 내구도 0)
+			WF(w, d.moveMult); W16(w, d.spinUpMs);                               // v10 (42B)
 		}
 		SendTo(p, w);
 	}
@@ -395,6 +402,9 @@ void BattleContent::OnRecv(unsigned long long sessionHandle, char* payload, int 
 		HandleRevive(p, target, r.U8(), now);
 		break;
 	}
+	case PT_CS_RELOAD: HandleReload(p, r.U8(), now); break;
+	case PT_CS_SPIN: HandleSpin(p, r.U8(), now); break;
+	case PT_CS_TAKE_RACK: HandleTakeRack(p, r.U8(), now); break;
 	case PT_CS_HIT_REPORT:
 	{
 		if (payloadLen < LEN_CS_HIT_REPORT_HEAD) { Kick(p, KICK_INVALID_PACKET, now); return; }
@@ -434,6 +444,9 @@ int BattleContent::ExpectedLen(uint16_t type)
 	case PT_CS_PARTY_LEAVE: return LEN_CS_PARTY_LEAVE;
 	case PT_CS_PARTY_KICK: return LEN_CS_PARTY_KICK;
 	case PT_CS_REVIVE: return LEN_CS_REVIVE;
+	case PT_CS_RELOAD: return LEN_CS_RELOAD;
+	case PT_CS_SPIN: return LEN_CS_SPIN;
+	case PT_CS_TAKE_RACK: return LEN_CS_TAKE_RACK;
 	default: return -2;
 	}
 }
@@ -457,7 +470,7 @@ void BattleContent::HandleMove(GamePlayer* p, PayloadReader& r, uint32_t now)
 		if (Finite(px) && Finite(pz))
 		{
 			float ex = px - p->x, ez = pz - p->z;
-			float allow = 1.0f + m_cfg.moveSpeed * m_cfg.sprintMultiplier * (float)std::max(0, TimeDiff(now, p->rollUntil)) / 1000.0f;
+			float allow = 1.0f + m_cfg.moveSpeed * (1.0f + m_cfg.militiaBonus) * (float)std::max(0, TimeDiff(now, p->rollUntil)) / 1000.0f;
 			if (ex * ex + ez * ez > allow * allow)
 			{
 				Packet* pkt = Packet::NetAlloc();
@@ -481,9 +494,11 @@ void BattleContent::HandleMove(GamePlayer* p, PayloadReader& r, uint32_t now)
 		clamped = (tx != px || tz != pz);
 
 		float speed = sqrtf(vx * vx + vz * vz);
-		float maxSpeed = p->IsDowned() ? m_cfg.downedSpeed : m_cfg.moveSpeed * m_cfg.sprintMultiplier;
-		if (speed > maxSpeed * 1.1f) viol = VIOL_MOVE_SPEED;   // 달리기 포함, 빈사는 기어가기 속도
-		p->sprinting = !p->IsDowned() && speed > m_cfg.moveSpeed * 1.05f;     // 스태미나 (19.17-3)
+		// v10: 달리기 없음. 무기 이동속도 배율 × 민병대 (20.3, 20.5), 빈사는 기어가기 속도
+		float mult = p->IsDowned() ? 1.0f : AllowedSpeedMult(p, now);
+		float maxSpeed = p->IsDowned() ? m_cfg.downedSpeed : m_cfg.moveSpeed * m_cfg.sprintMultiplier * mult;
+		if (speed > maxSpeed * 1.1f) { viol = VIOL_MOVE_SPEED; p->lastViolValue = speed; p->lastViolLimit = maxSpeed * 1.1f; }
+		p->sprinting = !p->IsDowned() && speed > m_cfg.moveSpeed * mult * 1.05f;     // sprint_multiplier 1이면 달리기 없음
 	}
 	// 엄폐물: 이동 경로(중심선)와 도착 위치(원)가 막힌 셀과 겹치면 거부
 	if (!viol && (m_obstacles.SegmentBlocked(p->x, p->z, tx, tz, false, m_coverDestroyed.data()) ||
@@ -493,7 +508,7 @@ void BattleContent::HandleMove(GamePlayer* p, PayloadReader& r, uint32_t now)
 	{
 		float dx = tx - p->x, dz = tz - p->z;
 		float d = sqrtf(dx * dx + dz * dz);
-		if (d > p->moveBudget + 0.5f) viol = VIOL_MOVE_BUDGET;
+		if (d > p->moveBudget + 0.5f) { viol = VIOL_MOVE_BUDGET; p->lastViolValue = d; p->lastViolLimit = p->moveBudget + 0.5f; }
 		else p->moveBudget = std::max(0.0f, p->moveBudget - d);
 	}
 
@@ -576,6 +591,20 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 		CountCheat(p, now, viol);
 		return;
 	}
+	// v10 탄창·예열 (20.2): 탄 없음·재장전 중·예열 덜 됨이면 위반으로 세지 않고 버리고 SC_AMMO로 보정
+	{
+		int si = p->equipped == SLOT_SPECIAL ? 0 : 1;
+		FinishReloadIfDone(p, now);
+		bool spinOk = w->spinUpMs == 0 || (p->spinning && TimeDiff(now, p->spinStart) >= (int)w->spinUpMs - 150);
+		if ((w->magazineSize > 0 && (p->reloading || p->ammo[si] == 0)) || !spinOk)
+		{
+			p->lastShotSeq = shotSeq;
+			p->ignoredHits++;
+			SendAmmo(p, p->equipped);
+			return;
+		}
+		if (w->magazineSize > 0) p->ammo[si]--;
+	}
 
 	if (rewind > m_cfg.maxRewindMs) viewTime = now - (uint32_t)m_cfg.maxRewindMs;
 	if (rewind < 0) viewTime = now;
@@ -585,7 +614,9 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 	CancelBandage(p);
 	ReleaseCapture(p);
 
-	// 특수 무기 내구도 (5.4): 0이 되면 사라지고 권총으로 전환
+	// 사격하면 민병대 끝 (20.5)
+	if (p->militiaStart) SetMilitia(p, 0);
+	// 특수 무기 내구도 (5.4, v10 무기표는 0 = 쓰지 않음): 0이 되면 사라지고 권총으로 전환
 	if (p->equipped == SLOT_SPECIAL && w->durability > 0)
 	{
 		if (p->specialDurability > 0) p->specialDurability--;
@@ -869,8 +900,11 @@ void BattleContent::ApplyDamage(GamePlayer* shooter, GamePlayer* victim, uint32_
 	if (victim->IsDowned()) victim->downedHp = std::max(0.0f, victim->downedHp - (float)damage);
 	else
 	{
-		victim->hp = (victim->hp > damage) ? (uint16_t)(victim->hp - damage) : 0;
+		uint16_t dealt = std::min(victim->hp, damage);
+		if (shooter && shooter->team != victim->team) shooter->damageDealt += dealt;     // 전쟁 통계 (20.7, 빈사 체력 제외)
+		victim->hp = (uint16_t)(victim->hp - dealt);
 		victim->lastCombatMs = now;
+		if (victim->militiaStart) SetMilitia(victim, 0);     // 피격되면 민병대 끝 (20.5)
 	}
 	if (shooter) shooter->lastCombatMs = now;
 
@@ -903,6 +937,9 @@ void BattleContent::Down(GamePlayer* victim, GamePlayer* attacker, uint32_t now)
 	victim->respawnAt = now + (uint32_t)std::max(0, m_cfg.respawnMs);
 	CancelBandage(victim);
 	CancelRevivingBy(victim, now);
+	CancelReload(victim);
+	StopSpin(victim);
+	if (victim->militiaStart) SetMilitia(victim, 0);
 	victim->openContainerId = 0;
 	victim->rolling = false;
 	victim->sprinting = false;
@@ -1091,9 +1128,10 @@ void BattleContent::LogKickDetail(GamePlayer* p, uint8_t reason)
 	for (int k = 1; k < VIOL_KIND_COUNT && n < (int)sizeof(counts) - 40; k++)
 		if (p->violationCounts[k])
 			n += snprintf(counts + n, sizeof(counts) - n, "%s%s=%u", n ? " " : "", ViolationName((uint8_t)k), (unsigned)p->violationCounts[k]);
-	GameLog("[room %d] kick player %u %s: move %d/%ds last %s, cheat %d/%ds last %s | %s | ignored-hit %u, in-game %ums",
+	GameLog("[room %d] kick player %u %s: move %d/%ds last %s (%.2f > %.2f, speed x%.2f militia %d weapon %u), cheat %d/%ds last %s | %s | ignored-hit %u, in-game %ums",
 		m_roomNo, p->playerId, reason < 5 ? kickNames[reason] : "?",
 		p->moveViolations.count, MOVE_VIOLATION_WINDOW_MS / 1000, ViolationName(p->lastMoveViolation),
+		p->lastViolValue, p->lastViolLimit, p->lastSpeedMult, p->militiaStart ? 1 : 0, (unsigned)p->weaponId,
 		p->cheatViolations.count, CHEAT_WINDOW_MS / 1000, ViolationName(p->lastCheatViolation),
 		n ? counts : "no violations", p->ignoredHits, (unsigned)TimeDiff(GetServerTimeMs(), p->enterTime));
 }
@@ -1211,7 +1249,7 @@ void BattleContent::OnUpdate(float deltaTime)
 					continue;
 				}
 			}
-			p->downedHp -= m_downedDecay * dt;
+			if (!p->reviverId) p->downedHp -= m_downedDecay * dt;     // v10: 살리는 중에는 줄지 않음 (20.6)
 			if (p->downedHp <= 0.0f) Kill(p, FindById(p->downedBy), now);
 			continue;
 		}
@@ -1230,7 +1268,9 @@ void BattleContent::OnUpdate(float deltaTime)
 		if (p->exhausted && p->stamina >= m_cfg.staminaResume) p->exhausted = false;
 
 		// 이동 예산 (11.1). 지친 상태면 걷기 속도 기준
-		const float maxSpeed = m_cfg.moveSpeed * m_cfg.sprintMultiplier;   // 달리기 최고 속도 기준
+		const float maxSpeed = m_cfg.moveSpeed * m_cfg.sprintMultiplier * AllowedSpeedMult(p, now);   // v10: 무기 배율 × 민병대
+		FinishReloadIfDone(p, now);
+		if (!InWarResult()) UpdateZoneEffects(p, now);
 		const float refill = p->exhausted ? m_cfg.moveSpeed : maxSpeed;
 		p->moveBudget = std::min(p->moveBudget + refill * dt * 1.2f, maxSpeed * 1.0f);
 
@@ -1438,7 +1478,9 @@ void BattleContent::HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now)
 	}
 
 	// 도착점: 0.25m 단위로 전진, 엄폐물(반지름 그대로)에 닿으면 그 앞에서 멈춤 (클라 LocalPlayerController와 동일)
-	const float speed = m_cfg.moveSpeed * m_cfg.rollSpeedMult;
+	// v10: roll_distance > 0이면 거리 고정 (20.1), 0이면 이전 규칙 (이동속도 × roll_speed_mult)
+	const float speed = m_cfg.rollDistance > 0 ? m_cfg.rollDistance * 1000.0f / (float)std::max(1, m_cfg.rollMs) : m_cfg.moveSpeed * m_cfg.rollSpeedMult;
+	StopSpin(p);
 	const float dist = speed * (float)m_cfg.rollMs / 1000.0f;
 	int steps = std::max(1, (int)ceilf(dist / 0.25f));
 	float stepLen = dist / (float)steps;
@@ -1495,6 +1537,8 @@ void BattleContent::HandleSwitch(GamePlayer* p, uint8_t slot, uint32_t now)
 		return;
 	}
 	if (p->equipped == slot) return;
+	CancelReload(p);    // v10: 무기를 바꾸면 재장전 취소, 예열 멈춤 (20.2)
+	StopSpin(p);
 	p->equipped = slot;
 	p->weaponId = (slot == SLOT_SPECIAL) ? p->specialWeaponId : (uint8_t)m_cfg.defaultWeaponId;
 	p->fireTokens = std::min(p->fireTokens, FireTokenCap(m_weapons.Find(p->weaponId)));
@@ -1591,6 +1635,7 @@ void BattleContent::CreateBag(GamePlayer* victim, uint32_t now)
 {
 	// v9: 줄 것이 없으면(특수 무기 없음 + 붕대 0) 가방을 만들지 않는다 (6.5)
 	if (victim->specialWeaponId == 0 && victim->bandages == 0) return;
+	if (m_cfg.bagLifetimeMs <= 0) return;      // v10: 가방 없음 (bag_lifetime_ms 0, 20.1)
 	Container c{};
 	c.id = m_nextContainerId++;
 	if (m_nextContainerId == 0) m_nextContainerId = 1;
@@ -2082,4 +2127,160 @@ GamePlayer* BattleContent::FindById(uint32_t id) const
 {
 	auto it = m_byId.find(id);
 	return it == m_byId.end() ? nullptr : it->second;
+}
+
+////////////////////////////////////////////////////////////////////////
+// v10 탄창 · 예열 · 진열대 · 이동속도 (game-spec 20장)
+////////////////////////////////////////////////////////////////////////
+const WeaponDef* BattleContent::SlotWeapon(const GamePlayer* p, uint8_t slot) const
+{
+	if (slot == SLOT_SPECIAL) return p->specialWeaponId ? m_weapons.Find(p->specialWeaponId) : nullptr;
+	return m_weapons.Find((uint8_t)m_cfg.defaultWeaponId);
+}
+
+void BattleContent::RefillAmmo(GamePlayer* p)
+{
+	const WeaponDef* s = SlotWeapon(p, SLOT_SPECIAL);
+	const WeaponDef* b = SlotWeapon(p, SLOT_PISTOL);
+	p->ammo[0] = s ? s->magazineSize : 0;
+	p->ammo[1] = b ? b->magazineSize : 0;
+	CancelReload(p);
+}
+
+void BattleContent::SendAmmo(GamePlayer* p, uint8_t slot)
+{
+	if (p->disconnecting) return;
+	const WeaponDef* w = SlotWeapon(p, slot);
+	Packet* pkt = Packet::NetAlloc();
+	W16(pkt, PT_SC_AMMO);
+	W8(pkt, w ? w->id : 0);
+	W16(pkt, p->ammo[slot == SLOT_SPECIAL ? 0 : 1]);
+	W32(pkt, (p->reloading && p->reloadSlot == slot) ? p->reloadUntil + 150 : 0);    // 클라 기준 끝 시각 (서버는 150ms 여유)
+	SendTo(p, pkt);
+}
+
+void BattleContent::FinishReloadIfDone(GamePlayer* p, uint32_t now)
+{
+	if (!p->reloading || TimeDiff(now, p->reloadUntil) < 0) return;
+	const WeaponDef* w = SlotWeapon(p, p->reloadSlot);
+	p->ammo[p->reloadSlot == SLOT_SPECIAL ? 0 : 1] = w ? w->magazineSize : 0;
+	CancelReload(p);
+}
+
+void BattleContent::HandleReload(GamePlayer* p, uint8_t weaponId, uint32_t now)
+{
+	const WeaponDef* w = SlotWeapon(p, p->equipped);
+	if (!w || w->magazineSize == 0) return;
+	if (weaponId != w->id) { SendAmmo(p, p->equipped); return; }
+	FinishReloadIfDone(p, now);
+	if (p->reloading) return;
+	int si = p->equipped == SLOT_SPECIAL ? 0 : 1;
+	if (p->ammo[si] >= w->magazineSize) { SendAmmo(p, p->equipped); return; }
+	p->reloading = true;
+	p->reloadSlot = p->equipped;
+	p->reloadUntil = now + (uint32_t)std::max(0, (int)w->reloadMs - 150);
+	StopSpin(p);
+}
+
+void BattleContent::StopSpin(GamePlayer* p)
+{
+	if (!p->spinning) return;
+	p->spinning = false;
+	if (!p->InWorld()) return;
+	std::vector<unsigned long long> hs;
+	CollectRecipients(p->sectorX, p->sectorY, p, hs);
+	if (hs.empty()) return;
+	Packet* pkt = Packet::Alloc();
+	W16(pkt, PT_SC_SPIN);
+	W32(pkt, p->playerId);
+	W8(pkt, 0);
+	Multicast(hs, pkt);
+}
+
+void BattleContent::HandleSpin(GamePlayer* p, uint8_t on, uint32_t now)
+{
+	if (!on) { StopSpin(p); return; }
+	const WeaponDef* w = SlotWeapon(p, p->equipped);
+	if (!w || w->spinUpMs == 0 || p->spinning) return;
+	FinishReloadIfDone(p, now);
+	if (p->reloading || p->rolling) return;
+	p->spinning = true;
+	p->spinStart = now;
+	std::vector<unsigned long long> hs;
+	CollectRecipients(p->sectorX, p->sectorY, p, hs);
+	if (hs.empty()) return;
+	Packet* pkt = Packet::Alloc();
+	W16(pkt, PT_SC_SPIN);
+	W32(pkt, p->playerId);
+	W8(pkt, 1);
+	Multicast(hs, pkt);
+}
+
+// 본진 진열대 (20.3): 우리 본진 부활 거점 rack_range 안에서 특수 무기를 가져간다 (무한, 탄창 가득)
+void BattleContent::HandleTakeRack(GamePlayer* p, uint8_t weaponId, uint32_t now)
+{
+	const WeaponDef* w = m_weapons.Find(weaponId);
+	if (!w || w->slot != SLOT_SPECIAL || InWarResult()) { SendInventory(p); return; }
+	// v10.1: 같은 무기를 다시 집으면 탄창·붕대만 채운다 (붕대도 보급, 20.3)
+	bool near_ = false;
+	const float lim = m_cfg.rackRange + 0.5f;
+	for (const auto& sp : m_obstacles.SpawnPoints())
+	{
+		if (War::RegionX(sp.region) != War::BaseColumn(p->team)) continue;
+		float dx = sp.x - p->x, dz = sp.z - p->z;
+		if (dx * dx + dz * dz <= lim * lim) { near_ = true; break; }
+	}
+	if (!near_) { SendInventory(p); return; }
+	if (p->specialWeaponId != weaponId || p->equipped != SLOT_SPECIAL)
+	{
+		CancelBandage(p);
+		CancelReload(p);
+		StopSpin(p);
+	}
+	p->bandages = (uint8_t)std::max(0, m_cfg.maxBandages);
+	p->specialWeaponId = weaponId;
+	p->equipped = SLOT_SPECIAL;
+	p->weaponId = weaponId;
+	p->ammo[0] = w->magazineSize;
+	p->fireTokens = std::min(p->fireTokens, FireTokenCap(w));
+	SendInventory(p);
+	(void)now;
+}
+
+float BattleContent::MilitiaMult(const GamePlayer* p, uint32_t at) const
+{
+	if (!p->militiaStart || m_cfg.militiaMs <= 0) return 1.0f;
+	int el = std::max(0, TimeDiff(at, p->militiaStart));
+	float k = 1.0f - (float)el / (float)m_cfg.militiaMs;
+	return k > 0 ? 1.0f + m_cfg.militiaBonus * k : 1.0f;
+}
+
+// 최대 이동속도 배율: 무기 배율 × 민병대(400ms 전 값 = 지연 여유). 배율이 갑자기 줄면(무기 전환·민병대 끝) 600ms 동안 이전 값 허용
+float BattleContent::AllowedSpeedMult(GamePlayer* p, uint32_t now)
+{
+	const WeaponDef* w = m_weapons.Find(p->weaponId);
+	float cur = (w ? w->moveMult : 1.0f) * MilitiaMult(p, now - 700);
+	if (cur < p->lastSpeedMult - 0.01f)
+	{
+		p->speedMultHold = p->lastSpeedMult;
+		p->speedMultHoldUntil = now + 1000;
+	}
+	p->lastSpeedMult = cur;
+	if (TimeDiff(now, p->speedMultHoldUntil) < 0) return std::max(cur, p->speedMultHold);
+	return cur;
+}
+
+void BattleContent::SetMilitia(GamePlayer* p, uint32_t start)
+{
+	if (p->militiaStart == start) return;
+	p->militiaStart = start;
+	if (!p->InWorld()) return;
+	std::vector<unsigned long long> hs;
+	CollectRecipients(p->sectorX, p->sectorY, nullptr, hs);
+	if (hs.empty()) return;
+	Packet* pkt = Packet::Alloc();
+	W16(pkt, PT_SC_MILITIA);
+	W32(pkt, p->playerId);
+	W32(pkt, start);
+	Multicast(hs, pkt);
 }

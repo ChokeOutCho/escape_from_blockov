@@ -49,7 +49,7 @@ namespace Blockov.Game
             {
                 DrawSlotBar();
                 if (!TouchControls.Active) DrawControls();
-                DrawStamina(cam);
+                DrawReloadBar();
                 DrawInteraction(cam);
                 DrawRevivePrompt(cam);
                 DrawZonePrompt(cam);
@@ -61,6 +61,98 @@ namespace Blockov.Game
             if (_gc.Party != null) _gc.Party.OnHudGUI();
             if (_gc.LocalDead) DrawRespawnPanel();
             DrawWarResult();
+            DrawCrosshair(cam);
+        }
+
+        ////////////////////////////////////////////////////////////////
+        // v10 십자선 (game-spec 20.10): 마우스 커서 대신. 적에게 올리면 0.6초 동안 좁혀지고, 쏠 때마다 벌어졌다 모인다(보이기만)
+        ////////////////////////////////////////////////////////////////
+        static float s_kick, s_kickAt, s_hoverStart = -1f;
+        public static void CrosshairKick()
+        {
+            DecayKick();
+            s_kick = Mathf.Min(s_kick + UiKit.Px(9), UiKit.Px(26));
+        }
+        static void DecayKick()
+        {
+            float dt = Time.unscaledTime - s_kickAt;
+            s_kickAt = Time.unscaledTime;
+            s_kick *= Mathf.Exp(-dt / 0.07f);
+        }
+        void DrawCrosshair(Camera cam)
+        {
+            var mouse = MouseScreen();
+            bool show = mouse != null && cam != null && !TouchControls.Active && !_gc.ShowMinimap && !_gc.LocalDead && !_gc.Disconnected
+                        && WarSession.WarStateValue != 1 && !GameHUD.IsPointerOverUi(mouse.Value) && !PartyManager.IsPointerOverUi(mouse.Value);
+            if (Event.current.type == EventType.Repaint) Cursor.visible = !show;
+            if (!show) { s_hoverStart = -1f; return; }
+            // 마우스가 보이는 적 위에 있나 (몸 중심과 화면 거리 40px)
+            bool hover = false;
+            float hr = UiKit.Px(40);
+            foreach (var rc in _gc.RemoteCharacters)
+            {
+                if (rc == null || rc.IsDying || !rc.FogVisible || rc.Team == GameSession.MyTeam) continue;
+                Vector3 b = cam.WorldToScreenPoint(rc.transform.position + Vector3.up * 1.0f);
+                if (b.z >= 0 && (new Vector2(b.x, b.y) - mouse.Value).sqrMagnitude <= hr * hr) { hover = true; break; }
+            }
+            if (hover && s_hoverStart < 0) s_hoverStart = Time.time;
+            if (!hover) s_hoverStart = -1f;
+            float k = hover ? Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Time.time - s_hoverStart) / 0.6f)) : 0f;
+            DecayKick();
+            float gap = Mathf.Lerp(UiKit.Px(15), UiKit.Px(4), k) + s_kick;
+            float len = UiKit.Px(10), th = Mathf.Max(2f, UiKit.Px(2));
+            var c = new Vector2(mouse.Value.x, Screen.height - mouse.Value.y);
+            var col = hover ? new Color(1f, 0.45f, 0.4f) : Color.white;
+            void Bar(Rect rr) { UiKit.Rect(new Rect(rr.x - 1, rr.y - 1, rr.width + 2, rr.height + 2), new Color(0, 0, 0, 0.6f)); UiKit.Rect(rr, col); }
+            Bar(new Rect(c.x - th / 2, c.y - gap - len, th, len));
+            Bar(new Rect(c.x - th / 2, c.y + gap, th, len));
+            Bar(new Rect(c.x - gap - len, c.y - th / 2, len, th));
+            Bar(new Rect(c.x + gap, c.y - th / 2, len, th));
+            UiKit.Rect(new Rect(c.x - 1, c.y - 1, 2, 2), col);
+        }
+
+        /// <summary>v10 재장전 막대 (20.2): 화면 가운데 아래</summary>
+        void DrawReloadBar()
+        {
+            if (!GameSession.Reloading) return;
+            float total = Mathf.Max(0.01f, GameSession.ReloadEnd - GameSession.ReloadStart);
+            float k = Mathf.Clamp01((Time.time - GameSession.ReloadStart) / total);
+            float bw = UiKit.Px(260), bh = UiKit.Px(12);
+            var br = new Rect((Screen.width - bw) * 0.5f, Screen.height - UiKit.Px(64) - UiKit.Px(16) - UiKit.Px(54), bw, bh);
+            UiKit.Bar(br, k, new Color(1f, 0.85f, 0.35f), new Color(0, 0, 0, 0.6f));
+            UiKit.ShadowLabel(new Rect(br.x, br.y - UiKit.Px(20), bw, UiKit.Px(18)),
+                $"재장전 중  {Mathf.Max(0f, GameSession.ReloadEnd - Time.time):0.0}s", UiKit.Sized(UiKit.LabelCenter, 13));
+        }
+
+        /// <summary>v10 구르기 게이지 (20.1): 내 체력 바 아래 단추 2개. 차는 중이면 회색 작은 점, 다 차면 초록 + 퍼지는 고리</summary>
+        static readonly float[] s_pipReadyAt = { -10f, -10f };
+        static readonly bool[] s_pipWasReady = { true, true };
+        void DrawRollPips(float x, float y)
+        {
+            var lp = _gc.Local;
+            if (lp == null || _gc.LocalView == null || _gc.LocalView.IsDowned) return;
+            float r = UiKit.Px(5), gapX = UiKit.Px(15);
+            for (int i = 0; i < 2; i++)
+            {
+                float charge = Mathf.Clamp01(lp.Stamina / GameSession.StaminaRoll - i);
+                bool ready = charge >= 0.999f;
+                if (ready && !s_pipWasReady[i]) s_pipReadyAt[i] = Time.time;
+                s_pipWasReady[i] = ready;
+                var c = new Vector2(x + (i - 0.5f) * gapX, y);
+                Ring(c, r, 1f, new Color(1, 1, 1, 0.9f), Color.white, 14);
+                if (ready)
+                {
+                    float d = r * 1.5f;
+                    UiKit.Rect(new Rect(c.x - d / 2, c.y - d / 2, d, d), new Color(0.35f, 0.95f, 0.45f));
+                    float e = (Time.time - s_pipReadyAt[i]) / 0.35f;
+                    if (e < 1f) Ring(c, r * (1f + 1.4f * e), 1f, new Color(0.5f, 1f, 0.6f, 1f - e), Color.clear, 18);
+                }
+                else
+                {
+                    float d = Mathf.Max(2f, r * (0.4f + 0.8f * charge));
+                    UiKit.Rect(new Rect(c.x - d / 2, c.y - d / 2, d, d), new Color(0.6f, 0.6f, 0.6f, 0.9f));
+                }
+            }
         }
 
         // 마우스 위치 (IMGUI 좌표가 아닌 화면 좌표, 아래가 0). 없으면 null
@@ -259,14 +351,21 @@ namespace Blockov.Game
 
             void Plate(CharacterView v, bool local)
             {
-                if (v == null || v.IsDying) return;
+                if (v == null || v.IsDying || !v.FogVisible) return;     // v10: 시야 밖이면 이름·체력 없음
                 Vector3 sp = cam.WorldToScreenPoint(v.transform.position + Vector3.up * (v.IsDowned ? 1.4f : 2.4f));
                 if (sp.z < 0 || sp.x < -100 || sp.x > Screen.width + 100 || sp.y < -100 || sp.y > Screen.height + 100) return;
                 float x = sp.x, y = Screen.height - sp.y;
                 // 이름표 색 (18.10): 나 흰색 / 파티원 연두 / 진영색
                 var nameColor = local ? Color.white : v.IsPartyMember ? GameSession.ColorParty : Color.Lerp(GameSession.TeamColor(v.Team), Color.white, 0.35f);
                 UiKit.ShadowLabel(new Rect(x - 100, y - UiKit.Px(30), 200, UiKit.Px(22)), v.DisplayName, style, nameColor);
-                // v9 빈사 (19.15): 빈사 체력(주황)은 항상, 살리는 중이면 원형 게이지
+                // v9 빈사 (19.15): 빈사 체력(주황), 살리는 중이면 원형 게이지. v10: 적의 빈사 체력은 마우스를 올렸을 때만
+                bool hovered = false;
+                if (!local && mouse != null)
+                {
+                    Vector3 body0 = cam.WorldToScreenPoint(v.transform.position + Vector3.up * (v.IsDowned ? 0.5f : 1.0f));
+                    hovered = (new Vector2(body0.x, body0.y) - mouse.Value).sqrMagnitude <= hover * hover;
+                }
+                if (v.IsDowned && !local && v.Team != GameSession.MyTeam && !hovered) return;
                 if (v.IsDowned)
                 {
                     UiKit.Bar(new Rect(x - barW / 2, y - UiKit.Px(6), barW, barH), v.DownedHpNow / GameSession.DownedHpMax,
@@ -282,16 +381,12 @@ namespace Blockov.Game
                     }
                     return;
                 }
-                // 다른 플레이어 체력 바는 마우스로 그 캐릭터를 가리킬 때만 (캐릭터 중심과 화면 거리 40px 이내, 12.3)
-                if (!local)
-                {
-                    if (mouse == null) return;
-                    Vector3 body = cam.WorldToScreenPoint(v.transform.position + Vector3.up * 1.0f);
-                    if ((new Vector2(body.x, body.y) - mouse.Value).sqrMagnitude > hover * hover) return;
-                }
+                // 다른 플레이어 체력 바는 마우스로 가리킬 때만 (12.3). v10: 파티원은 항상
+                if (!local && !v.IsPartyMember && !hovered) return;
                 float t = v.MaxHp > 0 ? (float)v.Hp / v.MaxHp : 0;
                 UiKit.Bar(new Rect(x - barW / 2, y - UiKit.Px(6), barW, barH), t,
-                    local ? new Color(0.3f, 0.75f, 1f) : new Color(0.95f, 0.3f, 0.25f), new Color(0, 0, 0, 0.6f));
+                    local ? new Color(0.3f, 0.75f, 1f) : v.Team == GameSession.MyTeam ? new Color(0.45f, 0.9f, 0.45f) : new Color(0.95f, 0.3f, 0.25f), new Color(0, 0, 0, 0.6f));
+                if (local) DrawRollPips(x, y + UiKit.Px(8));
             }
 
             foreach (var r in _gc.RemoteCharacters) Plate(r, false);
@@ -391,15 +486,15 @@ namespace Blockov.Game
             int l = WarSession.CountOwned(GameSession.TeamL), rr = WarSession.CountOwned(GameSession.TeamR), nn = WarSession.Regions - l - rr;
             var bar = new Rect(r.x + UiKit.Px(80), r.y + UiKit.Px(8), w - UiKit.Px(160), h - UiKit.Px(16));
             float wl = bar.width * l / WarSession.Regions, wn = bar.width * nn / WarSession.Regions;
-            UiKit.Rect(new Rect(bar.x, bar.y, wl, bar.height), GameSession.ColorL);
+            UiKit.Rect(new Rect(bar.x, bar.y, wl, bar.height), GameSession.TeamColor(GameSession.TeamL));
             UiKit.Rect(new Rect(bar.x + wl, bar.y, wn, bar.height), GameSession.ColorNeutral * 0.8f);
-            UiKit.Rect(new Rect(bar.x + wl + wn, bar.y, bar.width - wl - wn, bar.height), GameSession.ColorR);
+            UiKit.Rect(new Rect(bar.x + wl + wn, bar.y, bar.width - wl - wn, bar.height), GameSession.TeamColor(GameSession.TeamR));
             UiKit.Rect(new Rect(bar.x + bar.width * 0.5f - 1, bar.y - 2, 2, bar.height + 4), new Color(1, 1, 1, 0.7f));
             var lab = UiKit.Sized(UiKit.LabelCenter, 16);
             UiKit.ShadowLabel(bar, nn > 0 ? $"<b>{l} : {nn} : {rr}</b>" : $"<b>{l} : {rr}</b>", lab);
             var side = UiKit.Sized(UiKit.LabelCenter, 14);
-            UiKit.ShadowLabel(new Rect(r.x, r.y, UiKit.Px(80), h), $"블루 {WarSession.TeamCountL}", side, GameSession.ColorL);
-            UiKit.ShadowLabel(new Rect(r.xMax - UiKit.Px(80), r.y, UiKit.Px(80), h), $"레드 {WarSession.TeamCountR}", side, GameSession.ColorR);
+            UiKit.ShadowLabel(new Rect(r.x, r.y, UiKit.Px(80), h), $"A팀 {WarSession.TeamCountL}", side, GameSession.TeamColor(GameSession.TeamL));
+            UiKit.ShadowLabel(new Rect(r.xMax - UiKit.Px(80), r.y, UiKit.Px(80), h), $"B팀 {WarSession.TeamCountR}", side, GameSession.TeamColor(GameSession.TeamR));
             if (GameSession.OnlineCount > 0)
                 UiKit.ShadowLabel(new Rect(r.x, r.yMax + 1, w, UiKit.Px(16)), $"접속 {GameSession.OnlineCount:N0}명", UiKit.Sized(UiKit.LabelCenter, 11), new Color(1, 1, 1, 0.5f));
 
@@ -475,11 +570,11 @@ namespace Blockov.Game
                 float k = Mathf.Clamp01(age / 0.9f);
                 Vector3 sp = cam.WorldToScreenPoint(d.World + Vector3.up * (k * 1.6f));
                 if (sp.z < 0) continue;
-                var col = d.ToMe ? new Color(1f, 0.35f, 0.3f) : d.Downed ? new Color(1f, 0.65f, 0.25f) : new Color(1f, 0.95f, 0.4f);
+                var col = d.Heal ? new Color(0.4f, 1f, 0.45f) : d.ToMe ? new Color(1f, 0.35f, 0.3f) : d.Downed ? new Color(1f, 0.65f, 0.25f) : new Color(1f, 0.95f, 0.4f);
                 col.a = 1f - k * k;
                 float scale = 1f + 0.35f * Mathf.Clamp01(1f - age / 0.12f);   // 처음에 살짝 크게
                 var st = new GUIStyle(style) { fontSize = Mathf.RoundToInt(style.fontSize * scale) };
-                UiKit.ShadowLabel(new Rect(sp.x - 60, Screen.height - sp.y - UiKit.Px(14), 120, UiKit.Px(28)), d.Value.ToString(), st, col);
+                UiKit.ShadowLabel(new Rect(sp.x - 60, Screen.height - sp.y - UiKit.Px(14), 120, UiKit.Px(28)), d.Heal ? $"+{d.Value}" : d.Value.ToString(), st, col);
             }
         }
 
@@ -540,8 +635,9 @@ namespace Blockov.Game
             var res = WarSession.LastResult.Value;
             var net = NetworkManager.Instance;
             int sec = net != null ? Mathf.Max(0, Mathf.CeilToInt((float)((WarSession.StateEndMs - net.EstServerNow) / 1000.0))) : 0;
-            float w = UiKit.Px(560), h = UiKit.Px(230);
-            var r = new Rect((Screen.width - w) / 2, Screen.height * 0.22f, w, h);
+            var stats = WarSession.Stats;
+            float w = UiKit.Px(stats != null ? 760 : 560), h = UiKit.Px(stats != null ? 470 : 230);
+            var r = new Rect((Screen.width - w) / 2, Screen.height * (stats != null ? 0.12f : 0.22f), w, h);
             UiKit.Panel(r, 0.85f);
             var wc = GameSession.TeamColor(res.Winner);
             Border(r, UiKit.Px(3), wc);
@@ -550,9 +646,36 @@ namespace Blockov.Game
             UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(70), w, UiKit.Px(28)), win ? "승리했습니다!" : "패배했습니다", UiKit.Sized(UiKit.LabelCenter, 20));
             var st = UiKit.Sized(UiKit.LabelCenter, 17);
             UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(110), w, UiKit.Px(26)),
-                $"MVP  <color=#{ColorUtility.ToHtmlStringRGB(GameSession.ColorL)}>{res.MvpLName} ({res.MvpLScore})</color>   ·   <color=#{ColorUtility.ToHtmlStringRGB(GameSession.ColorR)}>{res.MvpRName} ({res.MvpRScore})</color>", st);
+                $"MVP  <color=#{ColorUtility.ToHtmlStringRGB(GameSession.TeamColor(GameSession.TeamL))}>{res.MvpLName} ({res.MvpLScore})</color>   ·   <color=#{ColorUtility.ToHtmlStringRGB(GameSession.TeamColor(GameSession.TeamR))}>{res.MvpRName} ({res.MvpRScore})</color>", st);
             UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(146), w, UiKit.Px(26)), $"전쟁 시간 {res.DurationSec / 60}분 {res.DurationSec % 60}초", st, new Color(1, 1, 1, 0.75f));
-            UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(182), w, UiKit.Px(26)), $"{sec}초 뒤 영토를 초기화하고 전원 본진에서 다시 시작합니다", st, new Color(1f, 0.9f, 0.6f));
+            if (stats != null)
+            {
+                // v10 (20.7): 진영별 킬·점령, 피해량 상위 5명, 내 기록
+                var row = UiKit.Sized(UiKit.Label, 14);
+                var head = UiKit.Sized(UiKit.LabelCenter, 17);
+                float colW = (w - UiKit.Px(48)) / 2f, y0 = r.y + UiKit.Px(184);
+                for (int k = 0; k < 2; k++)
+                {
+                    byte team = (byte)k;
+                    float cx = r.x + UiKit.Px(16) + k * (colW + UiKit.Px(16));
+                    var tc = GameSession.TeamColor(team);
+                    UiKit.Panel(new Rect(cx, y0, colW, UiKit.Px(196)), 0.4f);
+                    UiKit.ShadowLabel(new Rect(cx, y0 + UiKit.Px(6), colW, UiKit.Px(22)),
+                        $"<b>{GameSession.TeamName(team)}</b>   킬 {stats.Kills[k]}  ·  점령 {stats.Captures[k]}", head, tc);
+                    GUI.Label(new Rect(cx + UiKit.Px(10), y0 + UiKit.Px(34), colW, UiKit.Px(18)), "<color=#aaaaaa>피해량 순위          킬   점령   피해</color>", row);
+                    var list = stats.Top[k];
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        var e = list[i];
+                        float ry = y0 + UiKit.Px(56) + i * UiKit.Px(26);
+                        GUI.Label(new Rect(cx + UiKit.Px(10), ry, colW * 0.55f, UiKit.Px(22)), $"{i + 1}. {e.Name}", row);
+                        GUI.Label(new Rect(cx + colW * 0.55f, ry, colW * 0.45f, UiKit.Px(22)), $"{e.Kills,4}   {e.Caps,4}   {e.Damage,6}", row);
+                    }
+                }
+                UiKit.ShadowLabel(new Rect(r.x, y0 + UiKit.Px(204), w, UiKit.Px(24)),
+                    $"내 기록   킬 <b>{stats.MyKills}</b>   ·   점령 기여 <b>{stats.MyCaps}</b>   ·   가한 피해 <b>{stats.MyDamage}</b>", UiKit.Sized(UiKit.LabelCenter, 17), new Color(1f, 0.95f, 0.7f));
+            }
+            UiKit.ShadowLabel(new Rect(r.x, r.yMax - UiKit.Px(34), w, UiKit.Px(26)), $"{sec}초 뒤 영토를 초기화하고 전원 본진에서 다시 시작합니다", st, new Color(1f, 0.9f, 0.6f));
         }
 
         /// <summary>상단 가운데(접속 인원 아래): 에어드랍 공지 6초</summary>
@@ -593,7 +716,8 @@ namespace Blockov.Game
 
             byte sid = GameSession.SpecialWeaponId;
             GameSession.Weapons.TryGetValue(sid, out var sw1);
-            string specialSub = sid == 0 ? "비어 있음" : (sw1 != null && sw1.Durability > 0 ? $"내구도 {GameSession.SpecialDurability} / {sw1.Durability}" : "");
+            string specialSub = sid == 0 ? "본진 진열대에서 획득" : (sw1 != null ? $"재장전 {sw1.ReloadMs / 1000f:0.#}초" : "");
+            GameSession.Weapons.TryGetValue(GameSession.PistolWeaponId, out var pw1);
             float bandage = _gc.Local != null ? _gc.Local.BandageProgress : -1f;
 
             for (int i = 0; i < 3; i++)
@@ -609,8 +733,19 @@ namespace Blockov.Game
                 GUI.Label(new Rect(r.x + UiKit.Px(6), r.y + UiKit.Px(2), UiKit.Px(20), UiKit.Px(18)), $"<color=#bbbbbb>{slot}</color>", small);
                 string title, detail;
                 if (slot == 1) { title = sid == 0 ? "특수 무기" : GameSession.WeaponName(sid); detail = specialSub; }
-                else if (slot == 2) { title = GameSession.WeaponName(GameSession.PistolWeaponId); detail = "무한"; }
-                else { title = $"붕대  x{GameSession.Bandages}"; detail = bandage >= 0 ? $"사용 중 {(1f - bandage) * GameSession.BandageSeconds:0.0}s" : $"+{GameSession.BandageHeal} HP · 2초"; }
+                else if (slot == 2) { title = GameSession.WeaponName(GameSession.PistolWeaponId); detail = pw1 != null ? $"재장전 {pw1.ReloadMs / 1000f:0.#}초" : ""; }
+                else { title = $"붕대  x{GameSession.Bandages}"; detail = bandage >= 0 ? $"사용 중 {(1f - bandage) * GameSession.BandageSeconds:0.0}s" : $"+{GameSession.BandageHeal} HP · {GameSession.BandageSeconds:0}초"; }
+                // v10 (20.2): 무기 슬롯 위에 남은 탄 `10/50`, 들고 있는 무기 옆에 `재장전 R`
+                var aw = slot == 1 ? sw1 : slot == 2 ? pw1 : null;
+                if (aw != null && aw.MagazineSize > 0 && !(slot == 1 && sid == 0))
+                {
+                    int ammo = GameSession.Ammo[slot == 1 ? 0 : 1];
+                    var ar = new Rect(r.x, r.y - UiKit.Px(24), r.width, UiKit.Px(22));
+                    string ac = ammo == 0 ? "#ff7060" : "#ffffff";
+                    UiKit.ShadowLabel(ar, $"<b><color={ac}>{ammo}</color>/{aw.MagazineSize}</b>", UiKit.Sized(UiKit.LabelCenter, 17));
+                    if (slot == GameSession.Equipped)
+                        UiKit.ShadowLabel(new Rect(r.xMax - UiKit.Px(64), r.y - UiKit.Px(22), UiKit.Px(64), UiKit.Px(20)), "재장전 <b>R</b>", UiKit.Sized(UiKit.LabelCenter, 12), new Color(1f, 0.9f, 0.5f));
+                }
                 var col = empty ? new Color(0.6f, 0.6f, 0.6f) : Color.white;
                 UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(8), r.width, UiKit.Px(26)), title, name, col);
                 UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(36), r.width, UiKit.Px(20)), detail, sub, new Color(0.85f, 0.85f, 0.85f));
@@ -658,7 +793,7 @@ namespace Blockov.Game
             if (kb != null)
             {
                 W = kb.wKey.isPressed; A = kb.aKey.isPressed; S = kb.sKey.isPressed; D = kb.dKey.isPressed;
-                shift = kb.shiftKey.isPressed; space = kb.spaceKey.isPressed;
+                shift = kb.rKey.isPressed; space = kb.spaceKey.isPressed;
                 k1 = kb.digit1Key.isPressed; k2 = kb.digit2Key.isPressed; k3 = kb.digit3Key.isPressed;
                 f = kb.fKey.isPressed; m = kb.mKey.isPressed;
             }
@@ -684,15 +819,15 @@ namespace Blockov.Game
             Key(new Rect(x + (k + g) * 2, y + k + g, k, k), "D", D);
             Caption(new Rect(x, y + k * 2 + g * 2, k * 3 + g * 2, UiKit.Px(14)), "이동", cap);
 
-            // Shift / Space
+            // R / Space (v10: 달리기 없음)
             float row3 = y + k * 2 + g * 2 + UiKit.Px(18);
-            Key(new Rect(x, row3, UiKit.Px(64), k), "Shift", shift);
-            Caption(new Rect(x, row3 + k + 1, UiKit.Px(64), UiKit.Px(14)), "달리기", cap);
+            Key(new Rect(x, row3, UiKit.Px(64), k), "R", shift);
+            Caption(new Rect(x, row3 + k + 1, UiKit.Px(64), UiKit.Px(14)), "재장전", cap);
             var spaceR = new Rect(x + UiKit.Px(64) + g, row3, UiKit.Px(120), k);
             bool canRoll = _gc.Local == null || _gc.Local.CanRoll;
             Key(spaceR, "Space", space);
             if (!canRoll) UiKit.Rect(spaceR, new Color(0, 0, 0, 0.45f));
-            Caption(new Rect(spaceR.x, row3 + k + 1, spaceR.width, UiKit.Px(14)), "구르기 (스태미나 30)", cap);
+            Caption(new Rect(spaceR.x, row3 + k + 1, spaceR.width, UiKit.Px(14)), "구르기 (게이지 1칸)", cap);
 
             // 1 2 3 / F / M
             float x2 = x + (k + g) * 3 + UiKit.Px(14);
@@ -702,9 +837,9 @@ namespace Blockov.Game
             Caption(new Rect(x2, y + k + 1, k * 3 + g * 2, UiKit.Px(14)), "특수무기·권총·붕대", cap);
             float y2 = y + k + g + UiKit.Px(14);
             Key(new Rect(x2, y2, k, k), "F", f);
-            Caption(new Rect(x2 - UiKit.Px(10), y2 + k + 1, k + UiKit.Px(20), UiKit.Px(14)), "열기·살리기", cap);
+            Caption(new Rect(x2 - UiKit.Px(10), y2 + k + 1, k + UiKit.Px(20), UiKit.Px(14)), "살리기·무기", cap);
             Key(new Rect(x2 + (k + g), y2, k, k), "M", m);
-            Caption(new Rect(x2 + (k + g) - UiKit.Px(6), y2 + k + 1, k + UiKit.Px(12), UiKit.Px(14)), "지도", cap);
+            Caption(new Rect(x2 + (k + g) - UiKit.Px(14), y2 + k + 1, k + UiKit.Px(28), UiKit.Px(14)), "지도(사망)", cap);
             // 카메라 줌 [ ]은 디버그용이라 표시하지 않는다 (3.2)
 
             // 마우스 그림
@@ -1110,13 +1245,18 @@ namespace Blockov.Game
                 if (p.x < -20 || p.y < -20 || p.x > r.width + 20 || p.y > r.height + 20) continue;
                 byte owner = WarSession.Owner[f.Region];
                 var st = WarSession.State[f.Region];
-                float s = UiKit.Px(10);
-                UiKit.Rect(new Rect(p.x - s / 2 - 1, p.y - s / 2 - 1, s + 2, s + 2), new Color(0, 0, 0, 0.8f));
-                UiKit.Rect(new Rect(p.x - s / 2, p.y - s / 2, s, s), GameSession.TeamColor(owner));
+                // v10 (20.11): 깃발 모양 (깃대 + 진영색 깃발), 점령 중이면 큰 게이지 고리 + 퍼센트
+                float fh = UiKit.Px(24), fw = UiKit.Px(15), pole = Mathf.Max(2f, UiKit.Px(2.5f));
+                UiKit.Rect(new Rect(p.x - pole / 2 - 1, p.y - fh - 1, pole + 2, fh + 2), new Color(0, 0, 0, 0.8f));
+                UiKit.Rect(new Rect(p.x - pole / 2, p.y - fh, pole, fh), new Color(0.92f, 0.92f, 0.92f));
+                var flagR = new Rect(p.x + pole / 2, p.y - fh, fw, fh * 0.55f);
+                UiKit.Rect(new Rect(flagR.x - 1, flagR.y - 1, flagR.width + 2, flagR.height + 2), new Color(0, 0, 0, 0.8f));
+                UiKit.Rect(flagR, GameSession.TeamColor(owner));
                 if (st.Progress > 0)
                 {
-                    Ring(p, UiKit.Px(11), st.Progress / 100f, GameSession.TeamColor(st.ProgTeam), new Color(1, 1, 1, 0.2f), 24);
-                    UiKit.ShadowLabel(new Rect(p.x - 30, p.y + UiKit.Px(10), 60, UiKit.Px(14)), $"{st.Progress}%", flab);
+                    float pulse = st.Attackers > 0 ? 0.75f + 0.25f * blink : 0.6f;
+                    Ring(new Vector2(p.x, p.y - fh * 0.5f), UiKit.Px(22), st.Progress / 100f, GameSession.TeamColor(st.ProgTeam) * pulse, new Color(1, 1, 1, 0.25f), 36);
+                    UiKit.ShadowLabel(new Rect(p.x - 40, p.y + UiKit.Px(4), 80, UiKit.Px(18)), $"<b>{st.Progress}%</b>", UiKit.Sized(UiKit.LabelCenter, 14));
                 }
             }
             // 부활 거점 (내 진영 것만, 본진 거점 포함). 사망 중이면 쓸 수 있는 거점에 마우스를 올리면 강조 (19.16)
@@ -1132,19 +1272,19 @@ namespace Blockov.Game
                 bool ok = WarSession.SpawnUsable(i, GameSession.MyTeam, now);
                 bool selected = _gc.SelectedSpawn == i;
                 bool isBase = WarSession.IsBase(sp.Region);
-                float s = UiKit.Px(dead ? 16 : 11);
+                float s = UiKit.Px(dead ? 24 : 18);      // v10 (20.11): 더 크게, 마우스를 올리면 강조
                 var rect = new Rect(p.x - s / 2, p.y - s / 2, s, s);
                 var hit = new Rect(rect.x - 6, rect.y - 6, rect.width + 12, rect.height + 12);
-                bool hover = dead && ok && hit.Contains(mouseGui);
+                bool hover = ok && hit.Contains(mouseGui);
                 if (hover)
                 {
                     float g = s * (1.9f + 0.15f * Mathf.Sin(Time.time * 8f));
                     UiKit.Rect(new Rect(p.x - g / 2, p.y - g / 2, g, g), new Color(1f, 0.95f, 0.4f, 0.55f));
-                    UiKit.ShadowLabel(new Rect(p.x - 80, p.y - s - UiKit.Px(20), 160, UiKit.Px(18)), isBase ? "본진에서 부활" : $"{WarSession.Label(sp.Region)}에서 부활", slab, new Color(1f, 0.95f, 0.6f));
+                    UiKit.ShadowLabel(new Rect(p.x - 80, p.y - s - UiKit.Px(20), 160, UiKit.Px(18)), dead ? (isBase ? "본진에서 부활" : $"{WarSession.Label(sp.Region)}에서 부활") : (isBase ? "본진 부활 거점" : "부활 거점"), slab, new Color(1f, 0.95f, 0.6f));
                 }
                 if (selected) UiKit.Rect(new Rect(rect.x - 3, rect.y - 3, rect.width + 6, rect.height + 6), Color.white);
                 UiKit.Rect(rect, ok ? (hover ? new Color(0.45f, 1f, 0.5f) : new Color(0.25f, 0.85f, 0.35f)) : new Color(0.45f, 0.45f, 0.45f));
-                UiKit.ShadowLabel(rect, isBase ? "B" : "+", UiKit.Sized(UiKit.LabelCenter, dead ? 13 : 9));
+                UiKit.ShadowLabel(rect, isBase ? "B" : "+", UiKit.Sized(UiKit.LabelCenter, dead ? 16 : 13));
                 if (!ok && dead)
                 {
                     var st = WarSession.State[sp.Region];
@@ -1161,6 +1301,7 @@ namespace Blockov.Game
         {
             if (_minimap != null) Destroy(_minimap);
             s_lootVisible = false;
+            Cursor.visible = true;
         }
 
         /// <summary>

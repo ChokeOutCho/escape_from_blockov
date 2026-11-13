@@ -15,6 +15,9 @@ namespace Blockov.Game
         public const string Hit = "sfx_hit", Hurt = "sfx_hurt", Kill = "sfx_kill";
         public const string CoverHit = "sfx_cover_hit", CoverBreak = "sfx_cover_break", Spawn = "sfx_spawn";
         public const string Bandage = "sfx_bandage", Heal = "sfx_heal";
+        // v10 (game-spec 20장)
+        public const string MachineGun = "sfx_mg", Rifle = "sfx_rifle", Reload = "sfx_reload", Step = "sfx_step", Rack = "sfx_rack";
+        public const string SpinUp = "sfx_spin_up", SpinLoop = "sfx_spin_loop", SpinDown = "sfx_spin_down";
 
         const int MaxVoices = 16;
         const float FullVolumeDistance = 10f, SilentDistance = 100f, PanDistance = 30f, MaxPan = 0.8f;
@@ -54,6 +57,7 @@ namespace Blockov.Game
         public static string FireClip(WeaponDef w)
         {
             if (w == null) return Pistol;
+            switch (w.Id) { case 1: return Pistol; case 2: return Shotgun; case 3: return Sniper; case 4: return MachineGun; case 5: return Rifle; }
             if (w.Pellets > 1) return Shotgun;
             if (w.Damage >= 50) return Sniper;
             return Pistol;
@@ -90,6 +94,32 @@ namespace Blockov.Game
             pick.panStereo = Mathf.Clamp(pan, -1f, 1f);
             pick.pitch = Random.Range(0.95f, 1.05f);
             pick.Play();
+        }
+
+        /// <summary>v10 반복·연속 소리용 전용 소스 (기관총 회전). 소유자가 위치·음량을 갱신하고 Destroy 시 함께 사라진다</summary>
+        public static AudioSource MakeSource(GameObject owner)
+        {
+            Ensure();
+            var src = owner.AddComponent<AudioSource>();
+            src.playOnAwake = false;
+            src.spatialBlend = 0f;
+            return src;
+        }
+        public static AudioClip GetClip(string name) => Clip(name);
+        /// <summary>월드 위치 → (음량, 팬). 소스를 직접 다룰 때</summary>
+        public static float VolumeAt(Vector2 worldXZ, out float pan)
+        {
+            pan = 0f;
+            var gc = GameController.Instance;
+            Vector2 listener = gc != null && gc.LocalView != null ? gc.LocalView.PosXZ : worldXZ;
+            Vector2 d = worldXZ - listener;
+            var cam = Camera.main;
+            if (cam != null)
+            {
+                var right = new Vector2(cam.transform.right.x, cam.transform.right.z);
+                if (right.sqrMagnitude > 1e-4f) pan = Mathf.Clamp(Vector2.Dot(d, right.normalized) / PanDistance, -MaxPan, MaxPan);
+            }
+            return Attenuation(d.magnitude) * MasterVolume;
         }
 
         /// <summary>월드 위치(X-Z)의 소리: 내 캐릭터와의 거리로 감쇠, 카메라 좌우 기준 팬</summary>

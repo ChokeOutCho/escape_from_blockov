@@ -15,7 +15,7 @@ namespace Blockov.Game
         [Tooltip("최대 보이는 반경 (game-spec 3.2, 디버그 200)")]
         public float CameraViewHalfExtent = 200f;
         public float MinZoom = 15f;
-        public float Zoom = 25f;
+        public float Zoom = 20f;      // v10: 20% 가깝게 (25 → 20)
         public float Pitch = 55f;
         public float Distance = 400f;
         public float FollowSharpness = 12f;
@@ -44,7 +44,8 @@ namespace Blockov.Game
 #if ENABLE_INPUT_SYSTEM
             // 줌: [ 줌인 / ] 줌아웃, 누르는 동안 연속 (game-spec 3.5). 마우스 휠은 전체 맵 줌 전용
             var kb = UnityEngine.InputSystem.Keyboard.current;
-            if (kb != null)
+            // v10.1: Ctrl+[ 줌인 / Ctrl+] 줌아웃 (디버그, 화면 안내 없음)
+            if (kb != null && (kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed))
             {
                 float dir = (kb.rightBracketKey.isPressed ? 1f : 0f) - (kb.leftBracketKey.isPressed ? 1f : 0f);
                 if (dir != 0f)
@@ -62,6 +63,14 @@ namespace Blockov.Game
             var rot = Quaternion.Euler(Pitch, 0, 0);
             transform.rotation = rot;
             transform.position = _focus - rot * Vector3.forward * Distance;
+        }
+
+        /// <summary>v10.1 Ctrl+P: 카메라 기본값 (줌 20, 바로 대상 위치로)</summary>
+        public const float DefaultZoom = 20f;
+        public void ResetView()
+        {
+            Zoom = DefaultZoom;
+            if (Target != null) SnapTo(Target.position);
         }
 
         /// <summary>마우스 위치의 지면(y=0) 좌표</summary>

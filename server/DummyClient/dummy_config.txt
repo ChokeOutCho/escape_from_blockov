@@ -8,7 +8,7 @@
     "team": "auto",
     "capture": true,
     "defend_chance": 0.5,
-    "capture_range": 6.0,
+    "capture_range": 20.0,
 
     "count": 0,
     "max_dummies": 20000,
@@ -22,8 +22,8 @@
 
     "fire": true,
     "engage_range": 60,
-    "sprint_chance": 0.3,
-    "weakness_min": 0.0,
+    "sprint_chance": 0,
+    "weakness_min": 0.2,
     "weakness_max": 1.0,
     "reaction_base_ms": 300,
     "aim_error_max_deg": 8,
@@ -37,16 +37,18 @@
 
     "fill_max": 185,
     "party_ratio": 0.6,
-    "follow_range": 15,
+    "follow_range": 60,
     "revive_search_range": 40,
     "quit_on_death_chance": 0.02,
-    "stamina_max": 100,
-    "stamina_sprint_per_sec": 20,
-    "stamina_roll": 30,
-    "stamina_regen_per_sec": 25,
-    "stamina_regen_delay_ms": 800,
-    "stamina_resume": 20,
+    "stamina_max": 200,
+    "stamina_sprint_per_sec": 0,
+    "stamina_roll": 100,
+    "stamina_regen_per_sec": 33.34,
+    "stamina_regen_delay_ms": 0,
+    "stamina_resume": 0,
     "revive_ms": 5000,
+    "roll_distance": 6.0,
+    "view_cone_deg": 160,
 
     "obstacle_map": "../../map/obstacles.bmp"
 }

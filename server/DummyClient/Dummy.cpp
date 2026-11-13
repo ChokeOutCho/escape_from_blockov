@@ -79,6 +79,15 @@ void Dummy::Init(int idx)
 	m_reconnectAt = NowMs() + (uint32_t)RandInt(0, 500);
 }
 
+void Dummy::SetLevel(int lv)
+{
+	float lo = std::clamp(g_cfg.weaknessMin, 0.0f, 1.0f), hi = std::clamp(g_cfg.weaknessMax, 0.0f, 1.0f);
+	if (hi < lo) std::swap(lo, hi);
+	m_level = lv;
+	float base = lv == 0 ? hi : (lv == 1 ? (lo + hi) * 0.5f : lo);
+	m_weak = std::clamp(base + (Rand01() - 0.5f) * 0.1f, lo, hi);
+}
+
 void Dummy::Send(PacketWriter& w)
 {
 	if (!w.Ok()) return;
@@ -365,6 +374,8 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		m_stamina = g_cfg.staminaMax; m_exhausted = false; m_staminaUsedAt = 0;
 		m_partyId = 0; m_partyLeader = 0; m_leaderState = 2; m_leaderPosAt = 0;
 		m_reviveTarget = 0; m_reviveSent = false;
+		m_reloading = m_spinning = false; m_aimVel = 0; m_hitLookUntil = now; m_followBack = false;
+		m_rackAt = now + 250 + (uint32_t)RandInt(0, 250);
 		return;
 	}
 	case PT_SC_WEAPON_DEFS:
@@ -375,24 +386,53 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 			WeaponInfo w;
 			w.id = r.U8(); w.damage = r.U16(); w.range = r.F(); w.speed = r.F();
 			w.intervalMs = r.U16(); w.radius = r.F();
-			r.U16(); r.U16();                          // magazine, reload
+			w.magazine = r.U16(); w.reloadMs = r.U16();
 			w.spreadDeg = r.F(); w.pellets = r.U8(); r.U8();    // spread, pellets, pierce
 			r.F(); w.durability = r.U16(); w.slot = r.U8(); r.Skip(2);   // jitterDeg, durability, slot, reserved (36B)
+			w.moveMult = r.F(); w.spinUpMs = r.U16();                    // v10 (42B)
+			if (!(w.moveMult > 0.05f && w.moveMult < 5.0f)) w.moveMult = 1.0f;
 			if (w.pellets < 1) w.pellets = 1;
 			if (!r.Ok() || w.speed <= 0) continue;
 			if (m_defCount < 8) m_defs[m_defCount++] = w;
 			if (w.id == m_pistolId) { m_weapon = w; m_haveWeapon = true; }
 		}
+		RefillAmmo();
+		return;
+	}
+	case PT_SC_AMMO:
+	{
+		uint8_t id = r.U8();
+		uint16_t ammo = r.U16();
+		uint32_t endMs = r.U32();
+		if (!r.Ok()) return;
+		int slot = (id == m_pistolId) ? 1 : 0;
+		m_ammo[slot] = ammo;
+		m_spinning = false;     // 서버가 발사를 버렸다 (예열 불일치일 수 있음) → 다시 예열
+		g_stats.ammoCorrections++;
+		if (slot == AmmoSlot())
+		{
+			m_reloading = endMs != 0;
+			if (m_reloading) m_reloadUntil = endMs - (uint32_t)m_clockOffset + 50;
+		}
 		return;
 	}
 	case PT_SC_INVENTORY:
 	{
+		uint8_t prevSpecial = m_specialId;
 		m_equipped = r.U8();
 		m_specialId = r.U8();
 		m_specialDur = r.U16();
 		r.U8();     // bandages (더미는 붕대를 쓰지 않음)
 		if (m_specialId == 0) m_switchSent = false;
 		EquipFromInventory();
+		if (m_specialId != prevSpecial)
+		{
+			const WeaponInfo* sw = m_specialId ? FindDef(m_specialId) : nullptr;
+			m_ammo[0] = sw ? sw->magazine : 0;
+			m_reloading = false;
+			if (m_specialId) g_stats.rackTakes++;
+			if (m_spinning) m_spinning = false;     // 서버가 무기 교체 때 멈춤
+		}
 		// 특수 무기를 얻었으면 바로 1번으로 전환해 사용 (game-spec 17.5)
 		if (m_specialId != 0 && m_equipped != 1 && !m_switchSent)
 		{
@@ -512,8 +552,14 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 	case PT_SC_DAMAGE:
 	{
 		uint32_t attacker = r.U32();
-		r.U32();                // victim
+		uint32_t victim = r.U32();
 		if (attacker == m_myId) g_stats.hitsConfirmed++;
+		// v10: 대상이 없을 때 맞으면 공격한 쪽을 돌아본다 (20.8)
+		if (victim == m_myId && m_targetId == 0)
+		{
+			auto it = m_remotes.find(attacker);
+			if (it != m_remotes.end()) { m_hitLookAim = ToAim(it->second.x - m_x, it->second.z - m_z); m_hitLookUntil = now + 1500; }
+		}
 		return;
 	}
 	case PT_SC_PLAYER_DIE:
@@ -535,6 +581,7 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		{
 			// 빈사 (19.15): 이동·사격·점령 중지
 			m_downed = true;
+			m_spinning = m_reloading = false;
 			m_vx = m_vz = 0;
 			m_forceMove = true;
 			m_targetId = 0;
@@ -645,6 +692,9 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		m_nextObjPick = now;
 		m_downed = false;
 		m_stamina = g_cfg.staminaMax; m_exhausted = false;
+		RefillAmmo();
+		m_spinning = false; m_aimVel = 0; m_hitLookUntil = now; m_followBack = false;
+		m_rackAt = now + 150 + (uint32_t)RandInt(0, 250);
 		return;
 	}
 	case PT_SC_TERRITORY:
@@ -768,6 +818,9 @@ void Dummy::GameTick(uint32_t now)
 		return;
 	}
 	UpdateStamina(now, dt);
+	UpdateFacing(now, dt);
+	RackTick(now);
+	if (m_reloading && TimeDiff(now, m_reloadUntil) >= 0) { m_reloading = false; m_ammo[AmmoSlot()] = m_weapon.magazine; }
 
 	// 구르는 중: 위치만 보간, 이동 패킷·사격 없음
 	if (UpdateRoll(now)) return;
@@ -786,6 +839,9 @@ void Dummy::GameTick(uint32_t now)
 	}
 
 	auto it = (canFire && m_targetId) ? m_remotes.find(m_targetId) : m_remotes.end();
+	// v10: 살리는 중이면 빈사 적 때문에 멈추지 않는다 (20.8)
+	if (it != m_remotes.end() && it->second.downed && m_reviveSent) it = m_remotes.end();
+	if (it == m_remotes.end() && m_spinning) SetSpin(false, now);
 	if (it != m_remotes.end())
 	{
 		// 교전: 대상 주위를 옆으로 돌며 조준·사격 (game-spec 17.5). 에어드랍 열기 대기는 처음부터 다시
@@ -804,7 +860,7 @@ void Dummy::GameTick(uint32_t now)
 		}
 		else
 		{
-			m_aim = ToAim(dx, dz);
+			m_wantAim = ToAim(dx, dz);
 			CombatMove(now, dt, dx, dz, dist, range);
 			// 교전 중 구르기: 쿨타임이 지나면 초당 roll_combat_per_sec 확률로 적의 옆 방향
 			if (g_cfg.roll && TimeDiff(now, m_rollReadyAt) >= 0 && m_stamina >= g_cfg.staminaRoll + 2.0f && Rand01() < g_cfg.rollCombatPerSec * dt)
@@ -814,7 +870,9 @@ void Dummy::GameTick(uint32_t now)
 			}
 			SendMoveIfNeeded(now);      // 위치·조준을 먼저 알린 뒤 사격 (서버 원점 검사: 3m 이내)
 			// 대상이 구르는 중이면(SC_ROLL 후 0.25초) 쏘지 않는다: 되감기 위치가 경로 중간이라 명중 보고가 거부됨
-			if (TimeDiff(now, m_nextFire) >= 0 && TimeDiff(now, t.t) >= 0 && TimeDiff(now, m_firstShotAt) >= 0)
+			// v10: 보간 회전으로 대상 쪽을 거의 바라볼 때만, 탄창·예열 준비가 되면 사격
+			if (TimeDiff(now, m_nextFire) >= 0 && TimeDiff(now, t.t) >= 0 && TimeDiff(now, m_firstShotAt) >= 0 &&
+				AngleDiff(m_aim, m_wantAim) < 12.0f && AmmoReady(now))
 				Fire(now, tx, tz, t.vx, t.vz);
 			return;
 		}
@@ -863,7 +921,7 @@ bool Dummy::TryRoll(uint32_t now, float dx, float dz)
 	float len = sqrtf(dx * dx + dz * dz);
 	if (len < 0.5f || m_stamina < g_cfg.staminaRoll) return false;
 	dx /= len; dz /= len;
-	float dist = m_moveSpeed * g_cfg.rollSpeedMult * (float)g_cfg.rollMs / 1000.0f;
+	float dist = g_cfg.rollDistance > 0 ? g_cfg.rollDistance : m_moveSpeed * g_cfg.rollSpeedMult * (float)g_cfg.rollMs / 1000.0f;
 	int steps = std::max(1, (int)ceilf(dist / 0.25f));
 	float stepLen = dist / (float)steps;
 	float cx = m_x, cz = m_z;
@@ -879,6 +937,7 @@ bool Dummy::TryRoll(uint32_t now, float dx, float dz)
 	PacketWriter w(PT_CS_ROLL);
 	w.WF(m_x); w.WF(m_z); w.WF(dx); w.WF(dz);
 	Send(w);
+	m_spinning = false;     // v10: 서버는 구르면 기관총 회전을 멈춘다 → 다시 예열
 	g_stats.rolls++;
 	m_rolling = true;
 	m_rollStart = now;
@@ -888,7 +947,7 @@ bool Dummy::TryRoll(uint32_t now, float dx, float dz)
 	if (m_stamina <= 0.0f) { m_stamina = std::max(m_stamina, -5.0f); m_exhausted = true; }
 	m_rollFromX = m_x; m_rollFromZ = m_z;
 	m_rollToX = cx; m_rollToZ = cz;
-	m_aim = ToAim(dx, dz);
+	m_wantAim = ToAim(dx, dz);
 	return true;
 }
 
@@ -914,41 +973,62 @@ void Dummy::SelectTarget(uint32_t now)
 {
 	float range = std::min(g_cfg.engageRange, m_weapon.range - 2.0f);
 	float r2 = range * range;
+	(void)now;
 
-	// 가까운 후보 8명까지 모아서, 가까운 순으로 시야선(벽) 검사
-	struct Cand { float d2; uint32_t id; float x, z; };
+	// v10 (20.8): 한번 잡은 대상은 인식 거리를 벗어날 때까지 유지 (벽 뒤로 가도 바라보며 따라감, 사격은 시야선이 열릴 때만).
+	// 대상이 빈사가 되면 다시 고른다: 빈사가 아닌 적이 보이면 그쪽, 없으면 빈사 적을 계속
+	bool keepDowned = false;
+	if (m_targetId)
+	{
+		auto it = m_remotes.find(m_targetId);
+		if (it != m_remotes.end() && it->second.team != m_team)
+		{
+			float dx = it->second.x - m_x, dz = it->second.z - m_z;
+			if (dx * dx + dz * dz <= r2)
+			{
+				if (!it->second.downed) return;
+				keepDowned = true;
+			}
+		}
+	}
+
+	// 새 대상: 바라보는 방향 앞 view_cone_deg 안 + 인식 거리 + 벽에 가리지 않음. 빈사 아닌 적 먼저, 가까운 순
+	const float half = g_cfg.viewConeDeg * 0.5f;
+	struct Cand { float key; uint32_t id; float x, z; };
 	Cand best[8];
 	int nBest = 0;
 	for (const auto& kv : m_remotes)
 	{
 		const RemotePlayer& p = kv.second;
 		if (p.team == m_team) continue;     // 아군은 쏘지 않는다 (18.10)
-		if (p.downed) continue;             // 빈사는 쏘지 않는다 (교전으로 보지 않음 → 구하기가 끊기지 않게)
 		float age = std::min(TimeDiff(now, p.t), REMOTE_EXTRAPOLATE_MAX_MS) / 1000.0f;
 		float x = p.x + p.vx * age, z = p.z + p.vz * age;
 		float dx = x - m_x, dz = z - m_z;
 		float d2 = dx * dx + dz * dz;
 		if (d2 > r2) continue;
-		if (nBest < 8) best[nBest++] = { d2, kv.first, x, z };
+		if (d2 > 0.25f && AngleDiff(m_aim, ToAim(dx, dz)) > half) continue;
+		float key = d2 + (p.downed ? 1.0e7f : 0.0f);
+		if (nBest < 8) best[nBest++] = { key, kv.first, x, z };
 		else
 		{
 			int worst = 0;
-			for (int i = 1; i < 8; i++) if (best[i].d2 > best[worst].d2) worst = i;
-			if (d2 < best[worst].d2) best[worst] = { d2, kv.first, x, z };
+			for (int i = 1; i < 8; i++) if (best[i].key > best[worst].key) worst = i;
+			if (key < best[worst].key) best[worst] = { key, kv.first, x, z };
 		}
 	}
-	std::sort(best, best + nBest, [](const Cand& a, const Cand& b) { return a.d2 < b.d2; });
+	std::sort(best, best + nBest, [](const Cand& a, const Cand& b) { return a.key < b.key; });
 
-	m_targetId = 0;
 	int checks = std::min(nBest, MAX_LOS_CHECKS);
 	for (int i = 0; i < checks; i++)
 	{
+		if (keepDowned && best[i].key >= 1.0e7f) return;      // 빈사 아닌 적이 없으면 지금 대상 유지
 		if (!g_map.SegmentBlocked(m_x, m_z, best[i].x, best[i].z, true))
 		{
 			m_targetId = best[i].id;
 			return;
 		}
 	}
+	if (!keepDowned) m_targetId = 0;
 }
 
 void Dummy::Fire(uint32_t now, float tx, float tz, float tvx, float tvz)
@@ -960,8 +1040,8 @@ void Dummy::Fire(uint32_t now, float tx, float tz, float tvx, float tvz)
 	if (Rand01() >= m_weak) { ax = tx + tvx * flight; az = tz + tvz * flight; }
 	dx = ax - m_x; dz = az - m_z;
 	float dist = sqrtf(dx * dx + dz * dz);
-	if (dist < 0.01f || dist > m_weapon.range) { m_targetId = 0; return; }
-	if (g_map.SegmentBlocked(m_x, m_z, ax, az, true)) { m_targetId = 0; return; }     // 벽에 막힘
+	if (dist < 0.01f || dist > m_weapon.range) return;
+	if (g_map.SegmentBlocked(m_x, m_z, ax, az, true)) return;     // 벽에 막힘: 대상은 유지하고 쏘지 않음 (v10)
 
 	// 조준 오차 ±aim_error_max_deg × 약함
 	float err = (Rand01() * 2.0f - 1.0f) * g_cfg.aimErrorMaxDeg * m_weak * PI_F / 180.0f;
@@ -985,6 +1065,7 @@ void Dummy::Fire(uint32_t now, float tx, float tz, float tvx, float tvz)
 	w.W8(0);
 	Send(w);
 	g_stats.shots++;
+	if (m_weapon.magazine > 0 && m_ammo[AmmoSlot()] > 0 && --m_ammo[AmmoSlot()] == 0) StartReload(now);
 
 	// 연사 간격 × 1.1(서버 토큰 버킷 여유) × (1 + 약함)
 	m_nextFire = now + (uint32_t)(m_weapon.intervalMs * 1.1f * (1.0f + m_weak)) + (uint32_t)RandInt(0, 20);
@@ -1132,7 +1213,7 @@ void Dummy::FlushHits(uint32_t now)
 
 void Dummy::PickHeading(uint32_t now)
 {
-	float speed = Rand01() < g_cfg.sprintChance ? SprintSpeed() : m_moveSpeed;
+	float speed = Rand01() < g_cfg.sprintChance ? SprintSpeed() : Speed();
 	for (int tryN = 0; tryN < 8; tryN++)
 	{
 		float a = Rand01() * 2.0f * PI_F;
@@ -1143,7 +1224,7 @@ void Dummy::PickHeading(uint32_t now)
 		if (g_map.CircleBlocked(ax, az, m_radius) || g_map.SegmentBlocked(m_x, m_z, ax, az, false)) continue;
 		m_vx = cx * speed;
 		m_vz = cz * speed;
-		m_aim = ToAim(cx, cz);
+		m_wantAim = ToAim(cx, cz);
 		m_nextTurn = now + (uint32_t)RandInt(2000, 6000);
 		return;
 	}
@@ -1199,12 +1280,23 @@ void Dummy::CombatMove(uint32_t now, float dt, float dx, float dz, float dist, f
 	}
 	float ux = dx / dist, uz = dz / dist;
 	float mx = -uz * m_strafeSide, mz = ux * m_strafeSide;
-	if (dist < range * 0.4f) { mx -= ux * 0.8f; mz -= uz * 0.8f; }
-	else if (dist > range - 4.0f) { mx += ux * 0.8f; mz += uz * 0.8f; }
+	// v10 (20.8): 더미마다 선호 교전 거리를 다르게 + 가까운 아군에게서 떨어지기 → 한곳에 몰리지 않게
+	float prefer = range * (0.4f + 0.45f * fmodf((float)index * 0.618f, 1.0f));
+	if (dist < prefer - 4.0f) { mx -= ux * 0.8f; mz -= uz * 0.8f; }
+	else if (dist > prefer + 4.0f) { mx += ux * 0.8f; mz += uz * 0.8f; }
+	for (const auto& kv : m_remotes)
+	{
+		const RemotePlayer& q = kv.second;
+		if (q.team != m_team || q.downed) continue;
+		float ex = m_x - q.x, ez = m_z - q.z, e2 = ex * ex + ez * ez;
+		if (e2 >= 36.0f || e2 < 0.0001f) continue;
+		float e = sqrtf(e2), wgt = (6.0f - e) / 6.0f * 1.6f;
+		mx += ex / e * wgt; mz += ez / e * wgt;
+	}
 	float ml = sqrtf(mx * mx + mz * mz);
 	if (ml < 0.01f) { m_vx = m_vz = 0; return; }
-	m_vx = mx / ml * m_moveSpeed;
-	m_vz = mz / ml * m_moveSpeed;
+	m_vx = mx / ml * Speed();
+	m_vz = mz / ml * Speed();
 	if (!MoveStep(dt))
 	{
 		// 엄폐물에 막힘 → 반대쪽으로
@@ -1320,18 +1412,18 @@ bool Dummy::MoveToward(uint32_t now, float dt, float tx, float tz, int navRegion
 		float gdx = gx - m_x, gdz = gz - m_z;
 		float gd = sqrtf(gdx * gdx + gdz * gdz);
 		if (gd < 0.05f) { gdx = dx; gdz = dz; gd = d; }
-		float sp = d > 30.0f ? SprintSpeed() : m_moveSpeed;
+		float sp = d > 30.0f ? SprintSpeed() : Speed();
 		float step = std::min(sp, (useNav ? std::max(gd, 1.0f) : d) / std::max(dt, 0.01f));     // 목표를 지나치지 않게
 		m_vx = gdx / gd * step;
 		m_vz = gdz / gd * step;
 	}
-	m_aim = ToAim(m_vx, m_vz);
+	m_wantAim = ToAim(m_vx, m_vz);
 	if (!MoveStep(dt))
 	{
 		float side = Rand01() < 0.5f ? 1.0f : -1.0f;
 		float a = atan2f(m_vz, m_vx) + side * (PI_F * 0.5f + (Rand01() - 0.5f) * 0.8f);
-		m_vx = cosf(a) * m_moveSpeed;
-		m_vz = sinf(a) * m_moveSpeed;
+		m_vx = cosf(a) * Speed();
+		m_vz = sinf(a) * Speed();
 		m_detourUntil = now + (useNav ? 250 : 600 + (uint32_t)RandInt(0, 600));
 		m_forceMove = true;
 	}
@@ -1451,7 +1543,7 @@ std::string Dummy::DebugState() const
 void Dummy::UpdateStamina(uint32_t now, float dt)
 {
 	float sp = sqrtf(m_vx * m_vx + m_vz * m_vz);
-	if (sp > m_moveSpeed * 1.05f)
+	if (sp > Speed() * 1.05f)
 	{
 		m_stamina -= g_cfg.staminaSprintPerSec * dt;
 		m_staminaUsedAt = now;
@@ -1460,11 +1552,11 @@ void Dummy::UpdateStamina(uint32_t now, float dt)
 	else if (TimeDiff(now, m_staminaUsedAt) >= g_cfg.staminaRegenDelayMs)
 		m_stamina = std::min(g_cfg.staminaMax, m_stamina + g_cfg.staminaRegenPerSec * dt);
 	if (m_exhausted && m_stamina >= g_cfg.staminaResume) m_exhausted = false;
-	if (m_exhausted && sp > m_moveSpeed)
+	if (m_exhausted && sp > Speed())
 	{
 		// 지쳤으면 걷기 속도로
-		m_vx = m_vx / sp * m_moveSpeed;
-		m_vz = m_vz / sp * m_moveSpeed;
+		m_vx = m_vx / sp * Speed();
+		m_vz = m_vz / sp * Speed();
 	}
 }
 
@@ -1504,7 +1596,7 @@ bool Dummy::ReviveTick(uint32_t now, float dt)
 		}
 		if (d > 2.0f) { m_reviveSent = false; MoveToPoint(now, dt, t.x, t.z); return true; }
 		if (m_vx != 0 || m_vz != 0) { m_vx = m_vz = 0; m_forceMove = true; }
-		m_aim = ToAim(dx, dz);
+		m_wantAim = ToAim(dx, dz);
 		if (!m_reviveSent)
 		{
 			SendMoveIfNeeded(now);
@@ -1555,14 +1647,103 @@ bool Dummy::FollowTick(uint32_t now, float dt)
 	if (g_map.CircleBlocked(gx, gz, m_radius)) { gx = lx; gz = lz; }
 	float gdx = gx - m_x, gdz = gz - m_z;
 	float gd = sqrtf(gdx * gdx + gdz * gdz);
-	if (d > g_cfg.followRange || gd > 2.5f)
+	// v10 (20.8): 파티장 follow_range(60m) 안에서는 자유 행동, 벗어나면 그 60% 안으로 돌아올 때까지 따라간다
+	if (d > g_cfg.followRange) m_followBack = true;
+	if (m_followBack && (d < g_cfg.followRange * 0.6f || gd < 2.5f)) m_followBack = false;
+	if (m_followBack)
 	{
 		ReleaseCaptureHold();
-		int reg = MapConst::RegionOfPos(lx, lz);
-		(void)reg;
 		MoveToPoint(now, dt, gx, gz);
 		return true;
 	}
-	if (m_vx != 0 || m_vz != 0) { m_vx = m_vz = 0; m_forceMove = true; }
+	return false;
+}
+
+////////////////////////////////////////////////////////////////////////
+// v10 탄창 · 예열 · 진열대 · 회전 보간 (game-spec 20.8)
+////////////////////////////////////////////////////////////////////////
+void Dummy::RefillAmmo()
+{
+	const WeaponInfo* s = m_specialId ? FindDef(m_specialId) : nullptr;
+	const WeaponInfo* b = FindDef(m_pistolId);
+	m_ammo[0] = s ? s->magazine : 0;
+	m_ammo[1] = b ? b->magazine : 0;
+	m_reloading = false;
+}
+
+void Dummy::StartReload(uint32_t now)
+{
+	if (m_weapon.magazine == 0 || m_reloading) return;
+	SetSpin(false, now);
+	PacketWriter w(PT_CS_RELOAD);
+	w.W8(m_weapon.id);
+	Send(w);
+	m_reloading = true;
+	m_reloadUntil = now + m_weapon.reloadMs + 80;
+}
+
+void Dummy::SetSpin(bool on, uint32_t now)
+{
+	if (m_spinning == on) return;
+	if (on && m_weapon.spinUpMs == 0) return;
+	m_spinning = on;
+	if (on) m_spinStart = now;
+	PacketWriter w(PT_CS_SPIN);
+	w.W8(on ? 1 : 0);
+	Send(w);
+}
+
+// 쏠 수 있으면 true. 재장전 중·탄 없음(→ 재장전 시작)·예열 중(→ 예열 시작)이면 false
+bool Dummy::AmmoReady(uint32_t now)
+{
+	if (m_reloading)
+	{
+		if (TimeDiff(now, m_reloadUntil) < 0) return false;
+		m_reloading = false;
+		m_ammo[AmmoSlot()] = m_weapon.magazine;
+	}
+	if (m_weapon.magazine > 0 && m_ammo[AmmoSlot()] == 0) { StartReload(now); return false; }
+	if (m_weapon.spinUpMs > 0)
+	{
+		if (!m_spinning) { SetSpin(true, now); return false; }
+		if (TimeDiff(now, m_spinStart) < (int)m_weapon.spinUpMs + 40) return false;
+	}
 	return true;
+}
+
+// 본진에서 태어나면 진열대에서 특수 무기 하나를 무작위로 가져간다 (20.3)
+void Dummy::RackTick(uint32_t now)
+{
+	if (!m_rackAt || TimeDiff(now, m_rackAt) < 0 || m_defCount == 0) return;     // 무기표를 받기 전이면 기다린다
+	m_rackAt = 0;
+	if (m_specialId != 0 || m_downed) return;
+	if (War::RegionX(MapConst::RegionOfPos(m_x, m_z)) != War::BaseColumn(m_team)) return;
+	uint8_t ids[8];
+	int n = 0;
+	for (int i = 0; i < m_defCount && n < 8; i++) if (m_defs[i].slot == 1) ids[n++] = m_defs[i].id;
+	if (n == 0) return;
+	PacketWriter w(PT_CS_TAKE_RACK);
+	w.W8(ids[RandInt(0, n - 1)]);
+	Send(w);
+}
+
+// 바라보는 방향 보간: 임계 감쇠 스프링(천천히 시작해 빨라졌다가 멈춤, 등속 아님).
+// 정착 시간 = 평소 0.15~0.4초, 대상 없이 맞았을 때 공격 방향 0.2~0.5초 (약함 0 → 1)
+void Dummy::UpdateFacing(uint32_t now, float dt)
+{
+	float want = m_wantAim;
+	bool hit = m_targetId == 0 && TimeDiff(now, m_hitLookUntil) < 0;
+	if (hit) want = m_hitLookAim;
+	else if (m_targetId == 0 && (m_vx != 0 || m_vz != 0)) want = m_wantAim = ToAim(m_vx, m_vz);     // 대상이 없으면 가는 방향
+	float settle = (hit ? 0.2f + 0.3f * m_weak : 0.15f + 0.25f * m_weak);
+	float wn = 5.8f / settle;
+	int steps = std::max(1, (int)ceilf(dt / 0.01f));
+	float h = dt / (float)steps;
+	for (int i = 0; i < steps; i++)
+	{
+		float d = fmodf(want - m_aim + 540.0f, 360.0f) - 180.0f;
+		m_aimVel += (wn * wn * d - 2.0f * wn * m_aimVel) * h;
+		m_aim += m_aimVel * h;
+	}
+	m_aim = fmodf(m_aim + 720.0f, 360.0f);
 }

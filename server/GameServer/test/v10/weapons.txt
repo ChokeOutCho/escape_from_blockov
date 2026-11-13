@@ -1,0 +1,10 @@
+# 무기 테이블 (game-spec 5장, 20장). 서버가 SC_WEAPON_DEFS로 클라에 보내는 단일 진실 원본.
+# id name damage range speed intervalMs radius magazine reloadMs spreadDeg pellets pierce jitterDeg durability slot movePct spinUpMs
+#  - damage: 산탄 1발당 피해, spreadDeg: 산탄 전체 확산각(±spreadDeg/2), jitterDeg: 발사 방향 흔들림(±)
+#  - magazine: 탄창(예비 탄 무한), reloadMs: 재장전 시간, durability: v10부터 쓰지 않음(0)
+#  - slot: 1 특수 무기 / 2 기본 무기, movePct: 들고 있을 때 이동속도 증감(%), spinUpMs: 예열(기관총)
+1 Pistol  10 25 200 400  0.3 5  2000  0  1 0 3 0 2  10 0
+2 Shotgun 15 20 300 300  0.3 2  1500  12 5 0 0 0 1  0  0
+3 Sniper  40 40 400 2000 0.2 1  4000  0  1 0 0 0 1 -15 0
+4 MG      7  25 200 100  0.2 50 10000 0  1 0 5 0 1 -20 1000
+5 Rifle   10 25 200 200  0.2 10 4000  0  1 0 2 0 1 -5  0

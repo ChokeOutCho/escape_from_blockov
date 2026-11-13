@@ -23,6 +23,9 @@ namespace Blockov.Game
         public ushort Durability;
         /// <summary>1 특수 무기, 2 기본 무기</summary>
         public byte Slot;
+        /// <summary>v10 들고 있을 때 이동속도 배율 / 예열(ms, 기관총)</summary>
+        public float MoveMult = 1f;
+        public ushort SpinUpMs;
         public string Name;
     }
 
@@ -58,13 +61,14 @@ namespace Blockov.Game
         /// <summary>v8 내 진영 (SC_ENTER_GAME.Team). 0 = 블루팀(L, 왼쪽), 1 = 레드팀(R, 오른쪽). v9: 영토 소유 2 = 중립</summary>
         public static byte MyTeam;
         public const byte TeamL = 0, TeamR = 1, TeamNeutral = 2;
-        public static string TeamName(byte t) => t == TeamL ? "블루팀" : t == TeamR ? "레드팀" : "중립";
+        public static string TeamName(byte t) => t == TeamL ? "A팀" : t == TeamR ? "B팀" : "중립";
         public static readonly UnityEngine.Color ColorL = new UnityEngine.Color(0.3f, 0.6f, 1f);
         public static readonly UnityEngine.Color ColorR = new UnityEngine.Color(1f, 0.33f, 0.3f);
         public static readonly UnityEngine.Color ColorNeutral = new UnityEngine.Color(0.72f, 0.72f, 0.72f);
         public static readonly UnityEngine.Color ColorParty = new UnityEngine.Color(0.55f, 0.95f, 0.35f);
-        public static UnityEngine.Color TeamColor(byte t) => t == TeamL ? ColorL : t == TeamR ? ColorR : ColorNeutral;
-        public const float CaptureRange = 6f;         // 서버 capture_range (v9 19.3: 영역 안에 서 있으면 점령)
+        /// <summary>v10 (20.9): 색은 나를 기준으로 — 우리 진영 파랑(ColorL), 상대 진영 빨강(ColorR), 중립 회색</summary>
+        public static UnityEngine.Color TeamColor(byte t) => t == TeamNeutral || t > TeamR ? ColorNeutral : (t == MyTeam ? ColorL : ColorR);
+        public const float CaptureRange = 20f;        // 서버 capture_range (v10 20.4)
 
         public static uint MyPlayerId;
         public static string MyName = "";
@@ -153,6 +157,9 @@ namespace Blockov.Game
                     Slot = r.ReadByte(),
                 };
                 r.Skip(2);
+                d.MoveMult = r.ReadFloat();      // v10 (42B)
+                d.SpinUpMs = r.ReadUInt16();
+                if (!(d.MoveMult > 0.05f && d.MoveMult < 5f)) d.MoveMult = 1f;
                 d.Name = WeaponName(d.Id);
                 Weapons[d.Id] = d;
             }
@@ -215,6 +222,8 @@ namespace Blockov.Game
                 case 1: return "권총";
                 case 2: return "샷건";
                 case 3: return "저격총";
+                case 4: return "기관총";
+                case 5: return "소총";
                 default: return id == 0 ? "없음" : $"무기 {id}";
             }
         }
@@ -224,14 +233,42 @@ namespace Blockov.Game
         ////////////////////////////////////////////////////////////////
         public const byte SlotSpecial = 1, SlotPistol = 2, SlotBandage = 3;
         public const int MaxBandages = 5;
-        public const float BandageSeconds = 2f;
+        public const float BandageSeconds = 3f;       // v10 서버 bandage_ms
         public const int BandageHeal = 30;            // 서버 bandage_heal (22.3)
         public const float BandageMoveMult = 0.5f;     // 붕대 사용 중 걷기 속도 배율 (21.4)
-        public const float RollSeconds = 0.25f, RollSpeedMult = 3f;      // v9: 구르기 쿨타임 없음 → 스태미나 (19.8)
+        public const float RollSeconds = 0.25f, RollSpeedMult = 3f, RollDistance = 6f;   // v10: 거리 고정 6m (서버 roll_distance)      // v9: 구르기 쿨타임 없음 → 스태미나 (19.8)
         // v9 스태미나 (서버 stamina_* 기본값과 같아야 한다, 19.8)
-        public const float StaminaMax = 100f, StaminaSprintPerSec = 20f, StaminaRoll = 30f, StaminaRegenPerSec = 25f, StaminaResume = 20f, StaminaRegenDelay = 0.8f;
+        // v10 (20.1): 달리기 없음. 구르기 게이지 2칸 = 스태미나 200, 1회 100, 한 칸 3초 회복 (서버 stamina_*)
+        public const float StaminaMax = 200f, StaminaSprintPerSec = 0f, StaminaRoll = 100f, StaminaRegenPerSec = 33.34f, StaminaResume = 0f, StaminaRegenDelay = 0f;
+        // v10 민병대 (20.5): 본진 열에 들어가면 +200%에서 10초 동안 0으로
+        public const float MilitiaSeconds = 10f, MilitiaBonus = 2f;
+        /// <summary>내 민병대 시작 (Time.time, 서버 SC_MILITIA 기준. 음수 = 없음)</summary>
+        public static float MilitiaStart = -100f;
+        public static float MilitiaMult(float start) { float k = 1f - (UnityEngine.Time.time - start) / MilitiaSeconds; return start >= 0 && k > 0 ? 1f + MilitiaBonus * k : 1f; }
+        /// <summary>v10.1: 이동 속도용 민병대는 서버 시각 기준 (Time.time은 프레임이 끊기면 늦어져 서버보다 빨라짐 → 속도 위반 킥)</summary>
+        public static double MilitiaStartMs = -1;
+        public static float MilitiaMultNow()
+        {
+            var net = NetworkManager.Instance;
+            if (MilitiaStartMs < 0 || net == null) return 1f;
+            float k = 1f - (float)((net.EstServerNow - MilitiaStartMs) / 1000.0) / MilitiaSeconds;
+            return k > 0 ? 1f + MilitiaBonus * Mathf01(k) : 1f;
+        }
+        static float Mathf01(float v) => v < 0 ? 0 : (v > 1 ? 1 : v);
+        // v10 탄창 (20.2): [0] 특수 무기, [1] 권총. 클라 예측 + 서버 SC_AMMO 보정
+        public static readonly ushort[] Ammo = new ushort[2];
+        public static bool Reloading;
+        public static float ReloadStart, ReloadEnd;      // Time.time
+        public static int AmmoSlot => Equipped == SlotSpecial && SpecialWeaponId != 0 ? 0 : 1;
+        public static void RefillAmmo()
+        {
+            Ammo[0] = SpecialWeaponId != 0 && Weapons.TryGetValue(SpecialWeaponId, out var s) ? s.MagazineSize : (ushort)0;
+            Ammo[1] = Weapons.TryGetValue(PistolWeaponId, out var b) ? b.MagazineSize : (ushort)0;
+            Reloading = false;
+        }
+        public const float RackRange = 2.5f;          // 진열대 무기 F 거리 (서버 rack_range는 여유 있게 9m)
         // v9 빈사 (19.15): 빈사 체력 100, 기어가기 2m/s, 아군이 2m 안에서 F 5초 → 체력 30으로 부활
-        public const float DownedHpMax = 100f, DownedSpeed = 2f, ReviveRange = 2f, ReviveSeconds = 5f;
+        public const float DownedHpMax = 100f, DownedSpeed = 1.6f, ReviveRange = 2f, ReviveSeconds = 5f;
         public const float DeathFallSeconds = 2f;      // 사망 쓰러짐 연출
         public const float InteractRange = 2.5f, LootCloseRange = 3f;
         public const float BagOpenSeconds = 1f, AirdropOpenSeconds = 2f;
@@ -244,8 +281,14 @@ namespace Blockov.Game
 
         public static void ReadInventory(PacketReader r)
         {
+            byte prevSpecial = SpecialWeaponId;
             Equipped = r.ReadByte();
             SpecialWeaponId = r.ReadByte();
+            if (SpecialWeaponId != prevSpecial)
+            {
+                Ammo[0] = SpecialWeaponId != 0 && Weapons.TryGetValue(SpecialWeaponId, out var sw) ? sw.MagazineSize : (ushort)0;
+                if (AmmoSlot == 0 || Equipped == SlotSpecial) Reloading = false;
+            }
             SpecialDurability = r.ReadUInt16();
             Bandages = r.ReadByte();
             if (Equipped == SlotSpecial && SpecialWeaponId == 0) Equipped = SlotPistol;

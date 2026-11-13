@@ -275,7 +275,8 @@ namespace
 			Line("           누적 사격 %lld  명중보고 %lld  명중확인 %lld  사망 %lld   약함 평균 %.2f (%.1f~%.1f)   특수 무기 획득 %lld",
 			     cur.shots, cur.hitsReported, cur.hitsConfirmed, cur.deaths, nAll ? wc.weakSum / nAll : 0.0, g_cfg.weaknessMin, g_cfg.weaknessMax,
 			     (long long)g_stats.specialPickups.load());
-			Line(" [진영전]  점령 시도 %lld   부활 %lld", (long long)g_stats.captureHolds.load(), (long long)g_stats.respawns.load());
+			Line(" [진영전]  점령 시도 %lld   부활 %lld   [v10] 진열대 무기 %lld   탄 보정 %lld", (long long)g_stats.captureHolds.load(), (long long)g_stats.respawns.load(),
+			     (long long)g_stats.rackTakes.load(), (long long)g_stats.ammoCorrections.load());
 			Line(" [v9]      파티 더미 %d   로비 봇 %d (누적 %lld)   빈사 %lld   구하기 시작 %lld / 완료 %lld   사망 후 끊기 %lld",
 			     g_fillParty, g_botCount, (long long)g_stats.botsAdded.load(), (long long)g_stats.downs.load(),
 			     (long long)g_stats.reviveStarts.load(), (long long)g_stats.revives.load(), (long long)g_stats.quits.load());

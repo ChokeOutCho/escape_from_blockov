@@ -11,7 +11,7 @@ namespace Blockov.Net
         public const int HeaderSize = 5;
         public const int MaxPayload = 512;    // 서버 PAYLOAD_LEN_DEFAULT
 
-        public const uint ProtocolVersion = 9;   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·빈사·로비 (game-spec 19장)
+        public const uint ProtocolVersion = 10;  // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·빈사·로비 (game-spec 19장)
         public const int NameLength = 12;     // WCHAR Name[12]
         public const int MaxHitItems = 29;    // CS_HIT_REPORT (3 + 17n <= 512)
         public const uint HitTargetCover = 0x80000000u;   // CS_HIT_REPORT TargetID = 0x80000000 | CoverId
@@ -59,6 +59,10 @@ namespace Blockov.Net
         CS_LOBBY_BOT = 3024,        // BYTE Slot, BYTE Add (파티장)
         CS_LOBBY_START = 3025,      // BYTE Team (파티장)
         CS_LOBBY_LEAVE = 3026,
+        // v10 (game-spec 20장)
+        CS_RELOAD = 3027,           // BYTE WeaponId
+        CS_SPIN = 3028,             // BYTE On (기관총 예열)
+        CS_TAKE_RACK = 3029,        // BYTE WeaponId (본진 진열대)
 
         // S -> C
         SC_ENTER_GAME = 3100,
@@ -106,6 +110,11 @@ namespace Blockov.Net
         SC_LOBBY_INFO = 3140,       // char Code[6], BYTE LeaderSlot, MySlot, {BYTE Kind(0 빈칸 1 사람 2 봇), WCHAR Name[12]}[4]
         SC_LOBBY_RESULT = 3141,     // BYTE Code
         SC_DUMMY_REQUEST = 3142,    // (더미 프로세스 전용)
+        // v10
+        SC_AMMO = 3143,             // BYTE WeaponId, WORD Ammo, UINT32 ReloadEndMs (서버 보정)
+        SC_SPIN = 3144,             // UINT32 PlayerId, BYTE On
+        SC_MILITIA = 3145,          // UINT32 PlayerId, UINT32 StartMs (0 = 끝)
+        SC_WAR_STATS = 3146,        // 결과창 통계 (진영 킬·점령, 진영별 피해량 상위 5, 내 기록)
     }
 
     /// <summary>v9 SC_LOBBY_RESULT.Code</summary>

@@ -190,8 +190,28 @@ public:
 	// v6 인벤토리 (game-spec 6.1)
 	uint8_t equipped = SLOT_PISTOL;     // 1 특수 무기, 2 권총
 	uint8_t specialWeaponId = 0;        // 0 = 없음
-	uint16_t specialDurability = 0;
+	uint16_t specialDurability = 0;     // v10: 쓰지 않음
 	uint8_t bandages = 0;
+
+	// v10 탄창 (game-spec 20.2): [0] 특수 무기, [1] 권총. 서버 권위 + 클라 예측
+	uint16_t ammo[2] = { 0, 0 };
+	uint32_t reloadUntil = 0;           // 재장전 끝 시각
+	bool reloading = false;
+	uint8_t reloadSlot = 0;             // 재장전 중인 슬롯 (SLOT_SPECIAL / SLOT_PISTOL)
+	bool spinning = false;              // 기관총 예열 중·회전 중
+	uint32_t spinStart = 0;
+	// v10 민병대 (20.5): 본진 열에 들어가면 시작, 피격·사격·우리 영토 밖이면 끝
+	uint32_t militiaStart = 0;          // 0 = 없음
+	bool inBaseCol = false;
+	float speedMultHold = 1.0f;         // 이동속도 배율이 줄어든 직후 이전 값 유지 (지연 여유)
+	uint32_t speedMultHoldUntil = 0;
+	float lastViolValue = 0, lastViolLimit = 0;     // 마지막 이동 위반 값 (킥 로그)
+	float lastSpeedMult = 1.0f;
+	// v10 영역 회복 (20.4)
+	uint32_t nextHealAt = 0;
+	// v10 전쟁 통계 (20.7)
+	uint32_t damageDealt = 0;           // 적 체력에 준 피해 (빈사 체력 제외)
+	uint16_t capContrib = 0;            // 점령 단계 완료 순간 점령 원 안에 있었던 횟수
 
 	// 구르기 (4.2)
 	uint32_t rollUntil = 0;             // 구르기 끝 시각 (이 전의 CS_MOVE 무시)

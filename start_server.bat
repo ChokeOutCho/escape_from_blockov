@@ -6,7 +6,7 @@ rem    start_server.bat           게임 서버 + WS 게이트웨이 + WebGL 웹서버(8090,
 rem    start_server.bat web       + 브라우저로 http://localhost:8090/ 열기
 rem                               외부 접속: 공유기 TCP 8090 포트포워딩 + 방화벽 허용 (GAME_SPEC.md 18.4)
 rem    start_server.bat build     서버를 Release x64로 다시 빌드한 뒤 실행
-rem    start_server.bat https     + Caddy로 https://도메인/ (인증서 자동). 도메인 = deploy\domain.txt 첫 줄 또는 BLOCKOV_DOMAIN
+rem    start_server.bat https     + Caddy로 https://도메인/ (인증서 자동). 도메인 = deploy\domain.txt 첫 줄 또는 BLOCKOV_DOMAIN, 이메일 = deploy\acme_email.txt (ZeroSSL)
 rem                               필요: caddy.exe (deploy\caddy.exe 또는 PATH), 도메인 → 공인 IP, TCP 80·443 포트포워딩 (GAME_SPEC.md 19.7)
 rem    (web, build, https 는 함께 쓸 수 있음)   종료: stop_server.bat
 rem  필요: Node.js 18+, Visual C++ 재배포 패키지(x64), (빌드 시) Visual Studio 2022
@@ -30,6 +30,12 @@ for %%A in (%*) do (
 set "CADDY=caddy"
 if exist "%ROOT%deploy\caddy.exe" set "CADDY=%ROOT%deploy\caddy.exe"
 if "%DO_HTTPS%"=="1" if "%BLOCKOV_DOMAIN%"=="" if exist "%ROOT%deploy\domain.txt" set /p BLOCKOV_DOMAIN=<"%ROOT%deploy\domain.txt"
+if "%DO_HTTPS%"=="1" if "%BLOCKOV_ACME_EMAIL%"=="" if exist "%ROOT%deploy\acme_email.txt" set /p BLOCKOV_ACME_EMAIL=<"%ROOT%deploy\acme_email.txt"
+if "%DO_HTTPS%"=="1" if "%BLOCKOV_ACME_EMAIL%"=="" (
+  echo [오류] https: 인증서 계정용 이메일이 없습니다. deploy\acme_email.txt 에 이메일 한 줄을 쓰거나 BLOCKOV_ACME_EMAIL 을 설정하세요.
+  pause
+  exit /b 1
+)
 if "%DO_HTTPS%"=="1" if "%BLOCKOV_DOMAIN%"=="" (
   echo [오류] https: 도메인이 없습니다. deploy\domain.txt 에 도메인 한 줄을 쓰거나 BLOCKOV_DOMAIN 을 설정하세요.
   pause

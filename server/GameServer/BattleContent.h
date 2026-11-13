@@ -72,6 +72,23 @@ private:
 	void HandleBandage(GamePlayer* p, uint32_t now);
 	void HandleOpen(GamePlayer* p, uint32_t id, uint32_t now);
 	void HandleTake(GamePlayer* p, uint32_t id, uint8_t item, uint32_t now);
+	// v10 (game-spec 20장)
+	void HandleReload(GamePlayer* p, uint8_t weaponId, uint32_t now);
+	void HandleSpin(GamePlayer* p, uint8_t on, uint32_t now);
+	void HandleTakeRack(GamePlayer* p, uint8_t weaponId, uint32_t now);
+	const WeaponDef* SlotWeapon(const GamePlayer* p, uint8_t slot) const;
+	void RefillAmmo(GamePlayer* p);
+	void SendAmmo(GamePlayer* p, uint8_t slot);
+	void FinishReloadIfDone(GamePlayer* p, uint32_t now);
+	void StopSpin(GamePlayer* p);
+	void CancelReload(GamePlayer* p) { p->reloading = false; p->reloadUntil = 0; }
+	float MilitiaMult(const GamePlayer* p, uint32_t at) const;
+	float AllowedSpeedMult(GamePlayer* p, uint32_t now);         // 지연 여유를 둔 현재 최대 이동속도 배율
+	void SetMilitia(GamePlayer* p, uint32_t start);              // 0 = 끝
+	void UpdateZoneEffects(GamePlayer* p, uint32_t now);         // BattleWar.cpp: 민병대·영역 회복
+	void SendWarStats();
+	std::unordered_map<uint32_t, int> m_partyBaseSpawn;          // 파티 id → 이번 전쟁에서 쓰는 본진 거점 (20.6)
+	uint32_t m_teamCaptures[2] = { 0, 0 };
 	static int ExpectedLen(uint16_t type);     // 고정 길이(Type 포함), -1 = 가변(CS_HIT_REPORT), -2 = 모르는 타입
 
 	// v8 진영전 (BattleWar.cpp, game-spec 18장)

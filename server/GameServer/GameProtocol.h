@@ -8,7 +8,7 @@
 ////////////////////////////////////////////////////////////////////////
 #include <cstdint>
 
-const uint32_t GAME_PROTOCOL_VERSION = 9;   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·무작위 관전·모두 갖기 (game-spec 18장)
+const uint32_t GAME_PROTOCOL_VERSION = 10;  // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·무작위 관전·모두 갖기 (game-spec 18장)
 const int NAME_LEN = 12;                // WCHAR Name[12] (UTF-16LE, 24B)
 
 // 접두사 PT_: windows.h의 SC_MOVE/SC_CLOSE 등(WM_SYSCOMMAND) 매크로와 충돌을 피하기 위함
@@ -44,6 +44,10 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	PT_CS_LOBBY_BOT = 3024,    // BYTE Slot, BYTE Add(1 봇 추가 / 0 빼기) (파티장만)                       (4B)
 	PT_CS_LOBBY_START = 3025,  // BYTE Team (파티장만) → 파티 전원 입장                                    (3B)
 	PT_CS_LOBBY_LEAVE = 3026,  // 로비 나가기                                                              (2B)
+	// v10 (game-spec 20장)
+	PT_CS_RELOAD = 3027,       // BYTE WeaponId                                                            (3B)
+	PT_CS_SPIN = 3028,         // BYTE On (기관총 예열 시작 1 / 멈춤 0)                                     (3B)
+	PT_CS_TAKE_RACK = 3029,    // BYTE WeaponId (본진 진열대에서 특수 무기 가져가기)                         (3B)
 
 	// S -> C
 	PT_SC_ENTER_GAME = 3100,
@@ -91,6 +95,11 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	PT_SC_LOBBY_INFO = 3140,    // char Code[6], BYTE LeaderSlot, BYTE MySlot, {BYTE Kind(0 빈칸 1 사람 2 봇), WCHAR Name[12]}[4] (110B)
 	PT_SC_LOBBY_RESULT = 3141,  // BYTE Code (LOBBY_RES_*)                                                 (3B)
 	PT_SC_DUMMY_REQUEST = 3142, // 더미 프로세스에게: char Code[6], BYTE Team, BYTE Count → 그 파티로 봇 접속 (10B)
+	// v10
+	PT_SC_AMMO = 3143,          // BYTE WeaponId, WORD Ammo, UINT32 ReloadEndMs(0 = 재장전 아님) (서버 보정)   (9B)
+	PT_SC_SPIN = 3144,          // UINT32 PlayerId, BYTE On (3x3, 본인 제외)                               (7B)
+	PT_SC_MILITIA = 3145,       // UINT32 PlayerId, UINT32 StartMs (0 = 끝) (3x3, 본인 포함)               (10B)
+	PT_SC_WAR_STATS = 3146,     // UINT32 Kills[2], UINT32 Captures[2], BYTE N[2], {WCHAR Name[12], WORD Kills, WORD Caps, UINT32 Damage}[N0+N1], WORD MyKills, WORD MyCaps, UINT32 MyDamage (최대 352B)
 };
 
 // 고정 길이 페이로드 크기 (Type 포함). 수신 검증에 사용
@@ -123,6 +132,10 @@ const int LEN_CS_LOBBY_KICK = 3;
 const int LEN_CS_LOBBY_BOT = 4;
 const int LEN_CS_LOBBY_START = 3;
 const int LEN_CS_LOBBY_LEAVE = 2;
+const int LEN_CS_RELOAD = 3;
+const int LEN_CS_SPIN = 3;
+const int LEN_CS_TAKE_RACK = 3;
+const int WAR_STATS_TOP = 5;            // 진영당 피해량 상위 5명
 const int LOBBY_SLOTS = 4;
 enum en_LOBBY_RESULT : uint8_t
 {
@@ -143,7 +156,7 @@ const int PARTY_CODE_LEN = 6;
 // 목록형 패킷의 패킷당 최대 항목 수 (512B 한도)
 const int MAX_CREATE_PER_PACKET = 9;    // 3 + 54*9 = 489
 const int MAX_DELETE_PER_PACKET = 127;  // 3 + 4*127 = 511
-const int MAX_WEAPON_DEFS_PER_PACKET = 14;   // 3 + 36*14 = 507 (v6 항목 36B)
+const int MAX_WEAPON_DEFS_PER_PACKET = 12;   // 3 + 42*12 = 507 (v10 항목 42B: + float MoveMult, WORD SpinUpMs)
 const int MAX_CONTAINER_CREATE_PER_PACKET = 39;  // 3 + 13*39 = 510
 const int MAX_CONTAINER_DELETE_PER_PACKET = 127;
 const int MAX_COVER_STATE_PER_PACKET = 56;          // 3 + 9*56 = 507

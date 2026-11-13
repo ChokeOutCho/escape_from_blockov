@@ -66,3 +66,35 @@ for f,st in [(660,0.0),(880,0.09),(1100,0.18)]:
     m=tt>=st; tl=tt[m]-st
     x[m]+=np.sin(2*np.pi*f*tl)*np.exp(-tl/0.2)*np.clip(tl/0.01,0,1)
 save('sfx_heal', x, 0.55)
+# ---- v10 (game-spec 20장) ----
+def click(n_total, at, f=2500, d=0.012, g=1.0):
+    x=np.zeros(n_total); s=int(SR*at); m=min(n_total-s, int(SR*0.06))
+    tl=np.arange(m)/SR; x[s:s+m]=g*(lp(noise(m),0.6)*0.6+np.sin(2*np.pi*f*tl))*np.exp(-tl/d)
+    return x
+# 재장전: 탄창 빼기(딸깍) → 넣기(철컥) → 노리쇠 (약 1초)
+n=int(SR*1.0); x=click(n,0.05,1800,0.015,0.8)+click(n,0.45,1200,0.02,1.0)+click(n,0.50,3000,0.01,0.5)+click(n,0.78,2200,0.018,0.9)+click(n,0.83,900,0.03,0.7)
+save('sfx_reload', x, 0.7)
+# 기관총 예열: 1초 동안 올라가는 모터 '위잉'
+tt=t(1.0); f=120+380*tt**1.4; ph=2*np.pi*np.cumsum(f)/SR
+x=(np.sin(ph)+0.4*np.sin(2*ph)+0.2*np.sin(3*ph))*np.clip(tt/0.05,0,1)*(0.5+0.5*tt) + 0.15*lp(noise(len(tt)),0.2)
+save('sfx_spin_up', x, 0.55)
+# 기관총 회전 유지: 0.5초 반복 (끝과 처음이 이어지게 정수 주기)
+tt=t(0.5); ph=2*np.pi*500*tt
+x=np.sin(ph)+0.4*np.sin(2*ph)+0.2*np.sin(3*ph)+0.12*np.sin(2*np.pi*40*tt)
+save('sfx_spin_loop', x, 0.5)
+# 기관총 회전 멈춤: 1초 동안 내려감
+tt=t(1.0); f=500-420*tt**0.7; ph=2*np.pi*np.cumsum(f)/SR
+x=(np.sin(ph)+0.4*np.sin(2*ph)+0.2*np.sin(3*ph))*(1-tt)**1.5
+save('sfx_spin_down', x, 0.5)
+# 기관총 발사: 아주 짧은 크랙
+n=int(SR*0.12); x=lp(noise(n),0.55)*env(n,0.001,0.02)+0.5*np.sin(2*np.pi*170*t(0.12))*env(n,0.001,0.03)
+save('sfx_mg', x, 0.8)
+# 소총: 권총보다 날카롭고 조금 긴 꼬리
+n=int(SR*0.3); x=lp(noise(n),0.7)*env(n,0.001,0.045)+0.6*np.sin(2*np.pi*190*t(0.3)*(1-0.3*t(0.3)))*env(n,0.001,0.06)+0.2*lp(noise(n),0.1)*env(n,0.005,0.12)
+save('sfx_rifle', x, 0.9)
+# 발소리: 낮고 짧은 툭
+n=int(SR*0.09); x=lp(noise(n),0.08)*env(n,0.003,0.025)+0.5*np.sin(2*np.pi*90*t(0.09))*env(n,0.002,0.02)
+save('sfx_step', x, 0.6)
+# 진열대 무기 집기: 금속 철컥 2번
+n=int(SR*0.35); x=click(n,0.0,2600,0.015,0.9)+click(n,0.12,1500,0.025,1.0)
+save('sfx_rack', x, 0.7)
