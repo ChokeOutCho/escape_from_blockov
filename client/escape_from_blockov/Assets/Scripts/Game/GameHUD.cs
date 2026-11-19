@@ -972,7 +972,7 @@ namespace Blockov.Game
         }
 
         ////////////////////////////////////////////////////////////////
-        // 전체 맵 (M): v9 가로 1050 x 세로 750, 구역 번호 1~35(3x3 섹터), 나, 카메라 범위, 에어드랍. 적은 표시하지 않음 (19.8, 20.3, 21.2~21.3)
+        // 전체 맵 (M): v11 가로 960 x 세로 480, 거점 영토(가장 가까운 거점)·이름·연결표, 나, 카메라 범위, 에어드랍. 적은 표시하지 않음 (19.8, 20.3, 22.2)
         //  휠 = 1~8배 줌(마우스 지점 고정), 좌클릭 드래그 = 이동. 열 때마다 1배·내 위치 기준
         //  사망 중: 쓸 수 있는 부활 거점(본진 포함)에 마우스를 올리면 강조, 클릭하면 선택 (19.16)
         ////////////////////////////////////////////////////////////////
@@ -981,6 +981,8 @@ namespace Blockov.Game
         Texture2D _minimap;
         GUIStyle _regionStyle;
         int _regionStyleSize = -1;
+        TerritoryTexture _mapTerr;
+        float _mapTerrNext;
         float _mapZoom = 1f;
         Vector2 _mapCenter;
         Rect _mapRect;
@@ -1080,38 +1082,22 @@ namespace Blockov.Game
             Vector2 L(Vector2 p) => new Vector2(p.x - r.x, p.y - r.y);
             DrawWarOverlay(vw, vh, minX, minZ, r);
 
-            // 구역(3x3 섹터 = 150m) 경계선 굵게 + 가운데 큰 번호 1~35 (21.2)
-            float reg = SectorGrid.DefaultSectorSize * GameSession.RegionSectors;
-            int regX = GameSession.RegionCountX, regY = GameSession.RegionCountY;
-            float regPx = reg / vw * r.width;
-            var border = new Color(0.95f, 0.9f, 0.7f, 0.45f);
-            float bw = Mathf.Max(2f, UiKit.Px(2));
-            for (int i = 0; i <= regX; i++)
-            {
-                var px = L(ToScreen(new Vector2(i * reg, 0)));
-                if (px.x >= -bw && px.x <= r.width + bw) UiKit.Rect(new Rect(px.x - bw / 2, 0, bw, r.height), border);
-            }
-            for (int i = 0; i <= regY; i++)
-            {
-                var px = L(ToScreen(new Vector2(0, i * reg)));
-                if (px.y >= -bw && px.y <= r.height + bw) UiKit.Rect(new Rect(0, px.y - bw / 2, r.width, bw), border);
-            }
-            int rfs = Mathf.Clamp(Mathf.RoundToInt(regPx * 0.32f), 10, 72);
+            // v11 거점 이름 (22.2): 깃발 아래 큰 글자. 영토 색·경계는 DrawWarOverlay
+            float regPx = 120f / vw * r.width;
+            int rfs = Mathf.Clamp(Mathf.RoundToInt(regPx * 0.16f), 10, 40);
             if (_regionStyle == null || _regionStyleSize != rfs)
             {
                 _regionStyle = new GUIStyle(UiKit.LabelCenter) { fontSize = rfs, fontStyle = FontStyle.Bold, richText = false, clipping = TextClipping.Overflow };
-                _regionStyle.normal.textColor = new Color(1f, 1f, 1f, 0.3f);
+                _regionStyle.normal.textColor = new Color(1f, 1f, 1f, 0.55f);
                 _regionStyleSize = rfs;
             }
             if (Event.current.type == EventType.Repaint)
-                for (int gy = 0; gy < regY; gy++)
-                    for (int gx = 0; gx < regX; gx++)
-                    {
-                        var c = L(ToScreen(new Vector2((gx + 0.5f) * reg, (gy + 0.5f) * reg)));
-                        if (c.x < -regPx || c.x > r.width + regPx || c.y < -regPx || c.y > r.height + regPx) continue;
-                        GUI.Label(new Rect(c.x - regPx / 2, c.y - regPx / 2, regPx, regPx),
-                            GameSession.RegionNumber(gx * GameSession.RegionSectors, gy * GameSession.RegionSectors).ToString(), _regionStyle);
-                    }
+                for (int reg = 0; reg < WarSession.Regions; reg++)
+                {
+                    var c = L(ToScreen(WarSession.Center(reg)));
+                    if (c.x < -200 || c.x > r.width + 200 || c.y < -100 || c.y > r.height + 100) continue;
+                    GUI.Label(new Rect(c.x - 100, c.y + UiKit.Px(6), 200, rfs * 1.4f), WarSession.Label(reg), _regionStyle);
+                }
 
             // 카메라가 보는 범위
             if (cam != null && cam.orthographic && !dead)
@@ -1192,50 +1178,63 @@ namespace Blockov.Game
 
         /// <summary>
         /// v8 전체 맵 진영전 표시 (18.11, GUI.BeginClip(r) 안에서 호출):
-        /// 구역 색(블루·레드·중립 회색), 전선(소유가 다른 구역 사이 변) 굵은 선, 고립 구역 남은 초, 깃발 + 게이지, 부활 거점(사망 중이면 클릭해서 선택)
+        /// v11 거점 영토 색(블루·레드·중립 회색), 전선(소유가 다른 거점 영토 경계) 흰 선, 연결표 점선, 고립 남은 초, 깃발 + 게이지, 부활 거점(사망 중이면 클릭해서 선택)
         /// </summary>
         void DrawWarOverlay(float vw, float vh, float minX, float minZ, Rect r)
         {
             if (!WarSession.Known) return;
             var net = NetworkManager.Instance;
             double now = net != null ? net.EstServerNow : 0;
-            float S = WarSession.RegionSize;
             Vector2 P(float wx, float wz) => new Vector2((wx - minX) / vw * r.width, r.height - (wz - minZ) / vh * r.height);
             float blink = 0.5f + 0.5f * Mathf.Sin(Time.time * 5f);
 
-            // 구역 색
-            for (int reg = 0; reg < WarSession.Regions; reg++)
+            // v11 거점 영토 색 (가장 가까운 거점, 2m 칸 텍스처): 내가 점령 가능한 거점 점멸, 고립은 어둡게, 전선은 흰 경계 (22.2)
+            if (_mapTerr == null) _mapTerr = new TerritoryTexture(2f);
+            if (Time.unscaledTime >= _mapTerrNext)
             {
-                var a = P(WarSession.RegionX(reg) * S, (WarSession.RegionY(reg) + 1) * S);
-                var b = P((WarSession.RegionX(reg) + 1) * S, WarSession.RegionY(reg) * S);
-                var c = GameSession.TeamColor(WarSession.Owner[reg]);
-                c.a = WarSession.IsBase(reg) ? 0.32f : 0.2f;
-                if (WarSession.CapturableBy(GameSession.MyTeam, reg)) c.a += 0.12f * blink;     // 내가 점령 가능한 구역 점멸
-                UiKit.Rect(new Rect(a.x, a.y, b.x - a.x, b.y - a.y), c);
-                var st = WarSession.State[reg];
-                if ((st.Flags & WarSession.FlagIsolated) != 0 && st.IsolateFlipMs > 0)
+                _mapTerrNext = Time.unscaledTime + 0.1f;
+                var fill = new Color[WarSession.Regions];
+                for (int reg = 0; reg < WarSession.Regions; reg++)
                 {
-                    int sec = Mathf.Max(0, Mathf.CeilToInt((float)((st.IsolateFlipMs - now) / 1000.0)));
-                    UiKit.Rect(new Rect(a.x, a.y, b.x - a.x, b.y - a.y), new Color(0, 0, 0, 0.25f));
-                    UiKit.ShadowLabel(new Rect(a.x, b.y - UiKit.Px(22), b.x - a.x, UiKit.Px(20)), $"고립 {sec / 60}:{sec % 60:00}", UiKit.Sized(UiKit.LabelCenter, 13), new Color(1f, 0.5f, 0.45f));
+                    var c = GameSession.TeamColor(WarSession.Owner[reg]);
+                    c.a = WarSession.IsBase(reg) ? 0.32f : 0.2f;
+                    if (WarSession.CapturableBy(GameSession.MyTeam, reg)) c.a += 0.12f * blink;
+                    if ((WarSession.State[reg].Flags & WarSession.FlagIsolated) != 0) c = Color.Lerp(c, new Color(0, 0, 0, c.a + 0.15f), 0.4f);
+                    fill[reg] = c;
                 }
+                _mapTerr.Paint(fill, new Color(1f, 1f, 1f, 0.9f), new Color(1f, 1f, 1f, 0.25f));
             }
-            // 전선
-            float lw = Mathf.Max(3f, UiKit.Px(4));
-            var front = new Color(1f, 1f, 1f, 0.9f);
+            GUI.DrawTextureWithTexCoords(new Rect(0, 0, r.width, r.height), _mapTerr.Texture,
+                new Rect(minX / (_mapTerr.W * _mapTerr.Cell), minZ / (_mapTerr.H * _mapTerr.Cell), vw / (_mapTerr.W * _mapTerr.Cell), vh / (_mapTerr.H * _mapTerr.Cell)), true);
+
+            // 연결표 (점령은 이웃한 거점으로만): 거점 사이 점선
+            float dot = Mathf.Max(2f, UiKit.Px(3));
+            for (int a0 = 0; a0 < WarSession.Regions; a0++)
+                foreach (int b0 in WarMapData.Adj[a0])
+                {
+                    if (b0 < a0) continue;
+                    var pa = P(WarSession.Center(a0).x, WarSession.Center(a0).y);
+                    var pb = P(WarSession.Center(b0).x, WarSession.Center(b0).y);
+                    float len = Vector2.Distance(pa, pb);
+                    int n = Mathf.Clamp(Mathf.FloorToInt(len / UiKit.Px(10)), 1, 400);
+                    bool front = WarSession.Owner[a0] != WarSession.Owner[b0];
+                    var dc = front ? new Color(1f, 0.95f, 0.6f, 0.85f) : new Color(1f, 1f, 1f, 0.35f);
+                    for (int k = 1; k < n; k++)
+                    {
+                        var q = Vector2.Lerp(pa, pb, k / (float)n);
+                        if (q.x < 0 || q.y < 0 || q.x > r.width || q.y > r.height) continue;
+                        UiKit.Rect(new Rect(q.x - dot / 2, q.y - dot / 2, dot, dot), dc);
+                    }
+                }
+
+            // 고립 거점 남은 초
             for (int reg = 0; reg < WarSession.Regions; reg++)
             {
-                int cx = WarSession.RegionX(reg), cy = WarSession.RegionY(reg);
-                if (cx + 1 < WarSession.RX && WarSession.Owner[reg] != WarSession.Owner[reg + 1])
-                {
-                    var a = P((cx + 1) * S, (cy + 1) * S); var b = P((cx + 1) * S, cy * S);
-                    UiKit.Rect(new Rect(a.x - lw / 2, a.y, lw, b.y - a.y), front);
-                }
-                if (cy + 1 < WarSession.RY && WarSession.Owner[reg] != WarSession.Owner[reg + WarSession.RX])
-                {
-                    var a = P(cx * S, (cy + 1) * S); var b = P((cx + 1) * S, (cy + 1) * S);
-                    UiKit.Rect(new Rect(a.x, a.y - lw / 2, b.x - a.x, lw), front);
-                }
+                var st = WarSession.State[reg];
+                if ((st.Flags & WarSession.FlagIsolated) == 0 || st.IsolateFlipMs <= 0) continue;
+                int sec = Mathf.Max(0, Mathf.CeilToInt((float)((st.IsolateFlipMs - now) / 1000.0)));
+                var c = P(WarSession.Center(reg).x, WarSession.Center(reg).y);
+                UiKit.ShadowLabel(new Rect(c.x - 60, c.y + UiKit.Px(30), 120, UiKit.Px(20)), $"고립 {sec / 60}:{sec % 60:00}", UiKit.Sized(UiKit.LabelCenter, 13), new Color(1f, 0.5f, 0.45f));
             }
             // 깃발
             var flab = UiKit.Sized(UiKit.LabelCenter, 11);
@@ -1300,6 +1299,7 @@ namespace Blockov.Game
         void OnDestroy()
         {
             if (_minimap != null) Destroy(_minimap);
+            _mapTerr?.Destroy();
             s_lootVisible = false;
             Cursor.visible = true;
         }

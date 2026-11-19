@@ -11,6 +11,9 @@ namespace Blockov.Game
         public long WallCells;
         public long LowCells;
         public long DestCells;
+        public long HillCells;      // v0.20 지형
+        public long RiverCells;
+        public long BridgeCells;
         public int CoverCount;
         public string ImportedAt;
     }

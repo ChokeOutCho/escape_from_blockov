@@ -6,8 +6,8 @@ namespace Blockov.Game
 {
     /// <summary>
     /// v8 진영전 월드 표시 (game-spec 18.11). 데이터는 WarSession.
-    ///  - 바닥: 구역 소유 7x5 오버레이(진영색·중립 회색, 옅게)
-    ///  - 전선: 소유가 다른 구역 사이 변을 따라 높이 1.5m 반투명 빛 띠(양쪽 색)
+    ///  - 바닥: v11 거점 영토(가장 가까운 거점, 4m 칸) 오버레이(진영색·중립 회색, 옅게)
+    ///  - 전선: 소유가 다른 거점 영토 사이 경계를 진하게 (TerritoryTexture)
     ///  - 깃발: 깃대 + 소유 색 깃발 + 바닥 원(반지름 = 점령 영역 6m, 안에 서 있으면 점령), 게이지만큼 게이지 진영 색 원이 커진다
     ///  - 알림: 점령·상실, 내 구역 공격받는 중(구역마다 10초에 1번), 고립
     /// </summary>
@@ -30,9 +30,8 @@ namespace Blockov.Game
         }
 
         Material _fx;
-        Texture2D _overlayTex;
+        TerritoryTexture _overlayTex;
         GameObject _overlay;
-        readonly List<GameObject> _strips = new List<GameObject>();
         readonly List<FlagView> _flags = new List<FlagView>();
         int _flagCountBuilt = -1;
         readonly byte[] _drawnOwner = new byte[WarSession.Regions];
@@ -53,7 +52,7 @@ namespace Blockov.Game
         void OnDestroy()
         {
             WarSession.RegionOwnerChanged -= OnOwnerChanged;
-            if (_overlayTex != null) Destroy(_overlayTex);
+            _overlayTex?.Destroy();
         }
 
         void AddNotice(string text, Color c)
@@ -83,7 +82,6 @@ namespace Blockov.Game
                 _built = true;
                 for (int r = 0; r < WarSession.Regions; r++) _drawnOwner[r] = WarSession.Owner[r];
                 PaintOverlay();
-                RebuildStrips();
             }
             if (_flagCountBuilt != WarSession.Flags.Count) BuildFlags();
             UpdateFlags();
@@ -114,11 +112,11 @@ namespace Blockov.Game
         }
 
         ////////////////////////////////////////////////////////////////
-        // 바닥 오버레이 (10x10 텍스처 1장)
+        // 바닥 오버레이 (v11: 거점 영토 텍스처 1장, 4m 칸)
         ////////////////////////////////////////////////////////////////
         void BuildOverlay()
         {
-            _overlayTex = new Texture2D(WarSession.RX, WarSession.RY, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            _overlayTex = new TerritoryTexture(4f);
             _overlay = GameObject.CreatePrimitive(PrimitiveType.Quad);
             _overlay.name = "TerritoryOverlay";
             Destroy(_overlay.GetComponent<Collider>());
@@ -126,14 +124,14 @@ namespace Blockov.Game
             rend.sharedMaterial = _fx;
             rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             rend.receiveShadows = false;
-            float sizeX = WarSession.RX * WarSession.RegionSize, sizeZ = WarSession.RY * WarSession.RegionSize;
+            float sizeX = _overlayTex.W * _overlayTex.Cell, sizeZ = _overlayTex.H * _overlayTex.Cell;
             _overlay.transform.SetParent(transform, false);
             _overlay.transform.position = new Vector3(sizeX * 0.5f, 0.03f, sizeZ * 0.5f);
             _overlay.transform.rotation = Quaternion.Euler(90f, 0f, 0f);     // 쿼드 +Y 위 → UV (0,0) = 월드 (0,0)
             _overlay.transform.localScale = new Vector3(sizeX, sizeZ, 1f);
             var mpb = new MaterialPropertyBlock();
-            mpb.SetTexture(BaseMapId, _overlayTex);
-            mpb.SetTexture(MainTexId, _overlayTex);
+            mpb.SetTexture(BaseMapId, _overlayTex.Texture);
+            mpb.SetTexture(MainTexId, _overlayTex.Texture);
             mpb.SetColor(BaseColorId, Color.white);
             mpb.SetColor(ColorId, Color.white);
             rend.SetPropertyBlock(mpb);
@@ -142,65 +140,14 @@ namespace Blockov.Game
         void PaintOverlay()
         {
             if (_overlayTex == null) return;
-            var px = new Color[WarSession.Regions];
+            var fill = new Color[WarSession.Regions];
             for (int r = 0; r < WarSession.Regions; r++)
             {
                 var c = GameSession.TeamColor(WarSession.Owner[r]);
                 c.a = WarSession.IsBase(r) ? 0.2f : 0.12f;
-                px[r] = c;      // 텍스처 (x, y) = (cx, cy) → 인덱스 cy*7+cx
+                fill[r] = c;
             }
-            _overlayTex.SetPixels(px);
-            _overlayTex.Apply(false, false);
-        }
-
-        ////////////////////////////////////////////////////////////////
-        // 전선 빛 띠
-        ////////////////////////////////////////////////////////////////
-        void RebuildStrips()
-        {
-            foreach (var s in _strips) if (s != null) Destroy(s);
-            _strips.Clear();
-            float S = WarSession.RegionSize;
-            const float h = 1.5f, t = 0.25f;
-            for (int r = 0; r < WarSession.Regions; r++)
-            {
-                int cx = WarSession.RegionX(r), cy = WarSession.RegionY(r);
-                // 오른쪽 변
-                if (cx + 1 < WarSession.RX && WarSession.Owner[r] != WarSession.Owner[r + 1])
-                {
-                    float x = (cx + 1) * S, zc = (cy + 0.5f) * S;
-                    Strip(new Vector3(x - t * 0.5f, h * 0.5f, zc), new Vector3(t, h, S), WarSession.Owner[r]);
-                    Strip(new Vector3(x + t * 0.5f, h * 0.5f, zc), new Vector3(t, h, S), WarSession.Owner[r + 1]);
-                }
-                // 위쪽 변
-                if (cy + 1 < WarSession.RY && WarSession.Owner[r] != WarSession.Owner[r + WarSession.RX])
-                {
-                    float z = (cy + 1) * S, xc = (cx + 0.5f) * S;
-                    Strip(new Vector3(xc, h * 0.5f, z - t * 0.5f), new Vector3(S, h, t), WarSession.Owner[r]);
-                    Strip(new Vector3(xc, h * 0.5f, z + t * 0.5f), new Vector3(S, h, t), WarSession.Owner[r + WarSession.RX]);
-                }
-            }
-        }
-
-        void Strip(Vector3 pos, Vector3 scale, byte team)
-        {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            go.name = "Frontline";
-            Destroy(go.GetComponent<Collider>());
-            var rend = go.GetComponent<Renderer>();
-            rend.sharedMaterial = _fx;
-            rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            rend.receiveShadows = false;
-            go.transform.SetParent(transform, false);
-            go.transform.position = pos;
-            go.transform.localScale = scale;
-            var c = GameSession.TeamColor(team);
-            c.a = 0.35f;
-            _mpb.Clear();
-            _mpb.SetColor(BaseColorId, c);
-            _mpb.SetColor(ColorId, c);
-            rend.SetPropertyBlock(_mpb);
-            _strips.Add(go);
+            _overlayTex.Paint(fill, new Color(1f, 1f, 1f, 0.45f), new Color(1f, 1f, 1f, 0.12f));
         }
 
         ////////////////////////////////////////////////////////////////

@@ -6,7 +6,7 @@ using UnityEngine;
 namespace Blockov.EditorTools
 {
     /// <summary>
-    /// 명령줄 빌드 (batchmode): 엄폐물 맵 임포트 후 WebGL 빌드 → Builds/WebGL.
+    /// 명령줄 빌드 (batchmode): v11 맵 적용(엄폐물 임포트 + 대응표 화면, MapV11Builder.ApplyToArena) 후 WebGL 빌드 → Builds/WebGL.
     /// Unity.exe -batchmode -quit -projectPath client/escape_from_blockov -buildTarget WebGL -executeMethod Blockov.EditorTools.BlockovBuild.ImportAndBuildWebGL -logFile build.log
     /// 메뉴 Blockov/Build/Import Map + WebGL 로도 실행할 수 있다. 빌드 전에 시작 로고 끄기·WebGL 템플릿(Blockov)을 적용한다.
     /// </summary>
@@ -17,8 +17,8 @@ namespace Blockov.EditorTools
         [MenuItem("Blockov/Build/Import Map + WebGL", priority = 100)]
         public static void ImportAndBuildWebGL()
         {
-            Debug.Log("[BlockovBuild] import obstacle map");
-            ObstacleMapImporter.ImportDefault();
+            Debug.Log("[BlockovBuild] import v11 map (obstacles + catalog visuals)");
+            Debug.Log(MapV11Builder.ApplyToArena());
             BuildWebGL();
         }
 

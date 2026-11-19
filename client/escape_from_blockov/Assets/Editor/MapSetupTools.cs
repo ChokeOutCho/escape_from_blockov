@@ -73,8 +73,26 @@ namespace Blockov.EditorTools
             go.GetComponent<MeshRenderer>().sharedMaterial = mat;
             GameObjectUtility.SetStaticEditorFlags(go, StaticEditorFlags.BatchingStatic);
 
+            // 4) v0.20: 바깥 경계벽(Boundary/Wall_E·W·N·S)을 월드 크기에 맞춘다 (두께 2, 높이 10, 월드 바로 바깥)
+            int walls = 0;
+            var boundary = GameObject.Find("Boundary");
+            if (boundary != null)
+            {
+                float wx = grid.WorldSizeX, wz = grid.WorldSizeY;
+                void Fit(string name, Vector3 pos, Vector3 scale)
+                {
+                    var t = boundary.transform.Find(name);
+                    if (t == null) return;
+                    t.localPosition = pos; t.localScale = scale; walls++;
+                }
+                Fit("Wall_E", new Vector3(wx + 1, 5, wz * 0.5f), new Vector3(2, 10, wz + 4));
+                Fit("Wall_W", new Vector3(-1, 5, wz * 0.5f), new Vector3(2, 10, wz + 4));
+                Fit("Wall_N", new Vector3(wx * 0.5f, 5, wz + 1), new Vector3(wx + 4, 10, 2));
+                Fit("Wall_S", new Vector3(wx * 0.5f, 5, -1), new Vector3(wx + 4, 10, 2));
+            }
+
             EditorSceneManager.MarkSceneDirty(grid.gameObject.scene);
-            return $"[Map] ground rebuilt: {count}x{grid.sectorCountY} sectors of {grid.sectorSize}m (removed {removed} old objects)";
+            return $"[Map] ground rebuilt: {count}x{grid.sectorCountY} sectors of {grid.sectorSize}m (removed {removed} old objects, boundary walls {walls})";
         }
     }
 }

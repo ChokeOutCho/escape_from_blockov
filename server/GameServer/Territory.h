@@ -1,12 +1,12 @@
 #pragma once
 ////////////////////////////////////////////////////////////////////////
-// 진영전 영토 (game-spec 18.2, 18.5). NetLib 의존 없음 (DummyClient도 사용)
-//  - 구역 7열 x 5행, 인덱스 r = cy*7 + cx. 진영 0 = 왼쪽(L), 1 = 오른쪽(R), 2 = 중립(N)
-//  - 본진: L = cx 0, R = cx 6 (항상 그 진영 소유, 점령 불가, 깃발 없음)
-//  - 시작: cx 0~2 = L, cx 3 = 중립, cx 4~6 = R
-//  - 연결 영토: 본진에서 상하좌우로 자기 구역만 밟아 닿는 구역 (중립은 어느 쪽 영토도 아님)
-//  - 점령 가능(진영 T): T 소유가 아님(상대 또는 중립) + 본진 아님 + T의 연결 영토와 상하좌우로 맞닿음
-//  - 승리: L은 cx 5(R 본진 옆 열) 구역 하나, R은 cx 1 구역 하나라도 소유하면 즉시
+// 진영전 영토 (game-spec 18.2, 18.5, v11 22.2). NetLib 의존 없음 (DummyClient도 사용)
+//  - v11: 영토 단위 = 거점 r (WarMapData::Points, map/v11 거점 연결표 13개). 진영 0 = 왼쪽(A, L), 1 = 오른쪽(B, R), 2 = 중립(N)
+//  - 본진: WarMapData::BaseL / BaseR (항상 그 진영 소유, 점령 불가, 깃발 없음)
+//  - 시작: 거점마다 WarMapData startOwner (points.json owner)
+//  - 연결 영토: 본진에서 연결표(adj)를 따라 자기 거점만 밟아 닿는 거점 (중립은 어느 쪽 영토도 아님)
+//  - 점령 가능(진영 T): T 소유가 아님(상대 또는 중립) + 본진 아님 + T의 연결 영토와 연결표로 이웃
+//  - 승리: 상대 본진과 이웃한 거점(A 기준 북3·중3·남5) 하나라도 소유하면 즉시 (최종 방어전은 아직)
 ////////////////////////////////////////////////////////////////////////
 #include <cstdint>
 #include <cstring>
@@ -14,21 +14,25 @@
 
 namespace War
 {
-	const int RX = MapConst::RegionsX;          // 열 (7)
-	const int RY = MapConst::RegionsY;          // 행 (5)
-	const int REGIONS = MapConst::Regions;      // 35
+	const int REGIONS = MapConst::Regions;      // 13
 	const uint8_t TEAM_L = 0, TEAM_R = 1;
 	const uint8_t NEUTRAL = 2;                  // 소유자 없음 (영토 owner 값)
 	const uint8_t NO_TEAM = 255;
 	const int OWNER_BYTES = 13;                 // SC_TERRITORY Owner[13]
-	const int NEUTRAL_BIT_BASE = 56;            // Owner 비트 56+r = 중립 (0~34 = R 소유)
+	const int NEUTRAL_BIT_BASE = 56;            // Owner 비트 56+r = 중립 (0~55 = R 소유)
+	static_assert(REGIONS <= NEUTRAL_BIT_BASE, "SC_TERRITORY Owner 비트는 거점 56개까지");
 
-	inline int RegionX(int r) { return r % RX; }
-	inline int RegionY(int r) { return r / RX; }
-	inline bool IsBase(int r) { int cx = RegionX(r); return cx == 0 || cx == RX - 1; }
-	inline int BaseColumn(uint8_t team) { return team == TEAM_L ? 0 : RX - 1; }
+	inline bool IsBase(int r) { return r >= 0 && r < REGIONS && WarMapData::Points[r].isBase; }
+	inline int BasePoint(uint8_t team) { return team == TEAM_L ? WarMapData::BaseL : WarMapData::BaseR; }
 	inline uint8_t Other(uint8_t team) { return team == TEAM_L ? TEAM_R : TEAM_L; }
 	inline bool IsTeam(uint8_t owner) { return owner == TEAM_L || owner == TEAM_R; }
+	inline int AdjCount(int r) { return WarMapData::Points[r].adjCount; }
+	inline int Adj(int r, int k) { return WarMapData::Points[r].adj[k]; }
+	inline bool Adjacent(int a, int b)
+	{
+		for (int k = 0; k < AdjCount(a); k++) if (Adj(a, k) == b) return true;
+		return false;
+	}
 
 	struct TerritoryMap
 	{
@@ -36,11 +40,9 @@ namespace War
 
 		void Reset()
 		{
-			for (int r = 0; r < REGIONS; r++)
-			{
-				int cx = RegionX(r);
-				owner[r] = cx * 2 + 1 < RX ? TEAM_L : (cx * 2 + 1 > RX ? TEAM_R : NEUTRAL);
-			}
+			for (int r = 0; r < REGIONS; r++) owner[r] = WarMapData::Points[r].startOwner;
+			owner[WarMapData::BaseL] = TEAM_L;
+			owner[WarMapData::BaseR] = TEAM_R;
 		}
 
 		// 진영 team의 연결 영토 (BFS)
@@ -48,21 +50,14 @@ namespace War
 		{
 			for (int r = 0; r < REGIONS; r++) out[r] = false;
 			int queue[REGIONS], head = 0, tail = 0;
-			int bc = BaseColumn(team);
-			for (int cy = 0; cy < RY; cy++)
-			{
-				int r = cy * RX + bc;
-				if (owner[r] == team) { out[r] = true; queue[tail++] = r; }
-			}
+			int b = BasePoint(team);
+			if (owner[b] == team) { out[b] = true; queue[tail++] = b; }
 			while (head < tail)
 			{
 				int r = queue[head++];
-				int cx = RegionX(r), cy = RegionY(r);
-				const int nx[4] = { cx + 1, cx - 1, cx, cx }, ny[4] = { cy, cy, cy + 1, cy - 1 };
-				for (int k = 0; k < 4; k++)
+				for (int k = 0; k < AdjCount(r); k++)
 				{
-					if (nx[k] < 0 || ny[k] < 0 || nx[k] >= RX || ny[k] >= RY) continue;
-					int n = ny[k] * RX + nx[k];
+					int n = Adj(r, k);
 					if (out[n] || owner[n] != team) continue;
 					out[n] = true;
 					queue[tail++] = n;
@@ -70,29 +65,25 @@ namespace War
 			}
 		}
 
-		// 진영 team이 구역 r을 점령할 수 있는가 (conn = team의 연결 영토)
+		// 진영 team이 거점 r을 점령할 수 있는가 (conn = team의 연결 영토)
 		bool CapturableBy(uint8_t team, int r, const bool conn[REGIONS]) const
 		{
 			if (r < 0 || r >= REGIONS || IsBase(r) || owner[r] == team) return false;
-			int cx = RegionX(r), cy = RegionY(r);
-			const int nx[4] = { cx + 1, cx - 1, cx, cx }, ny[4] = { cy, cy, cy + 1, cy - 1 };
-			for (int k = 0; k < 4; k++)
+			for (int k = 0; k < AdjCount(r); k++)
 			{
-				if (nx[k] < 0 || ny[k] < 0 || nx[k] >= RX || ny[k] >= RY) continue;
-				int n = ny[k] * RX + nx[k];
+				int n = Adj(r, k);
 				if (owner[n] == team && conn[n]) return true;
 			}
 			return false;
 		}
 
-		// 승리 진영 (없으면 NO_TEAM): 상대 본진 옆 열의 구역을 하나라도 소유
+		// 승리 진영 (없으면 NO_TEAM): 상대 본진과 이웃한 거점을 하나라도 소유
 		uint8_t Winner() const
 		{
-			for (int cy = 0; cy < RY; cy++)
-			{
-				if (owner[cy * RX + (RX - 2)] == TEAM_L) return TEAM_L;
-				if (owner[cy * RX + 1] == TEAM_R) return TEAM_R;
-			}
+			for (int k = 0; k < AdjCount(WarMapData::BaseR); k++)
+				if (owner[Adj(WarMapData::BaseR, k)] == TEAM_L) return TEAM_L;
+			for (int k = 0; k < AdjCount(WarMapData::BaseL); k++)
+				if (owner[Adj(WarMapData::BaseL, k)] == TEAM_R) return TEAM_R;
 			return NO_TEAM;
 		}
 

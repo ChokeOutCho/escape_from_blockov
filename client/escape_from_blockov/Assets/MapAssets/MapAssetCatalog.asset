@@ -1,0 +1,295 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 745dcf2cf7e10c640a40ab5650d5ffd6, type: 3}
+  m_Name: MapAssetCatalog
+  m_EditorClassIdentifier: Assembly-CSharp::Blockov.Game.MapAssetCatalog
+  entries:
+  - type: tree_pine
+    prefabs:
+    - {fileID: 1447924433735346841, guid: d518cc4d2830c0f42be5630661b0c1bf, type: 3}
+    refSize: {x: 4, y: 4}
+    height: 7
+    fit: 1
+    sampleHeight: 1
+    note: "\uC18C\uB098\uBB34 \xB7 \uAD70\uB77D \uC548\xB7\uACBD\uACC4 \uB760. \uD310\uC815\uC740 \uAD70\uB77D\uC774 \uB2F4\uB2F9 (\uB9F5\uC5D0 3614\uAC1C)"
+  - type: bush
+    prefabs:
+    - {fileID: 5114613358652079216, guid: d8b40abb56c2a004f83014f281beb0da, type: 3}
+    refSize: {x: 3, y: 3}
+    height: 1.4
+    fit: 1
+    sampleHeight: 1
+    note: "\uB364\uBD88 \xB7 \uACBD\uACC4 \uB760 \uB9E8 \uBC14\uAE65, \uB9C9\uD78C \uD2C8 \uBA54\uC6C0 (\uB9F5\uC5D0 3587\uAC1C)"
+  - type: tree_round
+    prefabs:
+    - {fileID: 8282875349326173834, guid: d8ee893ff1bd989448832ac5c4521b00, type: 3}
+    refSize: {x: 4, y: 4}
+    height: 6
+    fit: 1
+    sampleHeight: 1
+    note: "\uD65C\uC5FD\uC218 \xB7 \uAD70\uB77D \uC548\xB7\uACBD\uACC4 \uB760 (\uB9F5\uC5D0 1844\uAC1C)"
+  - type: rock_coast
+    prefabs:
+    - {fileID: 2392446921416214949, guid: dd1eadacc55343949b0039bb3f947398, type: 3}
+    refSize: {x: 6, y: 6}
+    height: 3
+    fit: 1
+    sampleHeight: 1
+    note: "\uD574\uC548 \uBC14\uC704 \xB7 \uD654\uBA74\uC6A9. \uD310\uC815\uC740 \uD574\uC548 \uC808\uBCBD \uCE78 (\uB9F5\uC5D0 832\uAC1C)"
+  - type: concrete_wall
+    prefabs:
+    - {fileID: 4452845791084534417, guid: 78f34039a7a670c4c9840d1fd219331d, type: 3}
+    refSize: {x: 4, y: 1}
+    height: 2.6
+    fit: 2
+    sampleHeight: 1
+    note: "\uCF58\uD06C\uB9AC\uD2B8 \uB2F4 \xB7 \uAE38\uC774 1.5~4m\uB85C \uB298\uC5B4\uB0A8 \u2192 \uAE38\uC774 \uBC29\uD5A5\uC73C\uB85C \uB298\uB824\uB3C4 \uC5B4\uC0C9\uD558\uC9C0 \uC54A\uAC8C (\uB9F5\uC5D0 424\uAC1C)"
+  - type: base_wall
+    prefabs:
+    - {fileID: 8614307087825510414, guid: 6b52bdd18019e624da1761796bc980cf, type: 3}
+    refSize: {x: 4, y: 4}
+    height: 3
+    fit: 2
+    sampleHeight: 1
+    note: "\uBCF8\uC9C4 \uB2F4 \xB7 \uAE38\uC774 \uAC00\uBCC0, \uB450\uAED8 4m (\uB9F5\uC5D0 240\uAC1C)"
+  - type: wall_post
+    prefabs:
+    - {fileID: 2969766768262821741, guid: be85f8dbfa9ed2941baf5143495c45a3, type: 3}
+    refSize: {x: 1, y: 1}
+    height: 2.8
+    fit: 2
+    sampleHeight: 1
+    note: "\uB2F4 \uAE30\uB465 \xB7 \uC9C1\uC120 \uACBD\uACC4 \uAF2D\uC9D3\uC810 (\uB9F5\uC5D0 206\uAC1C)"
+  - type: rock_small
+    prefabs:
+    - {fileID: 8838950219631673073, guid: 64bac8abe8e0deb45920238d2aaabed2, type: 3}
+    refSize: {x: 4, y: 4}
+    height: 2
+    fit: 1
+    sampleHeight: 1
+    note: "\uC791\uC740 \uBC14\uC704 \xB7 \uD310\uC815 \uBCBD (\uB9F5\uC5D0 102\uAC1C)"
+  - type: container
+    prefabs:
+    - {fileID: 3510500262154104922, guid: ecebe1aaa5a3dae4fadabfc1c427503b, type: 3}
+    refSize: {x: 12, y: 2.5}
+    height: 2.6
+    fit: 2
+    sampleHeight: 1
+    note: "\uCEE8\uD14C\uC774\uB108 40ft \xB7 \uC9C1\uC120 \uACBD\uACC4 (\uB9F5\uC5D0 82\uAC1C)"
+  - type: rock_large
+    prefabs:
+    - {fileID: 2468256320937950027, guid: bdcb2ad97c2557c43801edf6a3d944be, type: 3}
+    refSize: {x: 6, y: 6}
+    height: 3
+    fit: 1
+    sampleHeight: 1
+    note: "\uD070 \uBC14\uC704 \xB7 \uD310\uC815 \uBCBD (\uB9F5\uC5D0 52\uAC1C)"
+  - type: material_pile
+    prefabs:
+    - {fileID: 7564044404621002737, guid: 2eca8d6a16f0aca4a95995fbbaa2900a, type: 3}
+    refSize: {x: 6, y: 4}
+    height: 1.2
+    fit: 2
+    sampleHeight: 1
+    note: "\uC313\uC778 \uC790\uC7AC \xB7 \uB0AE\uC740 \uC5C4\uD3D0 6\xD74, \uD30C\uAD34 \uAC00\uB2A5 4\xD74(hp) (\uB9F5\uC5D0 44\uAC1C)"
+  - type: tree_clump
+    prefabs:
+    - {fileID: 1816998071787348438, guid: b5f1f15ba86cf9d4ba04f1032f9b7d65, type: 3}
+    refSize: {x: 6, y: 6}
+    height: 6
+    fit: 2
+    sampleHeight: 1
+    note: "\uB098\uBB34 \uBB34\uB354\uAE30(\uC5C4\uD3D0) \xB7 \uACF5\uD130 \uC5C4\uD3D0\uBB3C. \uC790\uCCB4 \uD310\uC815(\uBCBD) (\uB9F5\uC5D0 36\uAC1C)"
+  - type: sandbag
+    prefabs:
+    - {fileID: 900657163434745685, guid: 755fbbbd415b6d34d94ab290d4a305a2, type: 3}
+    refSize: {x: 6, y: 4}
+    height: 1
+    fit: 2
+    sampleHeight: 1
+    note: "\uBAA8\uB798\uC8FC\uBA38\uB2C8 \xB7 \uAC70\uC810 \uC8FC\uBCC0 \uB0AE\uC740 \uC5C4\uD3D0 (\uB9F5\uC5D0 30\uAC1C)"
+  - type: container_stack
+    prefabs:
+    - {fileID: 5345518379978627357, guid: a88df9f2e7883d64da357db74cc4c45a, type: 3}
+    refSize: {x: 12, y: 4}
+    height: 5.2
+    fit: 2
+    sampleHeight: 1
+    note: "\uC313\uC778 \uCEE8\uD14C\uC774\uB108 \xB7 \uACF5\uD130 \uC5C4\uD3D0\uBB3C(\uBCBD). 2\uB2E8 (\uB9F5\uC5D0 24\uAC1C)"
+  - type: container_short
+    prefabs:
+    - {fileID: 4979513347227853627, guid: 1aa70cea25662fb4984bc53b7927af6e, type: 3}
+    refSize: {x: 6, y: 2.5}
+    height: 2.6
+    fit: 2
+    sampleHeight: 1
+    note: "\uCEE8\uD14C\uC774\uB108 20ft \xB7 \uC9C1\uC120 \uACBD\uACC4 \uB0A8\uB294 \uAE38\uC774 (\uB9F5\uC5D0 22\uAC1C)"
+  - type: car_wreck
+    prefabs:
+    - {fileID: 5555342349509471593, guid: e866f8f60aedbf745b5b12ae15bcd759, type: 3}
+    refSize: {x: 6, y: 4}
+    height: 1.2
+    fit: 2
+    sampleHeight: 1
+    note: "\uCC28\uB7C9 \uC794\uD574 \xB7 \uB3C4\uB85C \uB0AE\uC740 \uC5C4\uD3D0 (6\xD74, 8\xD74) (\uB9F5\uC5D0 22\uAC1C)"
+  - type: barricade
+    prefabs:
+    - {fileID: 7911997558235305220, guid: f2e36a281666c9540a50e97b8a1ceed7, type: 3}
+    refSize: {x: 4, y: 4}
+    height: 1.1
+    fit: 2
+    sampleHeight: 1
+    note: "\uBC14\uB9AC\uCF00\uC774\uB4DC \xB7 \uB3C4\uB85C \uB0AE\uC740 \uC5C4\uD3D0 (\uB9F5\uC5D0 16\uAC1C)"
+  - type: crate
+    prefabs:
+    - {fileID: 8052587905803148038, guid: 18ccfa7d7f4deb84cbcf4962ca550490, type: 3}
+    refSize: {x: 4, y: 4}
+    height: 1.2
+    fit: 2
+    sampleHeight: 1
+    note: "\uB098\uBB34 \uC0C1\uC790(\uD30C\uAD34) \xB7 \uD30C\uAD34 \uAC00\uB2A5. \uBD80\uC11C\uC9C0\uBA74 \uC794\uD574 (\uB9F5\uC5D0 14\uAC1C)"
+  - type: house_small
+    prefabs:
+    - {fileID: 4653364911433379270, guid: 2f80bd89ec030364181665bc0f34c0b6, type: 3}
+    refSize: {x: 8, y: 8}
+    height: 4
+    fit: 2
+    sampleHeight: 1
+    note: "\uC791\uC740 \uC9D1 \xB7 \uBCBD (\uB9F5\uC5D0 14\uAC1C)"
+  - type: capture_tower
+    prefabs:
+    - {fileID: 3031757601450275723, guid: 21fc0620c62ccbb46a87b7a0d5256264, type: 3}
+    refSize: {x: 6, y: 6}
+    height: 12
+    fit: 2
+    sampleHeight: 1
+    note: "\uC810\uB839 \uD0D1 \xB7 \uAC70\uC810 \uC911\uC2EC. \uC9C4\uC601 \uC0C9 \uD45C\uC2DC (\uB9F5\uC5D0 11\uAC1C)"
+  - type: stairs
+    prefabs:
+    - {fileID: 5529202911079513067, guid: 91e56dc9a0c07514fa977bd7c37f6abf, type: 3}
+    refSize: {x: 8, y: 6}
+    height: 5
+    fit: 2
+    sampleHeight: 0
+    note: "\uACE0\uC9C0 \uACC4\uB2E8 \xB7 \uACE0\uC9C0 \uB192\uC774(plateau_height)\uB9CC\uD07C \uC624\uB984. w=\uD3ED, d=\uAE4A\uC774 (\uB9F5\uC5D0 5\uAC1C)"
+  - type: ramp
+    prefabs:
+    - {fileID: 8093149324590918399, guid: d5720007c7bf5744380e4c5eb593ac6c, type: 3}
+    refSize: {x: 16, y: 6}
+    height: 5
+    fit: 2
+    sampleHeight: 0
+    note: "\uACE0\uC9C0 \uACBD\uC0AC\uB85C \xB7 \uB3C4\uB85C\xB7\uB2E4\uB9AC\uAC00 \uACE0\uC9C0\uB85C \uC62C\uB77C\uAC00\uB294 \uACBD\uC0AC (\uB9F5\uC5D0 4\uAC1C)"
+  - type: bridge
+    prefabs:
+    - {fileID: 6649491414009699564, guid: 1aae6ed2263de7b4e92aaf5d99028bed, type: 3}
+    refSize: {x: 8, y: 100}
+    height: 0.6
+    fit: 2
+    sampleHeight: 0
+    note: "\uB2E4\uB9AC \xB7 w=\uD3ED, d=\uAE38\uC774. \uAE38\uC774 \uBC29\uD5A5\uC73C\uB85C \uB298\uC5B4\uB0A8(\uD0C0\uC77C \uAD8C\uC7A5) (\uB9F5\uC5D0 4\uAC1C)"
+  - type: ruin
+    prefabs:
+    - {fileID: 4431959193436261247, guid: 702af767e172ec6418a0887e1fafc520, type: 3}
+    refSize: {x: 8, y: 8}
+    height: 3
+    fit: 2
+    sampleHeight: 1
+    note: "\uD3D0\uD5C8 \xB7 \uBCBD (\uB9F5\uC5D0 4\uAC1C)"
+  - type: base_hq
+    prefabs:
+    - {fileID: 7377403082902528243, guid: 7253331568c7c1b4ea2ccc73231a6cae, type: 3}
+    refSize: {x: 16, y: 12}
+    height: 5
+    fit: 2
+    sampleHeight: 1
+    note: "\uBCF8\uC9C4 \uBCF8\uBD80 \xB7 \uBCBD (\uB9F5\uC5D0 2\uAC1C)"
+  - type: base_barracks
+    prefabs:
+    - {fileID: 8455710969142626550, guid: 3aa6b704dc4515a49b0000efe492117b, type: 3}
+    refSize: {x: 18, y: 10}
+    height: 4
+    fit: 2
+    sampleHeight: 1
+    note: "\uBCF8\uC9C4 \uB9C9\uC0AC \xB7 \uBCBD (\uB9F5\uC5D0 2\uAC1C)"
+  - type: base_helipad
+    prefabs:
+    - {fileID: 6649205908502204972, guid: d3865ba48bb1439408e5813219218000, type: 3}
+    refSize: {x: 14, y: 14}
+    height: 0.1
+    fit: 2
+    sampleHeight: 1
+    note: "\uD5EC\uAE30\uC7A5 \xB7 \uBC14\uB2E5 \uC7A5\uC2DD, \uD310\uC815 \uC5C6\uC74C (\uB9F5\uC5D0 2\uAC1C)"
+  - type: weapon_rack
+    prefabs:
+    - {fileID: 261871442972836284, guid: 4d4a1c94bd3aa414193cf677bd7413cf, type: 3}
+    refSize: {x: 6, y: 2}
+    height: 1.5
+    fit: 2
+    sampleHeight: 1
+    note: "\uCD1D\uAE30 \uC9C4\uC5F4\uB300 \xB7 \uD310\uC815 \uC5C6\uC74C (\uB9F5\uC5D0 2\uAC1C)"
+  - type: base_tower
+    prefabs:
+    - {fileID: 3865917910819807257, guid: 65ff1c5cf2497ea4789bf8e6febb03ed, type: 3}
+    refSize: {x: 8, y: 8}
+    height: 16
+    fit: 2
+    sampleHeight: 1
+    note: "\uBCF8\uC9C4 \uD0D1 \xB7 \uBCF8\uC9C4 \uC911\uC2EC (\uB9F5\uC5D0 2\uAC1C)"
+  - type: house_long
+    prefabs:
+    - {fileID: 6923563948088681531, guid: 6e20d384c0018954a9246ca925ec1b61, type: 3}
+    refSize: {x: 12, y: 8}
+    height: 4
+    fit: 2
+    sampleHeight: 1
+    note: "\uAE34 \uC9D1 \xB7 \uBCBD (\uB9F5\uC5D0 2\uAC1C)"
+  - type: shed
+    prefabs:
+    - {fileID: 9055372634673482188, guid: d6c3884c04211a44b9d464c26e964302, type: 3}
+    refSize: {x: 6, y: 6}
+    height: 3
+    fit: 2
+    sampleHeight: 1
+    note: "\uCC3D\uACE0 \xB7 \uBCBD (\uB9F5\uC5D0 2\uAC1C)"
+  - type: bus_wreck
+    prefabs:
+    - {fileID: 7813332666080756908, guid: 5fd19c022200da14d9347993496aa359, type: 3}
+    refSize: {x: 10, y: 4}
+    height: 3
+    fit: 2
+    sampleHeight: 1
+    note: "\uBC84\uC2A4 \uC794\uD574 \xB7 \uBCBD (\uB9F5\uC5D0 2\uAC1C)"
+  ground:
+  - name: sea
+    material: {fileID: 2100000, guid: 6e419fa3bdebe1843b98a8f6490cbc0e, type: 2}
+  - name: sand
+    material: {fileID: 2100000, guid: 99667c548ac8d904ebdc904046d4d6fc, type: 2}
+  - name: grass
+    material: {fileID: 2100000, guid: 9ee27c9a468abc741a8d99ba76ce2228, type: 2}
+  - name: dirt
+    material: {fileID: 2100000, guid: cb38c08f22d47084f9568c6385547738, type: 2}
+  - name: paved
+    material: {fileID: 2100000, guid: 8348832c404662a49b8d6ccb2db97c13, type: 2}
+  - name: base_floor
+    material: {fileID: 2100000, guid: 20b2e4bd4545cc9468f2fa3e3b01e1a5, type: 2}
+  - name: cliff
+    material: {fileID: 2100000, guid: 9006c0b2f55a3614bb972b4f7cbffad7, type: 2}
+  - name: lake
+    material: {fileID: 2100000, guid: 686f76dfdb4979d4b8b6a838a6cb5cc4, type: 2}
+  - name: plateau_grass
+    material: {fileID: 2100000, guid: 64fd7bc4171e01d40b694c4de1780853, type: 2}
+  - name: bridge_deck
+    material: {fileID: 2100000, guid: 2efce5c5acec31a428df535d40d066af, type: 2}
+  water: {fileID: 2100000, guid: 74ac4cf768ecf5a40bb287337e7675f2, type: 2}
+  cliff: {fileID: 2100000, guid: 5ecbccc769632f84abed9d719be1d32d, type: 2}
+  coastCliffHeight: 2.5

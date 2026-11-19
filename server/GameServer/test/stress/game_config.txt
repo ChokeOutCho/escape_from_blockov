@@ -21,7 +21,7 @@
     "hit_tolerance": 1.0,
     "default_weapon_id": 1,
     "weapons_file": "../../weapons.txt",
-    "obstacle_map": "../../../../map/obstacles.bmp",
+    "obstacle_map": "../../../../map/v11/out/obstacles.bmp",
     "sprint_multiplier": 1.2,
     "team_human_max": 1000,
     "team_hard_max": 1000,

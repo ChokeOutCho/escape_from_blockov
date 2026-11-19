@@ -6,17 +6,19 @@ using UnityEngine;
 namespace Blockov.Game
 {
     /// <summary>
-    /// 런타임 엄폐물 격자 (1m x 1m, v9 1050 x 750 = 섹터 50m x 21 x 15). 에디터 도구(Blockov/Map/Obstacle Map Importer)가
-    /// map/obstacles.bmp에서 만든 Resources/Map/obstacle_map.bytes(병합된 사각형 목록)를 읽어 비트셋으로 복원한다.
+    /// 런타임 엄폐물 격자 (1m x 1m, v11 960 x 480 = 섹터 40m x 24 x 12). 에디터 도구(Blockov/Map/Obstacle Map Importer)가
+    /// map/v11/out/obstacles.bmp에서 만든 Resources/Map/obstacle_map.bytes(병합된 사각형 목록)를 읽어 비트셋으로 복원한다.
     ///  - Wall: 이동·총알 차단,  Low: 이동만 차단(총알 통과)
     ///  - Dest: 파괴 가능 엄폐물 (game-spec 3.6). 멀쩡하면 이동·총알 차단, 파괴되면 통과
     /// 서버 GameServer/ObstacleMap.cpp와 같은 규칙·같은 해시(FNV-1a)·같은 엄폐물 번호를 사용한다.
     /// </summary>
     public static class ObstacleMap
     {
-        public const int SizeX = SectorGrid.DefaultSectorSize * SectorGrid.DefaultSectorCountX;   // 1050
-        public const int SizeZ = SectorGrid.DefaultSectorSize * SectorGrid.DefaultSectorCountY;   // 750
-        public const int FileVersion = 3;     // v3: 가로·세로 크기를 따로 (v9)
+        public const int SizeX = SectorGrid.DefaultSectorSize * SectorGrid.DefaultSectorCountX;   // 960
+        public const int SizeZ = SectorGrid.DefaultSectorSize * SectorGrid.DefaultSectorCountY;   // 480
+        public const int FileVersion = 4;     // v3: 가로·세로 크기를 따로 (v9), v4: 지형 사각형 (v0.20)
+        /// <summary>v0.20 지형 종류 (임포터 TerrainOf와 같음). 판정은 언덕 = Wall, 강 = Low, 다리 = Empty</summary>
+        public const byte TerrainHill = 1, TerrainRiver = 2, TerrainBridge = 3;
         public const byte Empty = 0, Low = 1, Wall = 2, Dest = 3;
         public const ushort NoCover = 0xFFFF;
         public const string ResourcePath = "Map/obstacle_map";
@@ -43,6 +45,8 @@ namespace Blockov.Game
         public static bool Loaded { get; private set; }
         public static uint Hash { get; private set; }
         public static List<RectCell> Rects { get; } = new List<RectCell>();
+        /// <summary>v0.20 지형 사각형 (Type = TerrainHill/River/Bridge, 미니맵용)</summary>
+        public static List<RectCell> TerrainRects { get; } = new List<RectCell>();
 
         public static void EnsureLoaded()
         {
@@ -60,7 +64,9 @@ namespace Blockov.Game
 
         public static void Load(byte[] data)
         {
-            var rects = ReadRects(data, out uint hash, out byte[] coverHp);
+            var rects = ReadRects(data, out uint hash, out byte[] coverHp, out var terrainRects);
+            TerrainRects.Clear();
+            TerrainRects.AddRange(terrainRects);
             int words = (SizeX * SizeZ + 63) / 64;
             _move = new ulong[words];
             _bullet = new ulong[words];
@@ -94,8 +100,11 @@ namespace Blockov.Game
         /// obstacle_map.bytes v3: "BKOM" u16 ver(3) u16 sizeX u16 sizeZ u32 hash
         ///   i32 rectCount {u8 type, u16 x,z,w,h, u16 cover}[rectCount]   (cover: Dest의 엄폐물 id, 그 외 0xFFFF)
         ///   i32 coverCount {u8 maxHp}[coverCount]
+        ///   v4: i32 terrainCount {u8 kind, u16 x,z,w,h}[terrainCount]
         /// </summary>
-        public static List<RectCell> ReadRects(byte[] data, out uint hash, out byte[] coverMaxHp)
+        public static List<RectCell> ReadRects(byte[] data, out uint hash, out byte[] coverMaxHp) => ReadRects(data, out hash, out coverMaxHp, out _);
+
+        public static List<RectCell> ReadRects(byte[] data, out uint hash, out byte[] coverMaxHp, out List<RectCell> terrain)
         {
             using var br = new BinaryReader(new MemoryStream(data));
             if (new string(br.ReadChars(4)) != "BKOM") throw new InvalidDataException("obstacle_map: bad magic");
@@ -110,6 +119,10 @@ namespace Blockov.Game
                 list.Add(new RectCell { Type = br.ReadByte(), X = br.ReadUInt16(), Z = br.ReadUInt16(), W = br.ReadUInt16(), H = br.ReadUInt16(), Cover = br.ReadUInt16() });
             int covers = br.ReadInt32();
             coverMaxHp = br.ReadBytes(covers);
+            int tn = br.ReadInt32();
+            terrain = new List<RectCell>(tn);
+            for (int i = 0; i < tn; i++)
+                terrain.Add(new RectCell { Type = br.ReadByte(), X = br.ReadUInt16(), Z = br.ReadUInt16(), W = br.ReadUInt16(), H = br.ReadUInt16(), Cover = NoCover });
             return list;
         }
 
@@ -214,6 +227,9 @@ namespace Blockov.Game
             var low = new Color32(222, 205, 150, 255);
             var wall = new Color32(20, 22, 26, 255);
             var dest = new Color32(140, 95, 55, 255);     // v8: 진영 빨강과 겹치지 않게 갈색 (18.10)
+            var hill = new Color32(98, 84, 58, 255);      // v0.20 지형: 언덕 (벽 판정이지만 벽과 구분)
+            var river = new Color32(56, 112, 168, 255);   //   강 (진영 파랑보다 어둡고 탁하게)
+            var bridge = new Color32(176, 146, 100, 255); //   다리
             float scale = (float)px / SizeX;
             // 섹터(50m)마다 격자선 (전체 맵에 섹터 번호를 함께 표시)
             int pmax = Mathf.Max(px, pz);
@@ -235,6 +251,16 @@ namespace Blockov.Game
                         for (int x = x0; x <= x1 && x < px; x++)
                             cols[z * px + x] = type == Wall ? wall : type == Dest ? dest : low;
                 }
+            // 지형은 판정 셀(언덕 = 벽, 강 = 낮은 엄폐물) 위에 덮어 칠한다
+            foreach (var r in TerrainRects)
+            {
+                var c = r.Type == TerrainHill ? hill : r.Type == TerrainRiver ? river : bridge;
+                int x0 = Mathf.FloorToInt(r.X * scale), x1 = Mathf.Max(x0, Mathf.FloorToInt((r.X + r.W - 1) * scale));
+                int z0 = Mathf.FloorToInt(r.Z * scale), z1 = Mathf.Max(z0, Mathf.FloorToInt((r.Z + r.H - 1) * scale));
+                for (int z = z0; z <= z1 && z < pz; z++)
+                    for (int x = x0; x <= x1 && x < px; x++)
+                        cols[z * px + x] = c;
+            }
             tex.SetPixels32(cols);
             tex.Apply(false, true);
             return tex;

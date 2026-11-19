@@ -108,7 +108,7 @@ struct GameConfig
 	int testSpawnSectorX = 0;
 	int testSpawnSectorY = 0;
 	int testSpawnRadius = -1;         // 테스트 모드 스폰 범위: -1 = 섹터 전체, 0 = 섹터 중심, >0 = 중심에서 반경 (m)
-	std::string testTerritory;        // 테스트 모드 시작 영토: 35글자 'L'/'R'/'N' (r = cy*7+cx 순서, 본진 열은 무시)
+	std::string testTerritory;        // 테스트 모드 시작 영토: 13글자 'L'/'R'/'N' (거점 순서 WarMapData::Points, 본진은 무시)
 
 	bool Load(const char* path)
 	{

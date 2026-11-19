@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1001 &100100000
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 100000, guid: 264911adeac5593e81f6c3ea73ebfd28, type: 3}
+      propertyPath: m_Name
+      value: MarineVisual
+      objectReference: {fileID: 0}
+    - target: {fileID: 9500000, guid: 264911adeac5593e81f6c3ea73ebfd28, type: 3}
+      propertyPath: m_Controller
+      value: 
+      objectReference: {fileID: 9100000, guid: f2988af1e3d25cb1a0d6d10fe7e34062, type: 2}
+    - target: {fileID: 9500000, guid: 264911adeac5593e81f6c3ea73ebfd28, type: 3}
+      propertyPath: m_ApplyRootMotion
+      value: 0
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 264911adeac5593e81f6c3ea73ebfd28, type: 3}

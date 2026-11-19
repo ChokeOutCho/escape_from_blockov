@@ -39,11 +39,11 @@ public:
 	};
 	bool BuildLocal(float tx, float tz, Local& out) const;
 	bool LocalWaypoint(const Local& L, float x, float z, float& wx, float& wz) const;
-	// 구역 깃발이 없을 때(본진) 거리장 목표로 쓰는 구역 가운데
+	// 거점 깃발이 없을 때(본진) 거리장 목표로 쓰는 거점 위치 (v11: 거점 연결표)
 	static void RegionCenter(int region, float& x, float& z)
 	{
-		x = (region % MapConst::RegionsX) * (MapConst::SectorSize * 3.0f) + MapConst::SectorSize * 1.5f;
-		z = (region / MapConst::RegionsX) * (MapConst::SectorSize * 3.0f) + MapConst::SectorSize * 1.5f;
+		x = MapConst::RegionCenterX(region);
+		z = MapConst::RegionCenterZ(region);
 	}
 
 private:

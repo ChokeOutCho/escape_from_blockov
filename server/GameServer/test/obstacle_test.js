@@ -1,15 +1,15 @@
 // [테스트 전용] 엄폐물(BMP) 서버 처리 테스트
 //  1) node obstacle_test.js make <out.bmp>          : 테스트 맵 생성 (1024x1024, 24bit)
-//  2) 서버 설정: obstacle_map=<out.bmp>, test_mode + test_spawn_sector 10,10 + test_spawn_radius 0 (중심 525,525), move_speed 200 (test/obs)
+//  2) 서버 설정: obstacle_map=<out.bmp>, test_mode + test_spawn_sector 10,10 + test_spawn_radius 0 (중심 420,420), move_speed 200 (test/obs)
 //  3) node obstacle_test.js run <host> <port> <out.bmp>
-// 맵: WALL x[537,539) z[513,543)  /  LOW x[511,513) z[513,543)   스폰 (525,525)
+// 맵: WALL x[432,434) z[408,438)  /  LOW x[406,408) z[408,438)   스폰 (420,420)
 'use strict';
 let __teamSeq = 0;   // v8: 진영 번갈아 배정
 const fs = require('fs');
 const net = require('net');
 const W = 1024, H = 1024;
-const WALL = { x0: 537, x1: 539, z0: 513, z1: 543 };
-const LOW = { x0: 511, x1: 513, z0: 513, z1: 543 };
+const WALL = { x0: 432, x1: 434, z0: 408, z1: 438 };
+const LOW = { x0: 406, x1: 408, z0: 408, z1: 438 };
 
 function cellType(x, z) {
   if (x >= WALL.x0 && x < WALL.x1 && z >= WALL.z0 && z < WALL.z1) return 2;
@@ -38,8 +38,8 @@ function makeMap(out) {
 
 function expectedHash() {
   let h = 2166136261 >>> 0;
-  // v9 월드 1050 x 750 (BMP가 더 크면 넘는 부분은 서버가 읽지 않음)
-  for (let z = 0; z < 750; z++) for (let x = 0; x < 1050; x++) {
+  // v11 월드 960 x 480 (BMP가 더 크면 넘는 부분은 서버가 읽지 않음)
+  for (let z = 0; z < 480; z++) for (let x = 0; x < 960; x++) {
     h ^= (x < W && z < H) ? cellType(x, z) : 0;
     h = Math.imul(h, 16777619) >>> 0;
   }
@@ -58,7 +58,7 @@ class Bot {
   connect() { return new Promise(r => { this.s = net.connect(this.port, this.host, r); this.s.on('data', d => { this.buf = Buffer.concat([this.buf, d]); while (this.buf.length >= 5) { const l = this.buf.readUInt16LE(1); if (this.buf.length < 5 + l) break; this.msgs.push(Buffer.from(this.buf.subarray(5, 5 + l))); this.buf = this.buf.subarray(5 + l); } }); }); }
   async wait(type, pred = () => true, ms = 1500) { const end = Date.now() + ms; while (Date.now() < end) { const i = this.msgs.findIndex(p => p.readUInt16LE(0) === type && pred(p)); if (i >= 0) return this.msgs.splice(i, 1)[0]; await sleep(10); } return null; }
   async enter() {
-    this.s.write(pk(3000, (b, o) => { b.writeUInt32LE(10, o); o += 4; for (let i = 0; i < 12; i++) { b.writeUInt16LE(i < this.name.length ? this.name.charCodeAt(i) : 0, o); o += 2; } b[o] = (__teamSeq++) % 2; return o + 24; }));
+    this.s.write(pk(3000, (b, o) => { b.writeUInt32LE(11, o); o += 4; for (let i = 0; i < 12; i++) { b.writeUInt16LE(i < this.name.length ? this.name.charCodeAt(i) : 0, o); o += 2; } b[o] = (__teamSeq++) % 2; return o + 24; }));
     const e = await this.wait(3100);
     this.id = e.readUInt32LE(3); this.x = e.readFloatLE(8); this.z = e.readFloatLE(12); this.offset = e.readUInt32LE(29) - this.now(); this.mapHash = e.readUInt32LE(57);
     return e;
@@ -93,22 +93,22 @@ async function run(host, port) {
   await a.connect(); await a.enter(); await b.connect(); await b.enter();
   const eh = expectedHash();
   check(a.mapHash === eh, `SC_ENTER_GAME MapHash 0x${a.mapHash.toString(16)} == 기대값 0x${eh.toString(16)}`);
-  check(Math.abs(a.x - 525) < 0.01 && Math.abs(a.z - 525) < 0.01, `A 스폰 (525,525) → (${a.x.toFixed(1)},${a.z.toFixed(1)})`);
+  check(Math.abs(a.x - 420) < 0.01 && Math.abs(a.z - 420) < 0.01, `A 스폰 (420,420) → (${a.x.toFixed(1)},${a.z.toFixed(1)})`);
 
   console.log('== 이동 차단');
-  const okWall = await a.walkTo(543, 525);
-  check(!okWall && a.x < 537, `벽 통과 이동 → 보정 (x=${a.x.toFixed(2)})`);
-  await a.walkTo(525, 525);
-  const okLow = await a.walkTo(503, 525);
-  check(!okLow && a.x > 513, `낮은 엄폐물 통과 이동 → 보정 (x=${a.x.toFixed(2)})`);
-  await a.walkTo(525, 525);
+  const okWall = await a.walkTo(438, 420);
+  check(!okWall && a.x < 432, `벽 통과 이동 → 보정 (x=${a.x.toFixed(2)})`);
+  await a.walkTo(420, 420);
+  const okLow = await a.walkTo(398, 420);
+  check(!okLow && a.x > 408, `낮은 엄폐물 통과 이동 → 보정 (x=${a.x.toFixed(2)})`);
+  await a.walkTo(420, 420);
 
   console.log('== 사격 차단');
-  check(await b.walkTo(525, 553) && await b.walkTo(548, 553) && await b.walkTo(548, 525), 'B가 벽을 돌아 동쪽(548,525)으로 이동');
+  check(await b.walkTo(420, 448) && await b.walkTo(443, 448) && await b.walkTo(443, 420), 'B가 벽을 돌아 동쪽(443,420)으로 이동');
   await sleep(600);
   let seq = await a.shootAt(b);
   check((await b.wait(3107, p => p.readUInt32LE(10) === seq, 800)) === null, '벽 너머 피격 보고 → 거부');
-  check(await b.walkTo(548, 553) && await b.walkTo(503, 553) && await b.walkTo(503, 525), 'B가 서쪽(503,525)으로 이동');
+  check(await b.walkTo(443, 448) && await b.walkTo(398, 448) && await b.walkTo(398, 420), 'B가 서쪽(398,420)으로 이동');
   await sleep(600);
   seq = await a.shootAt(b);
   const dmg = await b.wait(3107, p => p.readUInt32LE(10) === seq, 800);

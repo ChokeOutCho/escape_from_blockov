@@ -20,7 +20,7 @@ namespace
 void BattleContent::ResetTerritory(uint32_t now)
 {
 	m_terr.Reset();
-	// 테스트 모드: 시작 영토 지정 (test_territory, 본진 열은 그대로)
+	// 테스트 모드: 시작 영토 지정 (test_territory, 거점 순서 13글자, 본진은 그대로)
 	if (m_cfg.testMode && m_cfg.testTerritory.size() == (size_t)War::REGIONS)
 		for (int r = 0; r < War::REGIONS; r++)
 			if (!War::IsBase(r))
@@ -366,8 +366,8 @@ void BattleContent::UpdateZoneEffects(GamePlayer* p, uint32_t now)
 {
 	int r = MapConst::RegionOfPos(p->x, p->z);
 	if (r < 0 || r >= War::REGIONS) return;
-	bool inBase = War::RegionX(r) == War::BaseColumn(p->team);
-	if (inBase && !p->inBaseCol) SetMilitia(p, now ? now : 1);       // 본진 열에 들어갈 때마다 다시 걸림
+	bool inBase = r == War::BasePoint(p->team);
+	if (inBase && !p->inBaseCol) SetMilitia(p, now ? now : 1);       // 본진 영역에 들어갈 때마다 다시 걸림
 	p->inBaseCol = inBase;
 	if (p->militiaStart && (TimeDiff(now, p->militiaStart) >= m_cfg.militiaMs || m_terr.owner[r] != p->team))
 		SetMilitia(p, 0);                                             // 시간 끝 또는 우리 영토 밖
@@ -609,12 +609,12 @@ bool BattleContent::SpawnPointUsable(int spawnId, uint8_t team, uint32_t now) co
 int BattleContent::PickBaseSpawn(uint8_t team)
 {
 	const auto& sps = m_obstacles.SpawnPoints();
-	int bc = War::BaseColumn(team);
+	int bp = War::BasePoint(team);
 	int best = 1 << 30;
 	std::vector<int> cands;
 	for (int i = 0; i < (int)sps.size(); i++)
 	{
-		if (War::RegionX(sps[i].region) != bc) continue;
+		if (sps[i].region != bp) continue;
 		int n = m_sectors.CountInView(MapConst::ToSectorX(sps[i].x), MapConst::ToSectorZ(sps[i].z), m_cfg.viewSectorRadius);
 		if (n < best) { best = n; cands.clear(); }
 		if (n == best) cands.push_back(i);
@@ -638,7 +638,7 @@ void BattleContent::ChooseSpawnFor(GamePlayer* p, uint32_t now, bool forceBase, 
 		auto it = m_partyBaseSpawn.find(pid);
 		const auto& sps = m_obstacles.SpawnPoints();
 		if (it != m_partyBaseSpawn.end() && it->second >= 0 && it->second < (int)sps.size() &&
-			War::RegionX(sps[it->second].region) == War::BaseColumn(p->team)) id = it->second;
+			sps[it->second].region == War::BasePoint(p->team)) id = it->second;
 		if (id < 0) { id = PickBaseSpawn(p->team); if (id >= 0) m_partyBaseSpawn[pid] = id; }
 		partySpawn = id >= 0;
 	}
@@ -652,7 +652,7 @@ void BattleContent::ChooseSpawnFor(GamePlayer* p, uint32_t now, bool forceBase, 
 	}
 	else
 	{
-		int r = (War::RY / 2) * War::RX + War::BaseColumn(p->team);
+		int r = War::BasePoint(p->team);
 		cx = MapConst::RegionCenterX(r);
 		cz = MapConst::RegionCenterZ(r);
 	}

@@ -3,15 +3,15 @@ using UnityEngine;
 namespace Blockov.Game
 {
     /// <summary>
-    /// v10 시야(안개) (game-spec 20.10, 클라 전용).
-    ///  - 보이는 곳 = 내 주변 6m 원 + 조준 방향 앞 160° (거리 제한 없음). 벽·멀쩡한 파괴 가능 엄폐물이 가린다(총알 판정과 같은 칸, 낮은 엄폐물은 안 가림)
+    /// 시야(안개) (game-spec 20.10, v11 결정 2026-11-19, 클라 전용).
+    ///  - 보이는 곳 = 내 주변 20m 원(360°) + 조준 방향 앞 150° · 100m. 벽·멀쩡한 파괴 가능 엄폐물이 가린다(총알 판정과 같은 칸, 낮은 엄폐물은 안 가림)
     ///  - 보이지 않는 곳은 어둡게 덮는다: 벽 높이 위(2.6m)에 깐 반투명 고리 메시. 정사영 사선 카메라라서 높이만큼 z를 당겨 바닥과 맞춘다
-    ///  - 시야 밖 캐릭터(적·아군)는 숨긴다. 파티원은 항상 보이고 파티원 주변 6m도 보인다(시야 공유). 총구 화염·발소리는 시야 밖에서도
+    ///  - 시야 밖 캐릭터(적·아군)는 숨긴다. 파티원은 항상 보이고 파티원 주변 20m도 보인다(시야 공유). 총구 화염·발소리는 시야 밖에서도
     ///  - 관전 중에는 관전 대상의 시야
     /// </summary>
     public sealed class FogOfWar : MonoBehaviour
     {
-        public const float CircleRadius = 6f, ConeDeg = 160f, Far = 75f;
+        public const float CircleRadius = 20f, ConeDeg = 150f, Far = 100f;
         const float OverlayHeight = 2.6f, OverlayFar = 140f, WallFaceExtra = 1.8f;
         const int Rays = 240;
         static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
@@ -95,7 +95,7 @@ namespace Blockov.Game
                 bool cone = Mathf.Abs(Mathf.DeltaAngle(a, _aim)) <= half;
                 float maxd = cone ? Far : CircleRadius;
                 float t = ObstacleMap.RaycastBullet(_eye, _eye + dir * maxd);
-                _dist[i] = t <= 1f ? Mathf.Min(maxd, t * maxd + WallFaceExtra) : (cone ? OverlayFar : maxd);
+                _dist[i] = t <= 1f ? Mathf.Min(maxd, t * maxd + WallFaceExtra) : maxd;   // v11: 앞쪽도 100m까지만
             }
             for (int k = 0; k < Layers; k++)
             {
@@ -135,7 +135,7 @@ namespace Blockov.Game
             return ObstacleMap.RaycastBullet(eye, p + side) > 1f || ObstacleMap.RaycastBullet(eye, p - side) > 1f;
         }
 
-        /// <summary>월드 위치가 지금 보이는가 (내 시야 + 파티원 주변 6m)</summary>
+        /// <summary>월드 위치가 지금 보이는가 (내 시야 + 파티원 주변 20m)</summary>
         public bool IsVisible(Vector2 p)
         {
             if (!Enabled) return true;

@@ -1491,7 +1491,14 @@ bool Dummy::CaptureTick(uint32_t now, float dt)
 			float a = Rand01() * 2.0f * PI_F, rr = sqrtf(Rand01()) * stand;
 			m_capSpotX = fx + cosf(a) * rr;
 			m_capSpotZ = fz + sinf(a) * rr;
-			if (g_map.CircleBlocked(m_capSpotX, m_capSpotZ, m_radius)) { m_capSpotX = fx; m_capSpotZ = fz; }
+			// v11: 깃발 자리에 점령 탑(벽)이 서 있다 → 막힌 자리면 다시 뽑고, 끝내 막히면 가까운 빈 자리
+			for (int tries = 0; tries < 8 && g_map.CircleBlocked(m_capSpotX, m_capSpotZ, m_radius); tries++)
+			{
+				a = Rand01() * 2.0f * PI_F; rr = 5.0f + sqrtf(Rand01()) * std::max(0.0f, stand - 5.0f);
+				m_capSpotX = fx + cosf(a) * rr;
+				m_capSpotZ = fz + sinf(a) * rr;
+			}
+			if (g_map.CircleBlocked(m_capSpotX, m_capSpotZ, m_radius)) g_map.FindFree(m_capSpotX, m_capSpotZ, m_radius, 15.0f);
 			m_capSpotRegion = m_objRegion;
 		}
 		float sx = m_capSpotX - m_x, sz = m_capSpotZ - m_z;
@@ -1519,7 +1526,7 @@ void Dummy::ChooseRespawnPoint()
 		int r = m_spawns[i].region;
 		if (r >= War::REGIONS || m_terr.owner[r] != m_team) continue;
 		if (!War::IsBase(r) && (!m_conn[m_team][r] || (m_capFlags[r] & (CAPTURE_FLAG_ISOLATED | CAPTURE_FLAG_SPAWN_BLOCKED)) || m_capAtt[r] > 0)) continue;
-		int col = m_team == War::TEAM_L ? War::RegionX(r) : (War::RX - 1 - War::RegionX(r));     // 상대 본진 쪽일수록 큼
+		int col = (int)(m_team == War::TEAM_L ? MapConst::RegionCenterX(r) : MapConst::WorldW - MapConst::RegionCenterX(r));     // 상대 본진 쪽일수록 큼 (v11: 거점 x)
 		if (col > bestCol || (col == bestCol && Rand01() < 0.5f)) { bestCol = col; best = i; }
 	}
 	PacketWriter w(PT_CS_RESPAWN_SELECT);
@@ -1718,7 +1725,7 @@ void Dummy::RackTick(uint32_t now)
 	if (!m_rackAt || TimeDiff(now, m_rackAt) < 0 || m_defCount == 0) return;     // 무기표를 받기 전이면 기다린다
 	m_rackAt = 0;
 	if (m_specialId != 0 || m_downed) return;
-	if (War::RegionX(MapConst::RegionOfPos(m_x, m_z)) != War::BaseColumn(m_team)) return;
+	if (MapConst::RegionOfPos(m_x, m_z) != War::BasePoint(m_team)) return;
 	uint8_t ids[8];
 	int n = 0;
 	for (int i = 0; i < m_defCount && n < 8; i++) if (m_defs[i].slot == 1) ids[n++] = m_defs[i].id;

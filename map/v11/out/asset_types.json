@@ -1,0 +1,465 @@
+{
+ "ground_materials": [
+  "sea",
+  "sand",
+  "grass",
+  "dirt",
+  "paved",
+  "base_floor",
+  "cliff",
+  "lake",
+  "plateau_grass",
+  "bridge_deck"
+ ],
+ "types": [
+  {
+   "type": "tree_pine",
+   "name": "소나무",
+   "count": 3614,
+   "ref_w": 4,
+   "ref_d": 4,
+   "height": 7.0,
+   "fit": "uniform",
+   "rot": "free",
+   "solid": [
+    "grove"
+   ],
+   "note": "군락 안·경계 띠. 판정은 군락이 담당"
+  },
+  {
+   "type": "bush",
+   "name": "덤불",
+   "count": 3587,
+   "ref_w": 3,
+   "ref_d": 3,
+   "height": 1.4,
+   "fit": "uniform",
+   "rot": "free",
+   "solid": [
+    "grove"
+   ],
+   "note": "경계 띠 맨 바깥, 막힌 틈 메움"
+  },
+  {
+   "type": "tree_round",
+   "name": "활엽수",
+   "count": 1844,
+   "ref_w": 4,
+   "ref_d": 4,
+   "height": 6.0,
+   "fit": "uniform",
+   "rot": "free",
+   "solid": [
+    "grove"
+   ],
+   "note": "군락 안·경계 띠"
+  },
+  {
+   "type": "rock_coast",
+   "name": "해안 바위",
+   "count": 832,
+   "ref_w": 6,
+   "ref_d": 6,
+   "height": 3.0,
+   "fit": "uniform",
+   "rot": "free",
+   "solid": [
+    "none"
+   ],
+   "note": "화면용. 판정은 해안 절벽 칸"
+  },
+  {
+   "type": "concrete_wall",
+   "name": "콘크리트 담",
+   "count": 424,
+   "ref_w": 4,
+   "ref_d": 1,
+   "height": 2.6,
+   "fit": "xz",
+   "rot": "edge",
+   "solid": [
+    "grove"
+   ],
+   "note": "길이 1.5~4m로 늘어남 → 길이 방향으로 늘려도 어색하지 않게"
+  },
+  {
+   "type": "base_wall",
+   "name": "본진 담",
+   "count": 240,
+   "ref_w": 4,
+   "ref_d": 4,
+   "height": 3.0,
+   "fit": "xz",
+   "rot": "edge",
+   "solid": [
+    "wall"
+   ],
+   "note": "길이 가변, 두께 4m"
+  },
+  {
+   "type": "wall_post",
+   "name": "담 기둥",
+   "count": 206,
+   "ref_w": 1,
+   "ref_d": 1,
+   "height": 2.8,
+   "fit": "xz",
+   "rot": "edge",
+   "solid": [
+    "grove"
+   ],
+   "note": "직선 경계 꼭짓점"
+  },
+  {
+   "type": "rock_small",
+   "name": "작은 바위",
+   "count": 102,
+   "ref_w": 4,
+   "ref_d": 4,
+   "height": 2.0,
+   "fit": "uniform",
+   "rot": "free",
+   "solid": [
+    "wall"
+   ],
+   "note": "판정 벽"
+  },
+  {
+   "type": "container",
+   "name": "컨테이너 40ft",
+   "count": 82,
+   "ref_w": 12,
+   "ref_d": 2.5,
+   "height": 2.6,
+   "fit": "xz",
+   "rot": "edge",
+   "solid": [
+    "grove"
+   ],
+   "note": "직선 경계"
+  },
+  {
+   "type": "rock_large",
+   "name": "큰 바위",
+   "count": 52,
+   "ref_w": 6,
+   "ref_d": 6,
+   "height": 3.0,
+   "fit": "uniform",
+   "rot": "free",
+   "solid": [
+    "wall"
+   ],
+   "note": "판정 벽"
+  },
+  {
+   "type": "material_pile",
+   "name": "쌓인 자재",
+   "count": 44,
+   "ref_w": 6,
+   "ref_d": 4,
+   "height": 1.2,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "destructible",
+    "low"
+   ],
+   "note": "낮은 엄폐 6×4, 파괴 가능 4×4(hp)"
+  },
+  {
+   "type": "tree_clump",
+   "name": "나무 무더기(엄폐)",
+   "count": 36,
+   "ref_w": 6,
+   "ref_d": 6,
+   "height": 6.0,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "wall"
+   ],
+   "note": "공터 엄폐물. 자체 판정(벽)"
+  },
+  {
+   "type": "sandbag",
+   "name": "모래주머니",
+   "count": 30,
+   "ref_w": 6,
+   "ref_d": 4,
+   "height": 1.0,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "low"
+   ],
+   "note": "거점 주변 낮은 엄폐"
+  },
+  {
+   "type": "container_stack",
+   "name": "쌓인 컨테이너",
+   "count": 24,
+   "ref_w": 12,
+   "ref_d": 4,
+   "height": 5.2,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "wall"
+   ],
+   "note": "공터 엄폐물(벽). 2단"
+  },
+  {
+   "type": "container_short",
+   "name": "컨테이너 20ft",
+   "count": 22,
+   "ref_w": 6,
+   "ref_d": 2.5,
+   "height": 2.6,
+   "fit": "xz",
+   "rot": "edge",
+   "solid": [
+    "grove"
+   ],
+   "note": "직선 경계 남는 길이"
+  },
+  {
+   "type": "car_wreck",
+   "name": "차량 잔해",
+   "count": 22,
+   "ref_w": 6,
+   "ref_d": 4,
+   "height": 1.2,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "low"
+   ],
+   "note": "도로 낮은 엄폐 (6×4, 8×4)"
+  },
+  {
+   "type": "barricade",
+   "name": "바리케이드",
+   "count": 16,
+   "ref_w": 4,
+   "ref_d": 4,
+   "height": 1.1,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "low"
+   ],
+   "note": "도로 낮은 엄폐"
+  },
+  {
+   "type": "crate",
+   "name": "나무 상자(파괴)",
+   "count": 14,
+   "ref_w": 4,
+   "ref_d": 4,
+   "height": 1.2,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "destructible"
+   ],
+   "note": "파괴 가능. 부서지면 잔해"
+  },
+  {
+   "type": "house_small",
+   "name": "작은 집",
+   "count": 14,
+   "ref_w": 8,
+   "ref_d": 8,
+   "height": 4.0,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "wall"
+   ],
+   "note": "벽"
+  },
+  {
+   "type": "capture_tower",
+   "name": "점령 탑",
+   "count": 11,
+   "ref_w": 6,
+   "ref_d": 6,
+   "height": 12.0,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "wall"
+   ],
+   "note": "거점 중심. 진영 색 표시"
+  },
+  {
+   "type": "stairs",
+   "name": "고지 계단",
+   "count": 5,
+   "ref_w": 8,
+   "ref_d": 6,
+   "height": 5.0,
+   "fit": "xz",
+   "rot": "edge",
+   "solid": [
+    "none"
+   ],
+   "note": "고지 높이(plateau_height)만큼 오름. w=폭, d=깊이"
+  },
+  {
+   "type": "ramp",
+   "name": "고지 경사로",
+   "count": 4,
+   "ref_w": 16,
+   "ref_d": 6,
+   "height": 5.0,
+   "fit": "xz",
+   "rot": "edge",
+   "solid": [
+    "none"
+   ],
+   "note": "도로·다리가 고지로 올라가는 경사"
+  },
+  {
+   "type": "bridge",
+   "name": "다리",
+   "count": 4,
+   "ref_w": 8,
+   "ref_d": 100,
+   "height": 0.6,
+   "fit": "xz",
+   "rot": "edge",
+   "solid": [
+    "none"
+   ],
+   "note": "w=폭, d=길이. 길이 방향으로 늘어남(타일 권장)"
+  },
+  {
+   "type": "ruin",
+   "name": "폐허",
+   "count": 4,
+   "ref_w": 8,
+   "ref_d": 8,
+   "height": 3.0,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "wall"
+   ],
+   "note": "벽"
+  },
+  {
+   "type": "base_hq",
+   "name": "본진 본부",
+   "count": 2,
+   "ref_w": 16,
+   "ref_d": 12,
+   "height": 5.0,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "wall"
+   ],
+   "note": "벽"
+  },
+  {
+   "type": "base_barracks",
+   "name": "본진 막사",
+   "count": 2,
+   "ref_w": 18,
+   "ref_d": 10,
+   "height": 4.0,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "wall"
+   ],
+   "note": "벽"
+  },
+  {
+   "type": "base_helipad",
+   "name": "헬기장",
+   "count": 2,
+   "ref_w": 14,
+   "ref_d": 14,
+   "height": 0.1,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "none"
+   ],
+   "note": "바닥 장식, 판정 없음"
+  },
+  {
+   "type": "weapon_rack",
+   "name": "총기 진열대",
+   "count": 2,
+   "ref_w": 6,
+   "ref_d": 2,
+   "height": 1.5,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "none"
+   ],
+   "note": "판정 없음"
+  },
+  {
+   "type": "base_tower",
+   "name": "본진 탑",
+   "count": 2,
+   "ref_w": 8,
+   "ref_d": 8,
+   "height": 16.0,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "wall"
+   ],
+   "note": "본진 중심"
+  },
+  {
+   "type": "house_long",
+   "name": "긴 집",
+   "count": 2,
+   "ref_w": 12,
+   "ref_d": 8,
+   "height": 4.0,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "wall"
+   ],
+   "note": "벽"
+  },
+  {
+   "type": "shed",
+   "name": "창고",
+   "count": 2,
+   "ref_w": 6,
+   "ref_d": 6,
+   "height": 3.0,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "wall"
+   ],
+   "note": "벽"
+  },
+  {
+   "type": "bus_wreck",
+   "name": "버스 잔해",
+   "count": 2,
+   "ref_w": 10,
+   "ref_d": 4,
+   "height": 3.0,
+   "fit": "xz",
+   "rot": "axis",
+   "solid": [
+    "wall"
+   ],
+   "note": "벽"
+  }
+ ]
+}

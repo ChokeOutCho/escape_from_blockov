@@ -168,7 +168,7 @@ namespace Blockov.Game
         public static WeaponDef MyWeapon => Weapons.TryGetValue(WeaponId, out var w) ? w : null;
 
         ////////////////////////////////////////////////////////////////
-        // 지도 좌표 (game-spec 3.4): 열 A..U (sx), 행 1..15 (위쪽 = 북 = z 큰 쪽이 1). v9: 가로 21 x 세로 15 섹터
+        // 지도 좌표 (game-spec 3.4): 열 A..X (sx), 행 1..12 (위쪽 = 북 = z 큰 쪽이 1). v11: 가로 24 x 세로 12 섹터
         ////////////////////////////////////////////////////////////////
         public static int SectorCountX => SectorGrid.DefaultSectorCountX;
         public static int SectorCountY => SectorGrid.DefaultSectorCountY;
@@ -193,27 +193,12 @@ namespace Blockov.Game
         }
 
         ////////////////////////////////////////////////////////////////
-        // 구역 번호 (game-spec 3.4): 섹터 3x3 = 1구역, v9 7열 x 5행 = 1~35, 왼쪽 위(북서) 1부터 오른쪽으로, 행 단위로 아래로
+        // 위치 표기 (v11, game-spec 22.2): 가장 가까운 거점 이름 ("북1", "A 본진"). v0.20까지의 구역 번호 1~35는 없어졌다
         ////////////////////////////////////////////////////////////////
-        public const int RegionSectors = 3;
-        public static int RegionCountX => (SectorCountX + RegionSectors - 1) / RegionSectors;
-        public static int RegionCountY => (SectorCountY + RegionSectors - 1) / RegionSectors;
+        public static string RegionLabel(int sx, int sy) =>
+            WarSession.Label(WarSession.RegionOf(new UnityEngine.Vector2((sx + 0.5f) * SectorGrid.DefaultSectorSize, (sy + 0.5f) * SectorGrid.DefaultSectorSize)));
 
-        public static int RegionNumber(int sx, int sy)
-        {
-            int gx = UnityEngine.Mathf.Clamp(sx / RegionSectors, 0, RegionCountX - 1);
-            int gy = UnityEngine.Mathf.Clamp(sy / RegionSectors, 0, RegionCountY - 1);
-            return (RegionCountY - 1 - gy) * RegionCountX + gx + 1;
-        }
-
-        public static string RegionLabel(int sx, int sy) => $"구역 {RegionNumber(sx, sy)}";
-
-        public static string RegionLabelAt(UnityEngine.Vector2 worldXZ)
-        {
-            int sx = UnityEngine.Mathf.Clamp(UnityEngine.Mathf.FloorToInt(worldXZ.x / SectorGrid.DefaultSectorSize), 0, SectorCountX - 1);
-            int sy = UnityEngine.Mathf.Clamp(UnityEngine.Mathf.FloorToInt(worldXZ.y / SectorGrid.DefaultSectorSize), 0, SectorCountY - 1);
-            return RegionLabel(sx, sy);
-        }
+        public static string RegionLabelAt(UnityEngine.Vector2 worldXZ) => WarSession.Label(WarSession.RegionOf(worldXZ));
 
         public static string WeaponName(byte id)
         {

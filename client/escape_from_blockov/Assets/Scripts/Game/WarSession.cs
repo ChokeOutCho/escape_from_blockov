@@ -5,16 +5,15 @@ using UnityEngine;
 namespace Blockov.Game
 {
     /// <summary>
-    /// v8 진영전 상태 (game-spec 18.2~18.6, 18.11, v9 19.1~19.5). 패킷으로 받은 값 + 클라가 다시 계산하는 연결·점령 가능 여부.
-    ///  - v9: 구역 7열 x 5행, 인덱스 r = cy*7 + cx (왼쪽 아래 (0,0), 서버와 같음). 화면 표기는 GameSession.RegionNumber(구역 1~35)
-    ///  - 본진: L(블루) = cx 0, R(레드) = cx 6 (깃발 없음, 점령 불가). 가운데 열(cx 3)은 중립으로 시작
-    ///  - 연결 영토: 본진에서 상하좌우로 자기 구역만 밟아 닿는 구역. 점령 가능 = 내 소유 아님(상대·중립) + 본진 아님 + 내 연결 영토와 맞닿음
-    ///  - 승리: 상대 본진 옆 열 구역 하나라도 소유
+    /// v8 진영전 상태 (game-spec 18.2~18.6, 18.11, v9 19.1~19.5, v11 22장). 패킷으로 받은 값 + 클라가 다시 계산하는 연결·점령 가능 여부.
+    ///  - v11: 영토 단위 = 거점 r (WarMapData, map/v11 거점 연결표 13개, 서버와 같은 순서). 위치의 거점 = 가장 가까운 거점. 화면 표기 = 거점 이름(북1 등)
+    ///  - 본진: WarMapData.BaseL(A) / BaseR(B) (깃발 없음, 점령 불가). 가운데 세 거점(북2·중2·남3)은 중립으로 시작
+    ///  - 연결 영토: 본진에서 연결표를 따라 자기 거점만 밟아 닿는 거점. 점령 가능 = 내 소유 아님(상대·중립) + 본진 아님 + 내 연결 영토와 연결표로 이웃
+    ///  - 승리: 상대 본진과 이웃한 거점 하나라도 소유
     /// </summary>
     public static class WarSession
     {
-        public const int RX = 7, RY = 5, Regions = RX * RY;
-        public const float RegionSize = 150f;
+        public const int Regions = WarMapData.Count;     // v11: 13
         public const byte FlagIsolated = 0x01, FlagSpawnBlocked = 0x02, FlagProgR = 0x04;
         public const int NeutralBitBase = 56;           // SC_TERRITORY Owner 비트 56+r = 중립
 
@@ -69,21 +68,30 @@ namespace Blockov.Game
 
         public static byte StartOwner(int r)
         {
-            int cx = RegionX(r);
-            return cx * 2 + 1 < RX ? GameSession.TeamL : (cx * 2 + 1 > RX ? GameSession.TeamR : GameSession.TeamNeutral);
+            if (r == WarMapData.BaseL) return GameSession.TeamL;
+            if (r == WarMapData.BaseR) return GameSession.TeamR;
+            return WarMapData.StartOwner[r];
         }
-        public static int RegionX(int r) => r % RX;
-        public static int RegionY(int r) => r / RX;
-        public static bool IsBase(int r) { int cx = RegionX(r); return cx == 0 || cx == RX - 1; }
+        public static bool IsBase(int r) => r >= 0 && r < Regions && WarMapData.IsBase[r];
+        public static int BasePoint(byte team) => team == GameSession.TeamL ? WarMapData.BaseL : WarMapData.BaseR;
         public static bool IsTeam(byte owner) => owner == GameSession.TeamL || owner == GameSession.TeamR;
-        public static int RegionOf(Vector2 p)
+        public static int RegionOf(Vector2 p) => WarMapData.PointOfPos(p);
+        public static Vector2 Center(int r) => WarMapData.Pos[r];
+        /// <summary>화면 표기 "북1" / "A 본진"</summary>
+        public static string Label(int r) => r >= 0 && r < Regions ? WarMapData.Labels[r] : "?";
+
+        /// <summary>
+        /// 영토 칸 지도 (v11): 월드를 cell m 칸으로 나눠 칸마다 가장 가까운 거점 번호 (아래 줄부터, [z * w + x]). 화면 오버레이용, 한 번 만들어 둔다
+        /// </summary>
+        public static byte[] RegionGrid(float cell, out int w, out int h)
         {
-            int cx = Mathf.Clamp(Mathf.FloorToInt(p.x / RegionSize), 0, RX - 1), cy = Mathf.Clamp(Mathf.FloorToInt(p.y / RegionSize), 0, RY - 1);
-            return cy * RX + cx;
+            w = Mathf.CeilToInt(WarMapData.WorldW / cell); h = Mathf.CeilToInt(WarMapData.WorldH / cell);
+            var g = new byte[w * h];
+            for (int z = 0; z < h; z++)
+                for (int x = 0; x < w; x++)
+                    g[z * w + x] = (byte)WarMapData.PointOfPos(new Vector2((x + 0.5f) * cell, (z + 0.5f) * cell));
+            return g;
         }
-        public static Vector2 RegionMin(int r) => new Vector2(RegionX(r) * RegionSize, RegionY(r) * RegionSize);
-        /// <summary>화면 표기 "구역 37"</summary>
-        public static string Label(int r) => $"구역 {GameSession.RegionNumber(RegionX(r) * GameSession.RegionSectors, RegionY(r) * GameSession.RegionSectors)}";
 
         public static bool[] Conn(byte team) => team == GameSession.TeamL ? ConnL : ConnR;
         public static bool IsConnected(int r) => IsTeam(Owner[r]) && Conn(Owner[r])[r];
@@ -92,11 +100,8 @@ namespace Blockov.Game
         {
             if (r < 0 || r >= Regions || IsBase(r) || Owner[r] == team) return false;
             var conn = Conn(team);
-            int cx = RegionX(r), cy = RegionY(r);
-            if (cx + 1 < RX && Owner[r + 1] == team && conn[r + 1]) return true;
-            if (cx - 1 >= 0 && Owner[r - 1] == team && conn[r - 1]) return true;
-            if (cy + 1 < RY && Owner[r + RX] == team && conn[r + RX]) return true;
-            if (cy - 1 >= 0 && Owner[r - RX] == team && conn[r - RX]) return true;
+            foreach (int n in WarMapData.Adj[r])
+                if (Owner[n] == team && conn[n]) return true;
             return false;
         }
 
@@ -147,17 +152,13 @@ namespace Blockov.Game
         {
             for (int r = 0; r < Regions; r++) outConn[r] = false;
             var q = new Queue<int>();
-            int bc = team == GameSession.TeamL ? 0 : RX - 1;
-            for (int cy = 0; cy < RY; cy++) { int r = cy * RX + bc; if (Owner[r] == team) { outConn[r] = true; q.Enqueue(r); } }
+            int b = BasePoint(team);
+            if (Owner[b] == team) { outConn[b] = true; q.Enqueue(b); }
             while (q.Count > 0)
             {
                 int r = q.Dequeue();
-                int cx = RegionX(r), cy = RegionY(r);
-                void Visit(int n) { if (!outConn[n] && Owner[n] == team) { outConn[n] = true; q.Enqueue(n); } }
-                if (cx + 1 < RX) Visit(r + 1);
-                if (cx - 1 >= 0) Visit(r - 1);
-                if (cy + 1 < RY) Visit(r + RX);
-                if (cy - 1 >= 0) Visit(r - RX);
+                foreach (int n in WarMapData.Adj[r])
+                    if (!outConn[n] && Owner[n] == team) { outConn[n] = true; q.Enqueue(n); }
             }
         }
 

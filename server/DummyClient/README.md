@@ -98,7 +98,7 @@ MSBuild DummyClient.sln /p:Configuration=Release /p:Platform=x64
 | roll_combat_per_sec | 0.3 | 교전 중 쿨타임 후 초당 구르기 확률 (적의 옆 방향) |
 | roll_wander_chance | 0.1 | 배회 중 쿨타임마다 구르기 확률 (진행 방향) |
 | roll_cooldown_ms / roll_ms / roll_speed_mult | 3000 / 250 / 3.0 | 서버 `game_config.txt`와 같게 |
-| obstacle_map | ../../map/obstacles.bmp | 서버와 같은 엄폐물 맵 |
+| obstacle_map | ../../map/v11/out/obstacles.bmp | 서버와 같은 엄폐물 맵 (v11 섬 맵) |
 | mode | fill | `fill`(진영 100명 유지) 또는 `fixed` |
 | team_capacity | 100 | fill 모드 진영 목표 총인원 |
 | dummy_token | blockov-dummy | 서버 `dummy_token`과 같은 값 (16자 이하) |

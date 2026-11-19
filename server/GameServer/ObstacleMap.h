@@ -8,20 +8,23 @@
 #include <cstdint>
 #include <cmath>
 
+#include "WarMapData.h"
+
 namespace MapConst
 {
-	// v9 (game-spec 3장): 가로 1050 x 세로 750m = 섹터 21 x 15 = 구역 7열 x 5행
-	const float SectorSize = 50.0f;
-	const int SectorCountX = 21;                // 가로(X) 섹터 수
-	const int SectorCountY = 15;                // 세로(Z) 섹터 수
+	// v11 (game-spec 22장): 섬 맵 가로 960 x 세로 480m = 섹터 40m x 24 x 12 (v0.20은 840 x 600)
+	const float SectorSize = 40.0f;
+	const int SectorCountX = 24;                // 가로(X) 섹터 수
+	const int SectorCountY = 12;                // 세로(Z) 섹터 수
 	const int SectorCells = SectorCountX * SectorCountY;
-	const float WorldW = SectorSize * SectorCountX;     // 1050
-	const float WorldH = SectorSize * SectorCountY;     // 750
-	const int WorldCellsX = 1050;               // 장애물 격자: 1m x 1m
-	const int WorldCellsY = 750;
+	const float WorldW = SectorSize * SectorCountX;     // 960
+	const float WorldH = SectorSize * SectorCountY;     // 480
+	const int WorldCellsX = 960;                // 장애물 격자: 1m x 1m
+	const int WorldCellsY = 480;
 	const float MinPos = 2.0f;                  // 외벽 두께 2
-	const float MaxPosX = WorldW - 2.0f;        // 1048
-	const float MaxPosZ = WorldH - 2.0f;        // 748
+	const float MaxPosX = WorldW - 2.0f;        // 958
+	const float MaxPosZ = WorldH - 2.0f;        // 478
+	static_assert(WarMapData::WorldW == WorldCellsX && WarMapData::WorldH == WorldCellsY, "WarMapData.h(export_war_map.py)와 맵 크기가 다르다");
 
 	inline int ToSectorX(float v)
 	{
@@ -38,16 +41,13 @@ namespace MapConst
 		return s;
 	}
 
-	// 구역 (game-spec 3.4, 18.2): 섹터 3x3 = 150m, 7열 x 5행. 인덱스 r = cy*7 + cx (왼쪽 아래 (0,0))
-	const int RegionSectors = 3;
-	const int RegionsX = 7;                      // 열
-	const int RegionsY = 5;                      // 행
-	const int Regions = RegionsX * RegionsY;     // 35
-	const float RegionSize = SectorSize * RegionSectors;   // 150
-	inline int RegionOfSector(int sx, int sy) { return (sy / RegionSectors) * RegionsX + sx / RegionSectors; }
-	inline int RegionOfPos(float x, float z) { return RegionOfSector(ToSectorX(x), ToSectorZ(z)); }
-	inline float RegionCenterX(int r) { return ((r % RegionsX) + 0.5f) * RegionSize; }
-	inline float RegionCenterZ(int r) { return ((r / RegionsX) + 0.5f) * RegionSize; }
+	// 영토 단위 (v11, game-spec 22.2): 거점 r = 0..Regions-1 (WarMapData::Points 순서, map/v11/out/points.json).
+	//  위치의 거점 = 가장 가까운 거점 (보로노이). v0.20까지의 구역 격자 7x5는 없어졌다
+	const int Regions = WarMapData::Count;       // 13
+	inline int RegionOfPos(float x, float z) { return WarMapData::PointOfPos(x, z); }
+	inline int RegionOfSector(int sx, int sy) { return RegionOfPos((sx + 0.5f) * SectorSize, (sy + 0.5f) * SectorSize); }
+	inline float RegionCenterX(int r) { return WarMapData::Points[r].x; }
+	inline float RegionCenterZ(int r) { return WarMapData::Points[r].z; }
 }
 
 ////////////////////////////////////////////////////////////////////////
@@ -59,7 +59,9 @@ namespace MapConst
 //  - 밝은 픽셀(>= 224)       : EMPTY
 //  - 파랑(B>=150, R<=100, G<=100): FLAG  → 점령 깃발 위치 (빈 칸) (18.7)
 //  - 초록(G>=150, R<=100, B<=100): SPAWN → 부활 거점 위치 (빈 칸)
-//  판정 순서: 파괴 가능(빨강) → 깃발(파랑) → 부활 거점(초록) → 밝기
+//    v11: 깃발·부활 거점은 WarMapData(거점 연결표)에서 온다. BMP 깃발은 거점 위치를 덮어쓰는 용도로만, BMP 부활 거점은 무시(경고)
+//  - v0.20 지형: 언덕(갈색) = WALL, 강(파랑) = LOW, 다리(황토) = EMPTY (TerrainOf)
+//  판정 순서: 파괴 가능(빨강) → 깃발(파랑) → 부활 거점(초록) → 지형 → 밝기
 //  셀 값(해시 대상): EMPTY 0, LOW 1, WALL 2, DEST 3 + level*16, FLAG 4, SPAWN 8 (하위 2비트 = 종류 → 마커 칸은 EMPTY)
 //  파괴 가능 엄폐물 1개 = 같은 셀 값으로 상하좌우 이어진 칸 묶음. id는 z→x 순서로 처음 만나는 묶음부터 0,1,2...
 //  (클라 ObstacleMapImporter와 같은 규칙·같은 해시)
@@ -71,7 +73,20 @@ public:
 	enum : uint8_t { EMPTY = 0, LOW = 1, WALL = 2, DEST = 3 };
 	enum : uint8_t { CELL_FLAG = 4, CELL_SPAWN = 8 };     // 마커 셀 값 (종류는 EMPTY)
 
-	// 진영전 지점 (game-spec 18.7): 깃발(본진 제외 구역마다 1개)·부활 거점
+	// v0.20 지형 색 (game-spec 21장). 판정은 언덕 = WALL, 강 = LOW, 다리 = EMPTY (해시도 판정 값으로)
+	//  언덕 갈색 R 100~140 · G 60~100 · B 20~60 (예: 120,80,40)
+	//  강   파랑 R 0~100 · G 120~200 · B 180~255 (예: 40,150,220)
+	//  다리 황토 R 170~230 · G 130~190 · B 70~130 (예: 200,160,100)
+	enum : uint8_t { TERRAIN_NONE = 0, TERRAIN_HILL = 1, TERRAIN_RIVER = 2, TERRAIN_BRIDGE = 3 };
+	static uint8_t TerrainOf(uint8_t r, uint8_t g, uint8_t b)
+	{
+		if (r >= 100 && r <= 140 && g >= 60 && g <= 100 && b >= 20 && b <= 60) return TERRAIN_HILL;
+		if (r <= 100 && g >= 120 && g <= 200 && b >= 180) return TERRAIN_RIVER;
+		if (r >= 170 && r <= 230 && g >= 130 && g <= 190 && b >= 70 && b <= 130) return TERRAIN_BRIDGE;
+		return TERRAIN_NONE;
+	}
+
+	// 진영전 지점 (game-spec 18.7, v11 22.2): 깃발(본진 제외 거점마다 1개)·부활 거점
 	struct WarPoint
 	{
 		float x, z;
@@ -86,7 +101,7 @@ public:
 		int x0, z0, x1, z1;         // 칸 범위 (포함)
 		float cx, cz;               // 중심
 		int sx, sy;                 // 중심 섹터
-		uint32_t cellStart, cellCount;   // CoverCells() 안의 범위 (z*1050+x)
+		uint32_t cellStart, cellCount;   // CoverCells() 안의 범위 (z*WorldCellsX+x)
 	};
 	static const int MAX_COVERS = 65000;
 

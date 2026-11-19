@@ -65,7 +65,7 @@ if "%DO_BUILD%"=="1" (
   )
 )
 
-if not exist "%ROOT%map\obstacles.bmp" echo [경고] map\obstacles.bmp 가 없습니다. 엄폐물 없이 실행됩니다.
+if not exist "%ROOT%map\v11\out\obstacles.bmp" echo [경고] map\v11\out\obstacles.bmp 가 없습니다. 엄폐물 없이 실행됩니다.
 
 rem 게이트웨이는 이 PC에서만 받고(웹서버 /ws 가 중계), 웹서버가 넘긴 실제 접속 IP를 사용
 set "GW_HOST=127.0.0.1"

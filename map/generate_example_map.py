@@ -1,22 +1,75 @@
-# 예시 엄폐물 맵 생성기 (4비트 16색 BMP, 가로 1050 x 세로 750, 1픽셀 = 1m x 1m)
+# 예시 엄폐물 맵 생성기 (8비트 팔레트 BMP, 가로 840 x 세로 600, 1픽셀 = 1m x 1m, game-spec 21장)
 #   검정 = 벽(이동·총알 차단), 회색 = 낮은 엄폐물(이동만 차단), 흰색 = 빈 곳
 #   빨강 계열 = 파괴 가능한 엄폐물 (R 150~255, G·B 40 → 체력 10~100, game-spec 3.3)
 #   파랑 = 진영전 깃발 (본진을 뺀 25구역마다 1개), 초록 = 부활 거점 (본진 열마다 3개 + 그 밖 약 3구역에 1개, game-spec 18.7)
-#   구역 7열 x 5행(150m). 깃발은 구역 중심에서 20m(섹터의 2/5) 안 무작위, 주변 반지름 9m는 비운다 (점령 영역은 20m).
+#   v0.20 지형: 갈색 (120,80,40) = 언덕(벽 판정), 파랑 (40,150,220) = 강(낮은 엄폐물 판정), 황토 (200,160,100) = 다리(빈 칸)
+#     강 2줄(가운데 열 양옆, 좌우 대칭)이 남북으로 굽이치고 약 75m마다 다리. 언덕은 좌우 대칭으로 5쌍. 본진 열에는 지형 없음
+#   구역 7열 x 5행(120m). 깃발은 구역 중심에서 16m(섹터의 2/5) 안 무작위(지형 없는 곳), 주변 반지름 9m는 비운다 (점령 영역은 20m).
 #   막다른 주머니(지름 1m 캐릭터가 바깥과 오갈 수 없는 빈 곳)는 낮은 엄폐물로 메운다 → 더미가 갇히지 않게.
-# 사용: python generate_example_map.py [out=obstacles.bmp] [seed=20260930] [destructibles=1050]
+# 사용: python generate_example_map.py [out=obstacles.bmp] [seed=20260930] [destructibles=670]
 import sys, os, random, struct
 import numpy as np
 
-NX, NZ = 1050, 750   # 월드 크기 (m) = 섹터 50m x 21 x 15
-SECTOR = 50
+NX, NZ = 840, 600    # 월드 크기 (m) = 섹터 40m x 21 x 15 (v0.20, 이전 50m)
+SECTOR = 40
 RX, RY = 7, 5         # 구역 열 x 행
 EMPTY, LOW, WALL, DEST = 0, 1, 2, 3
 out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "obstacles.bmp")
 seed = int(sys.argv[2]) if len(sys.argv) > 2 else 20260930
-DEST_TARGET = int(sys.argv[3]) if len(sys.argv) > 3 else 1050
+DEST_TARGET = int(sys.argv[3]) if len(sys.argv) > 3 else 670
 rng = random.Random(seed)
 grid = np.zeros((NZ, NX), dtype=np.uint8)   # [z, x]
+T_NONE, T_HILL, T_RIVER, T_BRIDGE = 0, 1, 2, 3
+terr = np.zeros((NZ, NX), dtype=np.uint8)   # 지형 [z, x]
+REGION = SECTOR * 3                           # 120m
+BASE_W = REGION                               # 본진 열 폭 (지형 없음)
+
+# ── v0.20 지형 (game-spec 21장): 좌우 대칭 ──
+trng = random.Random(seed + 7)
+zz_, xx_ = np.mgrid[0:NZ, 0:NX]
+def mirror_set(mask, value):
+    terr[mask] = value
+    terr[mask[:, ::-1]] = value
+# 강: 가운데 열 왼쪽 경계(x 360) 부근을 굽이친다 (오른쪽은 거울). 중심선 x(z) = 330 + 사인 2개, 폭 8~12m
+river_cx = np.zeros(NZ)
+ph1, ph2 = trng.uniform(0, 6.28), trng.uniform(0, 6.28)
+for z in range(NZ):
+    river_cx[z] = 330 + 16 * np.sin(z / 95.0 + ph1) + 7 * np.sin(z / 37.0 + ph2)
+river_w = 10 + 2 * np.sin(np.arange(NZ) / 53.0 + ph2)
+river = np.abs(xx_ - river_cx[:, None]) <= river_w[:, None] / 2
+# 언덕: 왼쪽 반(본진 열과 강 사이 + 강과 가운데 사이)에 5개, 경계는 각도 노이즈로 울퉁불퉁하게
+hill = np.zeros((NZ, NX), dtype=bool)
+hills_placed = 0
+for _ in range(400):
+    if hills_placed >= 5: break
+    cx, cz = trng.randint(BASE_W + 25, NX // 2 - 25), trng.randint(30, NZ - 30)
+    r = trng.uniform(10, 20)
+    if np.min(np.abs(cx - river_cx[max(0, cz - 30):cz + 30])) < r + 18: continue   # 강에서 떨어지게
+    x0, x1, z0, z1 = int(cx - r * 1.4) - 1, int(cx + r * 1.4) + 2, int(cz - r * 1.4) - 1, int(cz + r * 1.4) + 2
+    if hill[max(0, z0 - 20):z1 + 20, max(0, x0 - 20):x1 + 20].any(): continue      # 언덕끼리 20m 띄움
+    ph = [trng.uniform(0, 6.28) for _ in range(3)]
+    sub_z, sub_x = zz_[z0:z1, x0:x1] - cz, xx_[z0:z1, x0:x1] - cx
+    ang = np.arctan2(sub_z, sub_x)
+    rr = r * (1 + 0.22 * np.sin(2 * ang + ph[0]) + 0.14 * np.sin(3 * ang + ph[1]) + 0.08 * np.sin(5 * ang + ph[2]))
+    hill[z0:z1, x0:x1] |= np.hypot(sub_x, sub_z) <= rr
+    hills_placed += 1
+mirror_set(hill, T_HILL)
+mirror_set(river, T_RIVER)
+# 다리: 강마다 약 75m 간격, 폭 6m (z 방향). 강 칸만 다리로
+bridge_z = []
+z = trng.randint(25, 45)
+while z < NZ - 20:
+    bridge_z.append(z)
+    z += trng.randint(65, 85)
+bridge = np.zeros((NZ, NX), dtype=bool)
+approach = np.zeros((NZ, NX), dtype=bool)     # 다리 앞뒤 6m는 엄폐물을 비운다 (강 건너편과 이어지게)
+for bz in bridge_z:
+    band = (zz_ >= bz) & (zz_ < bz + 6)
+    bridge |= band & river
+    xs = np.where(river[bz])[0]
+    approach[max(0, bz - 2):bz + 8, max(0, xs.min() - 7):xs.max() + 8] = True
+mirror_set(bridge, T_BRIDGE)
+approach |= approach[:, ::-1]
 
 def rect(x, z, w, h, t):
     x0, z0, x1, z1 = max(0, x), max(0, z), min(NX, x + w), min(NZ, z + h)
@@ -80,6 +133,16 @@ for sy in range(NZ // SECTOR):
 
 # 외벽 안쪽 2m (외벽과 겹치는 영역) 비움
 grid[:3, :] = 0; grid[-3:, :] = 0; grid[:, :3] = 0; grid[:, -3:] = 0
+# 지형 덮어쓰기: 언덕 = 벽, 강 = 낮은 엄폐물, 다리 = 빈 칸 (판정). 다리 앞뒤와 언덕·강 둘레 1m는 비운다
+grid[approach & (terr == T_NONE)] = EMPTY
+ring = np.zeros_like(approach)
+for dz in (-1, 0, 1):
+    for dx in (-1, 0, 1):
+        ring |= np.roll(np.roll(terr != T_NONE, dz, 0), dx, 1)
+grid[ring & (terr == T_NONE)] = EMPTY
+grid[terr == T_HILL] = WALL
+grid[terr == T_RIVER] = LOW
+grid[terr == T_BRIDGE] = EMPTY
 
 # 파괴 가능한 엄폐물: level 1~10 (체력 = level x 10). 약 1/4은 기존 벽 일부를 바꾸고, 나머지는 빈 곳에 상자 묶음으로 둔다.
 #  - 같은 level로 상하좌우가 이어진 칸 묶음 = 엄폐물 1개 (서버·클라 동일 규칙) → 새 상자는 주변 2칸을 비워 서로 붙지 않게 한다.
@@ -96,7 +159,7 @@ def count_objects():
 def free(x, z, w, h, margin):
     x0, z0, x1, z1 = x - margin, z - margin, x + w + margin, z + h + margin
     if x0 < 4 or z0 < 4 or x1 > NX - 4 or z1 > NZ - 4: return False
-    return not grid[z0:z1, x0:x1].any()
+    return not grid[z0:z1, x0:x1].any() and not terr[z0:z1, x0:x1].any() and not approach[z0:z1, x0:x1].any()
 
 def place(x, z, w, h):
     grid[z:z + h, x:x + w] = DEST
@@ -109,7 +172,7 @@ converted = 0
 while converted < wall_target and tries < wall_target * 200:
     tries += 1
     x, z = drng.randint(4, NX - 8), drng.randint(4, NZ - 8)
-    if grid[z, x] != WALL: continue
+    if grid[z, x] != WALL or terr[z - 1:z + 6, x - 1:x + 6].any(): continue
     horiz = grid[z, x + 1] == WALL and grid[z, x - 1] == WALL
     vert = grid[z + 1, x] == WALL and grid[z - 1, x] == WALL
     if not (horiz or vert): continue
@@ -145,15 +208,14 @@ while placed < crates_target and tries < crates_target * 100:
             place(x, z, w, h)
             placed += 1
 
-# 진영전 지점 (game-spec 18.7): 구역 150m, r = cy*7 + cx. 깃발은 구역 중심(주변 반지름 9m 비움),
+# 진영전 지점 (game-spec 18.7): 구역 120m(v0.20), r = cy*7 + cx. 깃발은 구역 중심(주변 반지름 9m 비움),
 #  부활 거점은 중심에서 자기 본진 쪽 30m(가운데 중립 열은 중심). 주변 5x5 칸이 모두 빈 곳인 가장 가까운 칸에 찍는다
-REGION = 150
 FLAG_CLEAR = 9
-FLAG_RANDOM_R = SECTOR * 2 // 5     # 20m
+FLAG_RANDOM_R = SECTOR * 2 // 5     # 16m (v0.20)
 marks = {}          # (x, z) -> 'flag' | 'spawn'
 def clear_circle(cx, cz, r):
     zz, xx = np.ogrid[0:NZ, 0:NX]
-    m = (xx - cx) ** 2 + (zz - cz) ** 2 <= r * r
+    m = ((xx - cx) ** 2 + (zz - cz) ** 2 <= r * r) & (terr == T_NONE)
     grid[m] = EMPTY
     level[m] = 0
 def free_near(x, z, r=40):
@@ -164,7 +226,7 @@ def free_near(x, z, r=40):
                 px, pz = x + dx, z + dz
                 if px < 3 or pz < 3 or px >= NX - 3 or pz >= NZ - 3: continue
                 if (px, pz) in marks: continue
-                if (grid[pz - 2:pz + 3, px - 2:px + 3] == EMPTY).all(): return px, pz
+                if (grid[pz - 2:pz + 3, px - 2:px + 3] == EMPTY).all() and not terr[pz - 4:pz + 5, px - 4:px + 5].any(): return px, pz
     return None
 flags = spawn_pts = 0
 mid = RX // 2
@@ -174,13 +236,21 @@ for cy in range(RY):
         base = cx in (0, RX - 1)
         if not base:
             # v10 (game-spec 20.11): 깃발은 구역 중심에서 반지름 섹터의 2/5(20m) 원 안 무작위 위치
-            ang = rng.uniform(0, 2 * np.pi); rad = FLAG_RANDOM_R * np.sqrt(rng.random())
-            fx, fz = int(round(ccx + np.cos(ang) * rad)), int(round(ccz + np.sin(ang) * rad))
+            #  v0.20: 깃발 둘레(FLAG_CLEAR + 3m)에 지형이 없는 자리만 (못 찾으면 지형이 가장 적은 자리)
+            best = None
+            for _try in range(200):
+                ang = rng.uniform(0, 2 * np.pi); rad = FLAG_RANDOM_R * np.sqrt(rng.random())
+                fx, fz = int(round(ccx + np.cos(ang) * rad)), int(round(ccz + np.sin(ang) * rad))
+                k = FLAG_CLEAR + 3
+                n_t = int(terr[fz - k:fz + k + 1, fx - k:fx + k + 1].astype(bool).sum())
+                if best is None or n_t < best[0]: best = (n_t, fx, fz)
+                if n_t == 0: break
+            fx, fz = best[1], best[2]
             clear_circle(fx, fz, FLAG_CLEAR)
             marks[(fx, fz)] = 'flag'; flags += 1
         # 부활 거점: 본진 cy 0·2·4, 그 밖은 (cx + 2*cy) % 3 == 0 인 구역
         if (base and cy in (0, 2, 4)) or (not base and (cx + 2 * cy) % 3 == 0):
-            toward = 0 if base or cx == mid else (-30 if cx < mid else 30)
+            toward = 0 if base or cx == mid else (-24 if cx < mid else 24)
             p = free_near(ccx + toward, ccz)
             if p: marks[p] = 'spawn'; spawn_pts += 1
 
@@ -200,28 +270,32 @@ grid[pocket] = LOW
 filled = int(pocket.sum())
 objects = count_objects()
 
-# 4비트 BMP 저장 (팔레트: 0 검정 = 벽, 1 회색 = 낮은 엄폐물, 2 흰색 = 빈 곳, 3~12 빨강 R 150~255 = 파괴 가능 level 1~10)
-#  그림판에서 편집 후 저장할 때는 '24비트 비트맵'으로 저장할 것 (16색으로 저장하면 기본 팔레트로 바뀌어 빨강 단계가 사라짐)
+# 8비트 BMP 저장 (팔레트: 0 검정 = 벽, 1 회색 = 낮은 엄폐물, 2 흰색 = 빈 곳, 3~12 빨강 R 150~255 = 파괴 가능 level 1~10,
+#  13 파랑 = 깃발, 14 초록 = 부활 거점, 15 갈색 = 언덕, 16 파랑 = 강, 17 황토 = 다리)
+#  그림판에서 편집 후 저장할 때는 '24비트 비트맵'으로 저장할 것 (256색으로 저장하면 팔레트가 바뀌어 색 판정이 틀어질 수 있음)
 DEST_R = [150, 162, 174, 186, 198, 210, 222, 234, 246, 255]
-#  13 파랑 = 깃발, 14 초록 = 부활 거점 (game-spec 18.7)
-pal = [(0, 0, 0), (128, 128, 128), (255, 255, 255)] + [(r, 40, 40) for r in DEST_R] + [(0, 0, 255), (0, 200, 0), (255, 255, 255)]
+pal = [(0, 0, 0), (128, 128, 128), (255, 255, 255)] + [(r, 40, 40) for r in DEST_R] + [(0, 0, 255), (0, 200, 0),
+       (120, 80, 40), (40, 150, 220), (200, 160, 100)]
 idx = np.full((NZ, NX), 2, dtype=np.uint8)
 idx[grid == WALL] = 0
 idx[grid == LOW] = 1
 d = grid == DEST
 idx[d] = 2 + level[d]
+idx[terr == T_HILL] = 15
+idx[terr == T_RIVER] = 16
+idx[terr == T_BRIDGE] = 17
 for (mx, mz), kind in marks.items():
     idx[mz, mx] = 13 if kind == 'flag' else 14
-rows = idx[::1]                                   # bottom-up: 파일의 첫 행 = z 0 (맵 남쪽)
-packed = ((rows[:, 0::2] << 4) | rows[:, 1::2]).astype(np.uint8)   # NX/2 bytes/row
-stride = ((NX * 4 + 31) // 32) * 4                # 행은 4바이트 정렬 (1050 → 528)
-if stride > packed.shape[1]:
-    packed = np.hstack([packed, np.full((NZ, stride - packed.shape[1]), 0x22, dtype=np.uint8)])
-offbits = 14 + 40 + 16 * 4
+rows = idx                                        # bottom-up: 파일의 첫 행 = z 0 (맵 남쪽)
+stride = ((NX * 8 + 31) // 32) * 4                # 행은 4바이트 정렬 (840 → 840)
+if stride > NX:
+    rows = np.hstack([rows, np.full((NZ, stride - NX), 2, dtype=np.uint8)])
+offbits = 14 + 40 + len(pal) * 4
 with open(out, "wb") as f:
     f.write(b"BM" + struct.pack("<IHHI", offbits + stride * NZ, 0, 0, offbits))
-    f.write(struct.pack("<IiiHHIIiiII", 40, NX, NZ, 1, 4, 0, stride * NZ, 2835, 2835, 16, 16))
+    f.write(struct.pack("<IiiHHIIiiII", 40, NX, NZ, 1, 8, 0, stride * NZ, 2835, 2835, len(pal), len(pal)))
     for r, g, b in pal: f.write(struct.pack("<BBBB", b, g, r, 0))
-    f.write(packed.tobytes())
+    f.write(rows.astype(np.uint8).tobytes())
+print(f"terrain: hills {hills_placed}x2 ({(terr == T_HILL).sum()} cells), river {(terr == T_RIVER).sum()} cells, bridges {len(bridge_z)}x2 ({(terr == T_BRIDGE).sum()} cells)")
 print(f"war points: flags {flags}, spawn points {spawn_pts}, pocket cells filled {filled}")
 print(f"{out}: wall {(grid == WALL).sum()} cells, low {(grid == LOW).sum()} cells, destructible {(grid == DEST).sum()} cells / {objects} objects (wall-converted {converted}, crates {placed})")

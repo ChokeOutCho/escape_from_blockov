@@ -2227,7 +2227,7 @@ void BattleContent::HandleTakeRack(GamePlayer* p, uint8_t weaponId, uint32_t now
 	const float lim = m_cfg.rackRange + 0.5f;
 	for (const auto& sp : m_obstacles.SpawnPoints())
 	{
-		if (War::RegionX(sp.region) != War::BaseColumn(p->team)) continue;
+		if (sp.region != War::BasePoint(p->team)) continue;
 		float dx = sp.x - p->x, dz = sp.z - p->z;
 		if (dx * dx + dz * dz <= lim * lim) { near_ = true; break; }
 	}

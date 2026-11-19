@@ -85,7 +85,7 @@ class Bot {
     }
     return null;
   }
-  async enter(name, team = nextTeam()) { this.team = team; this.send(new W(T.CS_ENTER_GAME).u32(10).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0)); this.me = await this.wait(T.SC_ENTER_GAME); return this.me; }
+  async enter(name, team = nextTeam()) { this.team = team; this.send(new W(T.CS_ENTER_GAME).u32(11).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0)); this.me = await this.wait(T.SC_ENTER_GAME); return this.me; }
   now() { return Date.now() - this.t0; }
 }
 

@@ -6,9 +6,9 @@ using UnityEngine;
 /// </summary>
 public class SectorGrid : MonoBehaviour
 {
-    public const int DefaultSectorSize = 50;
-    public const int DefaultSectorCountX = 21;     // v9: 가로 1050m
-    public const int DefaultSectorCountY = 15;     // v9: 세로 750m
+    public const int DefaultSectorSize = 40;       // v0.20: 50 → 40m (game-spec 21장)
+    public const int DefaultSectorCountX = 24;     // v11: 가로 960m (v0.20은 21 x 15 = 840 x 600)
+    public const int DefaultSectorCountY = 12;     // 세로 480m
 
     [Tooltip("섹터 한 변 길이 (유닛)")]
     public int sectorSize = DefaultSectorSize;

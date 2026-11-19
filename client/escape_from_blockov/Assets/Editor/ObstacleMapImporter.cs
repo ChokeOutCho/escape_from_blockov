@@ -38,7 +38,7 @@ namespace Blockov.EditorTools
         static void Open() => GetWindow<ObstacleMapImporter>("Obstacle Map");
 
         public static string DefaultBmpPath =>
-            Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..", "map", "obstacles.bmp"));
+            Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..", "map", "v11", "out", "obstacles.bmp"));     // v11 섬 맵 (bake_map.py 결과물)
 
         void OnEnable()
         {
@@ -73,10 +73,11 @@ namespace Blockov.EditorTools
             }
         }
 
+        /// <summary>v11: 항상 기본 BMP(map/v11/out/obstacles.bmp). 창에서 고른 다른 BMP는 창의 버튼으로만</summary>
         [MenuItem("Blockov/Map/Import Obstacles (default BMP)", priority = 2)]
         public static void ImportDefault()
         {
-            Debug.Log(Import(EditorPrefs.GetString(PrefBmp, DefaultBmpPath), 2.5f, 1.1f, 256));
+            Debug.Log(Import(DefaultBmpPath, 2.5f, 1.1f, 256));
         }
 
 
@@ -86,7 +87,7 @@ namespace Blockov.EditorTools
         public static string Import(string bmpPath, float wallHeight, float lowHeight, int chunkSize)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            byte[] cells = ReadBmp(bmpPath, out int imgW, out int imgH);
+            byte[] cells = ReadBmp(bmpPath, out int imgW, out int imgH, out byte[] terrain);
             uint hash = Fnv1a(cells);
             // v8: 깃발(4)·부활 거점(8) 칸은 해시에만 쓰고 빈 칸으로 (위치는 서버가 SC_WAR_POINTS로 보낸다, game-spec 18.7)
             int flagCells = 0, spawnCells = 0;
@@ -99,6 +100,11 @@ namespace Blockov.EditorTools
             var rects = MergeRects(cells, coverOf);
             long wallCells = 0, lowCells = 0, destCells = 0;
             foreach (var c in cells) { if (c == ObstacleMap.Wall) wallCells++; else if (c == ObstacleMap.Low) lowCells++; else if ((c & 3) == ObstacleMap.Dest) destCells++; }
+            // v0.20 지형 (game-spec 21장): 메시용 셀 = 벽·낮은 엄폐물 + 언덕·강·다리·강가 (파괴 가능 엄폐물은 CoverManager가 만든다)
+            var vis = BuildVisualCells(cells, terrain, out long hillCells, out long riverCells, out long bridgeCells);
+            var visRects = MergeRaw(vis);
+            var terrainRects = MergeRaw(terrain);       // 런타임 미니맵용 (종류 = TerrainOf)
+            var rails = BuildBridgeRails(terrain);
 
             // 1) 런타임 데이터
             Directory.CreateDirectory(Path.GetDirectoryName(BytesPath));
@@ -117,18 +123,30 @@ namespace Blockov.EditorTools
                 }
                 bw.Write(coverHp.Count);
                 foreach (var hp in coverHp) bw.Write(hp);
+                bw.Write(terrainRects.Count);       // v4: 지형 사각형 (미니맵)
+                foreach (var r in terrainRects)
+                {
+                    bw.Write(r.Type); bw.Write((ushort)r.X); bw.Write((ushort)r.Z); bw.Write((ushort)r.W); bw.Write((ushort)r.H);
+                }
                 File.WriteAllBytes(BytesPath, ms.ToArray());
             }
             AssetDatabase.ImportAsset(BytesPath);
 
             // 2) 청크 메시
             var chunks = new Dictionary<Vector2Int, List<ObstacleMap.RectCell>>();
-            foreach (var r in rects)
+            var chunkRails = new Dictionary<Vector2Int, List<Rect>>();
+            foreach (var r in visRects)
             {
-                if (r.Type == ObstacleMap.Dest) continue;     // 파괴 가능 엄폐물은 CoverManager가 실행 시 만든다 (높이가 바뀜)
                 var key = new Vector2Int(r.X / chunkSize, r.Z / chunkSize);
                 if (!chunks.TryGetValue(key, out var list)) chunks[key] = list = new List<ObstacleMap.RectCell>();
                 list.Add(r);
+            }
+            foreach (var rr in rails)
+            {
+                var key = new Vector2Int((int)rr.x / chunkSize, (int)rr.y / chunkSize);
+                if (!chunks.ContainsKey(key)) chunks[key] = new List<ObstacleMap.RectCell>();
+                if (!chunkRails.TryGetValue(key, out var list)) chunkRails[key] = list = new List<Rect>();
+                list.Add(rr);
             }
             Directory.CreateDirectory(Path.GetDirectoryName(MeshAssetPath));
             if (AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(MeshAssetPath) != null)
@@ -138,7 +156,8 @@ namespace Blockov.EditorTools
             var meshes = new Dictionary<Vector2Int, Mesh>();
             foreach (var kv in chunks)
             {
-                var mesh = BuildChunkMesh(kv.Value, wallHeight, lowHeight);
+                chunkRails.TryGetValue(kv.Key, out var railList);
+                var mesh = BuildChunkMesh(kv.Value, railList, wallHeight, lowHeight);
                 mesh.name = $"ObstacleChunk_{kv.Key.x}_{kv.Key.y}";
                 AssetDatabase.AddObjectToAsset(mesh, container);
                 meshes[kv.Key] = mesh;
@@ -148,7 +167,10 @@ namespace Blockov.EditorTools
             // 3) 씬
             var wallMat = GetOrCreateMaterial(WallMatPath, new Color(0.2f, 0.21f, 0.25f));
             var lowMat = GetOrCreateMaterial(LowMatPath, new Color(0.66f, 0.58f, 0.42f));
+            var terrainMats = TerrainMaterials.GetOrCreate();      // 언덕 윗면·절벽·물·강가·다리 (노이즈 텍스처 합성)
             var scene = EnsureArenaOpen();
+            // v11: 씬에 대응표 방식 맵(MapV11, MapV11Builder.ApplyToArena)이 있으면 셀 메시·바닥 판은 숨긴다 (판정 데이터는 그대로 씀)
+            bool v11Visual = GameObject.Find(MapV11Builder.ArenaRootName) != null;
             var root = GameObject.Find("Obstacles");
             if (root != null) DestroyImmediate(root);
             root = new GameObject("Obstacles");
@@ -158,6 +180,9 @@ namespace Blockov.EditorTools
             info.RectCount = rects.Count;
             info.WallCells = wallCells;
             info.LowCells = lowCells;
+            info.HillCells = hillCells;
+            info.RiverCells = riverCells;
+            info.BridgeCells = bridgeCells;
             info.ImportedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
             foreach (var kv in meshes)
             {
@@ -165,9 +190,12 @@ namespace Blockov.EditorTools
                 go.transform.SetParent(root.transform, false);
                 go.AddComponent<MeshFilter>().sharedMesh = kv.Value;
                 var mr = go.AddComponent<MeshRenderer>();
-                mr.sharedMaterials = new[] { wallMat, lowMat };
+                var mats = new List<Material> { wallMat, lowMat };
+                mats.AddRange(terrainMats);
+                mr.sharedMaterials = mats.ToArray();
                 mr.shadowCastingMode = ShadowCastingMode.On;
                 GameObjectUtility.SetStaticEditorFlags(go, StaticEditorFlags.BatchingStatic | StaticEditorFlags.OccluderStatic | StaticEditorFlags.OccludeeStatic);
+                if (v11Visual) go.SetActive(false);
             }
             info.CoverCount = coverHp.Count;
             info.DestCells = destCells;
@@ -181,7 +209,7 @@ namespace Blockov.EditorTools
             var spawnRoot = GameObject.Find("SpawnPoints");
             if (spawnRoot != null) DestroyImmediate(spawnRoot);
 
-            // v9: 씬의 섹터 격자·바닥을 맵 크기에 맞춘다 (21 x 15 섹터)
+            // v9: 씬의 섹터 격자·바닥을 맵 크기에 맞춘다 (v11: 24 x 12 섹터)
             string groundLog = "";
             var grid = UnityEngine.Object.FindAnyObjectByType<SectorGrid>();
             if (grid != null && (grid.sectorCountX != SectorGrid.DefaultSectorCountX || grid.sectorCountY != SectorGrid.DefaultSectorCountY ||
@@ -194,12 +222,13 @@ namespace Blockov.EditorTools
                 EditorUtility.SetDirty(grid);
                 groundLog = " | " + MapSetupTools.RebuildGround();
             }
+            if (v11Visual && grid != null && grid.transform.Find("Ground") != null) grid.transform.Find("Ground").gameObject.SetActive(false);
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene);
 
-            return groundLog + " [ObstacleMap] {bmpPath} ({imgW}x{imgH}) → wall {wallCells}, low {lowCells}, destructible {destCells} cells ({coverHp.Count} covers), {rects.Count} rects, " +
-                   $"{meshes.Count} chunks, flag cells {flagCells}, spawn cells {spawnCells}, hash 0x{hash:X8}, {sw.ElapsedMilliseconds}ms";
+            return groundLog + $" [ObstacleMap] {bmpPath} ({imgW}x{imgH}) → wall {wallCells}, low {lowCells}, destructible {destCells} cells ({coverHp.Count} covers), {rects.Count} rects, " +
+                   $"{meshes.Count} chunks, flag cells {flagCells}, spawn cells {spawnCells}, terrain hill {hillCells} / river {riverCells} / bridge {bridgeCells} cells ({terrainRects.Count} rects, {rails.Count} rails), hash 0x{hash:X8}, {sw.ElapsedMilliseconds}ms";
         }
 
         static Scene EnsureArenaOpen()
@@ -229,6 +258,19 @@ namespace Blockov.EditorTools
         /// <summary>셀 값: Empty 0, Low 1, Wall 2, Dest 3 + level*16 (level 1~10, 체력 = level*10)</summary>
         public const byte CellFlag = 4, CellSpawn = 8;     // v8 진영전 마커 (해시 값, 종류는 빈 칸)
 
+        /// <summary>
+        /// v0.20 지형 색 (game-spec 21장, 서버 ObstacleMap::TerrainOf와 같음). 판정: 언덕 = 벽, 강 = 낮은 엄폐물, 다리 = 빈 칸.
+        /// 임포터는 같은 색으로 지형 메시(언덕 윗면·절벽, 물면·강가, 다리)를 따로 만든다
+        /// </summary>
+        public const byte TerrainNone = 0, TerrainHill = 1, TerrainRiver = 2, TerrainBridge = 3;
+        public static byte TerrainOf(byte r, byte g, byte b)
+        {
+            if (r >= 100 && r <= 140 && g >= 60 && g <= 100 && b >= 20 && b <= 60) return TerrainHill;     // 갈색 (120,80,40)
+            if (r <= 100 && g >= 120 && g <= 200 && b >= 180) return TerrainRiver;                          // 파랑 (40,150,220)
+            if (r >= 170 && r <= 230 && g >= 130 && g <= 190 && b >= 70 && b <= 130) return TerrainBridge;  // 황토 (200,160,100)
+            return TerrainNone;
+        }
+
         public static byte Classify(byte r, byte g, byte b)
         {
             if (r >= 150 && g <= 100 && b <= 100)
@@ -238,13 +280,22 @@ namespace Blockov.EditorTools
             }
             if (b >= 150 && r <= 100 && g <= 100) return CellFlag;      // 파랑 = 깃발
             if (g >= 150 && r <= 100 && b <= 100) return CellSpawn;     // 초록 = 부활 거점
+            switch (TerrainOf(r, g, b))     // v0.20 지형: 판정은 기존 종류로 (서버와 같음, 해시도)
+            {
+                case TerrainHill: return ObstacleMap.Wall;
+                case TerrainRiver: return ObstacleMap.Low;
+                case TerrainBridge: return ObstacleMap.Empty;
+            }
             int lum = (299 * r + 587 * g + 114 * b) / 1000;
             if (lum < 64) return ObstacleMap.Wall;
             if (lum < 224) return ObstacleMap.Low;
             return ObstacleMap.Empty;
         }
 
-        public static byte[] ReadBmp(string path, out int width, out int height)
+        public static byte[] ReadBmp(string path, out int width, out int height) => ReadBmp(path, out width, out height, out _);
+
+        /// <summary>BMP → 판정 셀 값 + 지형 종류(TerrainOf) 배열</summary>
+        public static byte[] ReadBmp(string path, out int width, out int height, out byte[] terrain)
         {
             byte[] b = File.ReadAllBytes(path);
             if (b.Length < 54 || b[0] != 'B' || b[1] != 'M') throw new InvalidDataException("BMP 파일이 아닙니다: " + path);
@@ -262,16 +313,22 @@ namespace Blockov.EditorTools
             if (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 24 && bpp != 32)
                 throw new InvalidDataException("지원하지 않는 색 깊이: " + bpp);
 
-            byte[] pal = null;
+            byte[] pal = null, palT = null;
             if (bpp <= 8)
             {
                 int n = clrUsed != 0 ? (int)clrUsed : 1 << bpp;
                 pal = new byte[n];
+                palT = new byte[n];
                 int po = 14 + (int)hdrSize;
-                for (int i = 0; i < n; i++) pal[i] = Classify(b[po + i * 4 + 2], b[po + i * 4 + 1], b[po + i * 4]);
+                for (int i = 0; i < n; i++)
+                {
+                    pal[i] = Classify(b[po + i * 4 + 2], b[po + i * 4 + 1], b[po + i * 4]);
+                    palT[i] = TerrainOf(b[po + i * 4 + 2], b[po + i * 4 + 1], b[po + i * 4]);
+                }
             }
             int stride = ((width * bpp + 31) / 32) * 4;
             var cells = new byte[(long)SizeX * SizeZ];
+            terrain = new byte[(long)SizeX * SizeZ];
             int useW = Math.Min(width, SizeX), useH = Math.Min(height, SizeZ);
             for (int row = 0; row < height; row++)
             {
@@ -281,16 +338,17 @@ namespace Blockov.EditorTools
                 long p = offBits + (long)stride * row;
                 for (int x = 0; x < useW; x++)
                 {
-                    byte t;
+                    byte t, k;
                     switch (bpp)
                     {
-                        case 1: { int idx = (b[p + (x >> 3)] >> (7 - (x & 7))) & 1; t = idx < pal.Length ? pal[idx] : (byte)0; break; }
-                        case 4: { int v = b[p + (x >> 1)]; int idx = (x & 1) != 0 ? v & 0x0F : v >> 4; t = idx < pal.Length ? pal[idx] : (byte)0; break; }
-                        case 8: { int idx = b[p + x]; t = idx < pal.Length ? pal[idx] : (byte)0; break; }
-                        case 24: t = Classify(b[p + x * 3 + 2], b[p + x * 3 + 1], b[p + x * 3]); break;
-                        default: t = Classify(b[p + x * 4 + 2], b[p + x * 4 + 1], b[p + x * 4]); break;
+                        case 1: { int idx = (b[p + (x >> 3)] >> (7 - (x & 7))) & 1; t = idx < pal.Length ? pal[idx] : (byte)0; k = idx < palT.Length ? palT[idx] : (byte)0; break; }
+                        case 4: { int v = b[p + (x >> 1)]; int idx = (x & 1) != 0 ? v & 0x0F : v >> 4; t = idx < pal.Length ? pal[idx] : (byte)0; k = idx < palT.Length ? palT[idx] : (byte)0; break; }
+                        case 8: { int idx = b[p + x]; t = idx < pal.Length ? pal[idx] : (byte)0; k = idx < palT.Length ? palT[idx] : (byte)0; break; }
+                        case 24: t = Classify(b[p + x * 3 + 2], b[p + x * 3 + 1], b[p + x * 3]); k = TerrainOf(b[p + x * 3 + 2], b[p + x * 3 + 1], b[p + x * 3]); break;
+                        default: t = Classify(b[p + x * 4 + 2], b[p + x * 4 + 1], b[p + x * 4]); k = TerrainOf(b[p + x * 4 + 2], b[p + x * 4 + 1], b[p + x * 4]); break;
                     }
                     cells[(long)z * SizeX + x] = t;
+                    terrain[(long)z * SizeX + x] = k;
                 }
             }
             return cells;
@@ -379,45 +437,165 @@ namespace Blockov.EditorTools
             return list;
         }
 
-        static Mesh BuildChunkMesh(List<ObstacleMap.RectCell> rects, float wallH, float lowH)
+        ////////////////////////////////////////////////////////////////////
+        // v0.20 지형 메시 (game-spec 21장)
+        ////////////////////////////////////////////////////////////////////
+        /// <summary>메시용 셀 종류 (서브메시 순서): 벽 2, 낮은 엄폐물 1, 언덕 5, 강 6, 다리 7, 강가 8</summary>
+        public const byte VisHill = 5, VisRiver = 6, VisBridge = 7, VisBank = 8;
+        public const float HillHeight = 3.2f, WaterY = 0.04f, BankY = 0.02f, DeckY = 0.08f, RailHeight = 0.75f, RailThick = 0.15f;
+
+        /// <summary>판정 셀 + 지형 → 메시용 셀. 파괴 가능 엄폐물·빈 칸은 0, 강과 맞닿은(8방향) 빈 칸은 강가</summary>
+        public static byte[] BuildVisualCells(byte[] cells, byte[] terrain, out long hill, out long river, out long bridge)
+        {
+            hill = river = bridge = 0;
+            var vis = new byte[cells.LongLength];
+            for (long i = 0; i < cells.LongLength; i++)
+            {
+                byte k = terrain[i];
+                if (k == TerrainHill) { vis[i] = VisHill; hill++; }
+                else if (k == TerrainRiver) { vis[i] = VisRiver; river++; }
+                else if (k == TerrainBridge) { vis[i] = VisBridge; bridge++; }
+                else if (cells[i] == ObstacleMap.Wall || cells[i] == ObstacleMap.Low) vis[i] = cells[i];
+            }
+            for (int z = 0; z < SizeZ; z++)
+                for (int x = 0; x < SizeX; x++)
+                {
+                    long i = (long)z * SizeX + x;
+                    if (vis[i] != 0 || cells[i] != ObstacleMap.Empty) continue;
+                    bool near = false;
+                    for (int dz = -1; dz <= 1 && !near; dz++)
+                        for (int dx = -1; dx <= 1 && !near; dx++)
+                        {
+                            int nx = x + dx, nz = z + dz;
+                            if (nx >= 0 && nz >= 0 && nx < SizeX && nz < SizeZ && terrain[(long)nz * SizeX + nx] == TerrainRiver) near = true;
+                        }
+                    if (near) vis[i] = VisBank;
+                }
+            return vis;
+        }
+
+        /// <summary>같은 값의 인접 셀을 사각형으로 탐욕 병합 (값 그대로, 0은 건너뜀)</summary>
+        public static List<ObstacleMap.RectCell> MergeRaw(byte[] cells)
+        {
+            var done = new bool[cells.LongLength];
+            var list = new List<ObstacleMap.RectCell>();
+            for (int z = 0; z < SizeZ; z++)
+                for (int x = 0; x < SizeX; x++)
+                {
+                    long i = (long)z * SizeX + x;
+                    byte t = cells[i];
+                    if (t == 0 || done[i]) continue;
+                    int w = 1;
+                    while (x + w < SizeX && cells[i + w] == t && !done[i + w]) w++;
+                    int h = 1;
+                    while (z + h < SizeZ)
+                    {
+                        long r2 = (long)(z + h) * SizeX + x;
+                        bool ok = true;
+                        for (int k = 0; k < w; k++)
+                            if (cells[r2 + k] != t || done[r2 + k]) { ok = false; break; }
+                        if (!ok) break;
+                        h++;
+                    }
+                    for (int dz = 0; dz < h; dz++)
+                        for (int dx = 0; dx < w; dx++)
+                            done[(long)(z + dz) * SizeX + x + dx] = true;
+                    list.Add(new ObstacleMap.RectCell { Type = t, X = x, Z = z, W = w, H = h, Cover = ObstacleMap.NoCover });
+                    x += w - 1;
+                }
+            return list;
+        }
+
+        /// <summary>다리 난간: 다리 칸이 강 칸과 맞닿은 변을 따라 (다리 칸 안쪽 RailThick). 반환 Rect = 월드 XZ 사각형</summary>
+        public static List<Rect> BuildBridgeRails(byte[] terrain)
+        {
+            var rails = new List<Rect>();
+            bool Is(int x, int z, byte k) => x >= 0 && z >= 0 && x < SizeX && z < SizeZ && terrain[(long)z * SizeX + x] == k;
+            // 남·북 변: 행마다 이어진 구간
+            for (int side = 0; side < 2; side++)
+            {
+                int dz = side == 0 ? -1 : 1;
+                for (int z = 0; z < SizeZ; z++)
+                    for (int x = 0; x < SizeX; x++)
+                    {
+                        if (!(Is(x, z, TerrainBridge) && Is(x, z + dz, TerrainRiver))) continue;
+                        int x0 = x;
+                        while (x < SizeX && Is(x, z, TerrainBridge) && Is(x, z + dz, TerrainRiver)) x++;
+                        float zz = side == 0 ? z : z + 1 - RailThick;
+                        rails.Add(new Rect(x0, zz, x - x0, RailThick));
+                    }
+            }
+            // 서·동 변: 열마다
+            for (int side = 0; side < 2; side++)
+            {
+                int dx = side == 0 ? -1 : 1;
+                for (int x = 0; x < SizeX; x++)
+                    for (int z = 0; z < SizeZ; z++)
+                    {
+                        if (!(Is(x, z, TerrainBridge) && Is(x + dx, z, TerrainRiver))) continue;
+                        int z0 = z;
+                        while (z < SizeZ && Is(x, z, TerrainBridge) && Is(x + dx, z, TerrainRiver)) z++;
+                        float xx = side == 0 ? x : x + 1 - RailThick;
+                        rails.Add(new Rect(xx, z0, RailThick, z - z0));
+                    }
+            }
+            return rails;
+        }
+
+        /// <summary>
+        /// 청크 메시. 서브메시: 0 벽, 1 낮은 엄폐물, 2 언덕 윗면, 3 절벽(언덕 옆면), 4 물면, 5 강가, 6 다리(상판·난간)
+        /// </summary>
+        static Mesh BuildChunkMesh(List<ObstacleMap.RectCell> rects, List<Rect> rails, float wallH, float lowH)
         {
             var v = new List<Vector3>();
             var n = new List<Vector3>();
-            var uv = new List<Vector2>();     // 윗면 = 월드 X·Z, 옆면 = 둘레 방향·높이 (1m = 1). 낮은 엄폐물 줄무늬 텍스처용
-            var wallTris = new List<int>();
-            var lowTris = new List<int>();
+            var uv = new List<Vector2>();     // 윗면 = 월드 X·Z, 옆면 = 둘레 방향·높이 (1m = 1). 낮은 엄폐물 줄무늬·지형 노이즈 텍스처용
+            var tris = new List<int>[7];
+            for (int i = 0; i < tris.Length; i++) tris[i] = new List<int>();
             Vector2 UV(Vector3 p, Vector3 normal)
             {
                 if (normal == Vector3.up) return new Vector2(p.x, p.z);
                 return new Vector2(Mathf.Abs(normal.x) > 0.5f ? p.z : p.x, p.y);
             }
-            void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 normal, List<int> tris)
+            void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 normal, List<int> t)
             {
                 int s = v.Count;
                 v.Add(a); v.Add(b); v.Add(c); v.Add(d);
                 n.Add(normal); n.Add(normal); n.Add(normal); n.Add(normal);
                 uv.Add(UV(a, normal)); uv.Add(UV(b, normal)); uv.Add(UV(c, normal)); uv.Add(UV(d, normal));
-                tris.Add(s); tris.Add(s + 1); tris.Add(s + 2);
-                tris.Add(s); tris.Add(s + 2); tris.Add(s + 3);
+                t.Add(s); t.Add(s + 1); t.Add(s + 2);
+                t.Add(s); t.Add(s + 2); t.Add(s + 3);
+            }
+            void Box(float x0, float z0, float x1, float z1, float y0, float y1, List<int> top, List<int> side)
+            {
+                Quad(new Vector3(x0, y1, z0), new Vector3(x0, y1, z1), new Vector3(x1, y1, z1), new Vector3(x1, y1, z0), Vector3.up, top);          // 윗면
+                Quad(new Vector3(x0, y0, z0), new Vector3(x0, y1, z0), new Vector3(x1, y1, z0), new Vector3(x1, y0, z0), Vector3.back, side);        // 남
+                Quad(new Vector3(x1, y0, z1), new Vector3(x1, y1, z1), new Vector3(x0, y1, z1), new Vector3(x0, y0, z1), Vector3.forward, side);     // 북
+                Quad(new Vector3(x0, y0, z1), new Vector3(x0, y1, z1), new Vector3(x0, y1, z0), new Vector3(x0, y0, z0), Vector3.left, side);        // 서
+                Quad(new Vector3(x1, y0, z0), new Vector3(x1, y1, z0), new Vector3(x1, y1, z1), new Vector3(x1, y0, z1), Vector3.right, side);       // 동
             }
             foreach (var r in rects)
             {
-                var tris = r.Type == ObstacleMap.Wall ? wallTris : lowTris;
-                float h = r.Type == ObstacleMap.Wall ? wallH : lowH;
                 float x0 = r.X, x1 = r.X + r.W, z0 = r.Z, z1 = r.Z + r.H;
-                Quad(new Vector3(x0, h, z0), new Vector3(x0, h, z1), new Vector3(x1, h, z1), new Vector3(x1, h, z0), Vector3.up, tris);          // 윗면
-                Quad(new Vector3(x0, 0, z0), new Vector3(x0, h, z0), new Vector3(x1, h, z0), new Vector3(x1, 0, z0), Vector3.back, tris);        // 남
-                Quad(new Vector3(x1, 0, z1), new Vector3(x1, h, z1), new Vector3(x0, h, z1), new Vector3(x0, 0, z1), Vector3.forward, tris);     // 북
-                Quad(new Vector3(x0, 0, z1), new Vector3(x0, h, z1), new Vector3(x0, h, z0), new Vector3(x0, 0, z0), Vector3.left, tris);        // 서
-                Quad(new Vector3(x1, 0, z0), new Vector3(x1, h, z0), new Vector3(x1, h, z1), new Vector3(x1, 0, z1), Vector3.right, tris);       // 동
+                switch (r.Type)
+                {
+                    case ObstacleMap.Wall: Box(x0, z0, x1, z1, 0, wallH, tris[0], tris[0]); break;
+                    case ObstacleMap.Low: Box(x0, z0, x1, z1, 0, lowH, tris[1], tris[1]); break;
+                    case VisHill: Box(x0, z0, x1, z1, 0, HillHeight, tris[2], tris[3]); break;
+                    case VisRiver: Quad(new Vector3(x0, WaterY, z0), new Vector3(x0, WaterY, z1), new Vector3(x1, WaterY, z1), new Vector3(x1, WaterY, z0), Vector3.up, tris[4]); break;
+                    case VisBank: Quad(new Vector3(x0, BankY, z0), new Vector3(x0, BankY, z1), new Vector3(x1, BankY, z1), new Vector3(x1, BankY, z0), Vector3.up, tris[5]); break;
+                    case VisBridge: Box(x0, z0, x1, z1, 0, DeckY, tris[6], tris[6]); break;
+                }
             }
+            if (rails != null)
+                foreach (var rr in rails)
+                    Box(rr.xMin, rr.yMin, rr.xMax, rr.yMax, DeckY, DeckY + RailHeight, tris[6], tris[6]);
             var mesh = new Mesh { indexFormat = v.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
             mesh.SetVertices(v);
             mesh.SetNormals(n);
             mesh.SetUVs(0, uv);
-            mesh.subMeshCount = 2;
-            mesh.SetTriangles(wallTris, 0);
-            mesh.SetTriangles(lowTris, 1);
+            mesh.subMeshCount = tris.Length;
+            for (int i = 0; i < tris.Length; i++) mesh.SetTriangles(tris[i], i);
             mesh.RecalculateBounds();
             mesh.UploadMeshData(false);
             return mesh;

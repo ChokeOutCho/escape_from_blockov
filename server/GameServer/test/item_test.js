@@ -89,7 +89,7 @@ class Bot {
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
   async enter(name, team = nextTeam()) {
     this.team = team;
-    this.send(new W(T.CS_ENTER_GAME).u32(10).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0));
+    this.send(new W(T.CS_ENTER_GAME).u32(11).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0));
     this.me = await this.wait(T.SC_ENTER_GAME);
     this.x = this.me.x; this.z = this.me.z; this.id = this.me.id;
     const sent = this.now(); this.send(new W(T.CS_PING).u32(sent));
@@ -131,7 +131,7 @@ class Bot {
   check(W1 && Math.abs(W1.jitter - 3) < 1e-4 && W1.durability === 0 && W1.slot === 2, '권총: 흔들림 3°, 내구도 무한, 슬롯 2');
   check(W2 && W2.pellets === 5 && Math.abs(W2.spread - 12) < 1e-4 && W2.jitter === 0 && W2.durability === 40 && Math.abs(W2.speed - 130) < 1e-4 && W2.slot === 1 && W2.interval === 1000 && W2.damage === 20 && Math.abs(W2.range - 25) < 1e-4,
     '샷건: 5발 ±6°, 산탄당 20, 1초, 내구도 40, 사거리 25, 탄속 130');
-  check(W3 && W3.damage === 60 && W3.interval === 2000 && W3.durability === 30 && Math.abs(W3.range - 45) < 1e-4 && Math.abs(W3.speed - 200) < 1e-4, '저격총: 60, 2초, 내구도 30, 사거리 45/탄속 200');
+  check(W3 && W3.damage === 60 && W3.interval === 2000 && W3.durability === 30 && Math.abs(W3.range - 40) < 1e-4 && Math.abs(W3.speed - 200) < 1e-4, '저격총: 60, 2초, 내구도 30, 사거리 40/탄속 200');
   const inv0 = await a.wait(T.SC_INVENTORY);
   check(inv0 && inv0.equipped === 2 && inv0.special === 0 && inv0.bandages === 2, `SC_INVENTORY 초기 (권총, 특수 무기 없음, 붕대 2) → ${inv0 && JSON.stringify(inv0)}`);
   const order = a.all.map(m => m.type).filter(t => [T.SC_WEAPON_DEFS, T.SC_INVENTORY].includes(t));
@@ -259,8 +259,8 @@ class Bot {
 
   console.log('== 에어드랍');
   const ad1 = adImm;
-  check(ad1 && ad1.sx === Math.floor(ad1.x / 50) && ad1.sy === Math.floor(ad1.z / 50), '섹터 번호가 위치와 일치');
-  const asx = Math.floor(a.x / 50), asy = Math.floor(a.z / 50);
+  check(ad1 && ad1.sx === Math.floor(ad1.x / 40) && ad1.sy === Math.floor(ad1.z / 40), '섹터 번호가 위치와 일치');
+  const asx = Math.floor(a.x / 40), asy = Math.floor(a.z / 40);
   check(ad1 && Math.floor(ad1.sx / 3) === 3 && Math.max(Math.abs(ad1.sx - asx), Math.abs(ad1.sy - asy)) <= 2, `첫 에어드랍은 인원이 있는 접전 구역(가운데 중립 열) 깃발 근처 (A 섹터 ${asx},${asy})`);
   // test/item: 주기 3초, 인원 1명당 1개(airdrop_players_per 1), 최대 2 → 지금쯤 2개
   const ad2 = await a.wait(T.SC_AIRDROP, m => m.isNew === 1 && m.id !== ad1.id, 4000);

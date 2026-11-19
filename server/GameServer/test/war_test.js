@@ -5,15 +5,15 @@
 'use strict';
 const { T, W, Bot, check, sleep, writeBmp, failures } = require('./v8lib');
 
-// 구역 r = cy*7 + cx (7열 x 5행, 150m). test/war의 test_territory:
+// 구역 r = cy*7 + cx (7열 x 5행, 120m, v0.20). test/war의 test_territory:
 //   cy0 LLLNRRR / cy1 LLLLLRR / cy2 LLLLLRR / cy3 LLLNRRR / cy4 LLLNRRR  → 구역 17(cx3,cy2)·18(cx4,cy2) L, 24(cx3,cy3) 중립, 19 R
-// 깃발: 17 (590.5, 440.5), 18 (610.5, 440.5), 24 (590.5, 465.5). L 부활 거점: 구역 17 (580.5, 420.5). 테스트 스폰 섹터 (12, 8) 중심 (625, 425)
-const F17 = { x: 590.5, z: 440.5 }, F18 = { x: 610.5, z: 440.5 }, F24 = { x: 590.5, z: 465.5 }, SPAWN17 = { x: 580.5, z: 420.5 };
-const PARK = { x: 625, z: 420 };      // 어느 점령 영역(반지름 6m)에도 들지 않는 대기 자리
-const OUT17 = { x: 598.5, z: 435.5 }, OUT17A = { x: 581.5, z: 437.5 }, OUT17C = { x: 599.5, z: 444.5 };    // 각 영역 바로 바깥
-const OUT18 = { x: 610.5, z: 431.5 }, WAIT24 = { x: 599.5, z: 468.5 };
+// 깃발: 17 (470.5, 350.5), 18 (490.5, 350.5), 24 (470.5, 375.5). L 부활 거점: 구역 17 (460.5, 330.5). 테스트 스폰 섹터 (12, 8) 중심 (500, 340)  (v0.20: 섹터 40m)
+const F17 = { x: 470.5, z: 350.5 }, F18 = { x: 490.5, z: 350.5 }, F24 = { x: 470.5, z: 375.5 }, SPAWN17 = { x: 460.5, z: 330.5 };
+const PARK = { x: 505, z: 330 };      // 어느 점령 영역(반지름 6m)에도 들지 않는 대기 자리
+const OUT17 = { x: 478.5, z: 345.5 }, OUT17A = { x: 461.5, z: 347.5 }, OUT17C = { x: 479.5, z: 354.5 };    // 각 영역 바로 바깥
+const OUT18 = { x: 490.5, z: 341.5 }, WAIT24 = { x: 479.5, z: 378.5 };
 function makeMap(out) {
-  writeBmp(out, [{ x: 590, z: 440, c: 1 }, { x: 610, z: 440, c: 1 }, { x: 590, z: 465, c: 1 }, { x: 580, z: 420, c: 2 }]);
+  writeBmp(out, [{ x: 470, z: 350, c: 1 }, { x: 490, z: 350, c: 1 }, { x: 470, z: 375, c: 1 }, { x: 460, z: 330, c: 2 }]);
   console.log('wrote', out);
 }
 

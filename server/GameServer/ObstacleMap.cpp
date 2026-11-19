@@ -21,6 +21,14 @@ namespace
 		}
 		if (b >= 150 && r <= 100 && g <= 100) return ObstacleMap::CELL_FLAG;
 		if (g >= 150 && r <= 100 && b <= 100) return ObstacleMap::CELL_SPAWN;
+		// v0.20 지형 (game-spec 21장): 판정만 기존 종류로. 클라 임포터는 같은 색으로 지형 메시를 따로 만든다
+		switch (ObstacleMap::TerrainOf(r, g, b))
+		{
+		case ObstacleMap::TERRAIN_HILL: return ObstacleMap::WALL;     // 언덕 = 벽 (이동·총알·시야 차단)
+		case ObstacleMap::TERRAIN_RIVER: return ObstacleMap::LOW;     // 강 = 낮은 엄폐물 (이동만 차단)
+		case ObstacleMap::TERRAIN_BRIDGE: return ObstacleMap::EMPTY;  // 다리 = 빈 칸
+		default: break;
+		}
 		int lum = (299 * r + 587 * g + 114 * b) / 1000;
 		if (lum < 64) return ObstacleMap::WALL;
 		if (lum < 224) return ObstacleMap::LOW;
@@ -300,67 +308,60 @@ void ObstacleMap::CollectMarkers(uint8_t cellValue, std::vector<WarPoint>& out) 
 
 void ObstacleMap::FinalizeWarPoints(std::vector<std::string>& warnings)
 {
-	const int RC = MapConst::RegionsX;
 	char buf[160];
 	std::vector<WarPoint> raw;
 
-	// 깃발
+	// 깃발 (v11, game-spec 22.2): 본진을 뺀 거점마다 1개, 위치 = 거점(점령 탑) 중심.
+	//  BMP에 깃발 마커가 있으면 그 거점(가장 가까운 거점)의 위치를 덮어쓴다 (거점마다 첫 번째만)
 	CollectMarkers(CELL_FLAG, raw);
 	m_flags.clear();
 	for (int r = 0; r < MapConst::Regions; r++) m_flagOf[r] = -1;
-	int ignoredBase = 0, duplicates = 0, generated = 0;
-	for (const WarPoint& p : raw)
+	int ignoredBase = 0, duplicates = 0, fromBmp = 0;
+	std::vector<int> bmpFlag(MapConst::Regions, -1);
+	for (int i = 0; i < (int)raw.size(); i++)
 	{
-		int cx = p.region % RC;
-		if (cx == 0 || cx == RC - 1) { ignoredBase++; continue; }
-		if (m_flagOf[p.region] >= 0) { duplicates++; continue; }
-		m_flagOf[p.region] = (int)m_flags.size();
-		m_flags.push_back(p);
+		int r = raw[i].region;
+		if (WarMapData::Points[r].isBase) { ignoredBase++; continue; }
+		if (bmpFlag[r] >= 0) { duplicates++; continue; }
+		bmpFlag[r] = i;
 	}
 	for (int r = 0; r < MapConst::Regions; r++)
 	{
-		int cx = r % RC;
-		if (cx == 0 || cx == RC - 1 || m_flagOf[r] >= 0) continue;
+		if (WarMapData::Points[r].isBase) continue;
 		WarPoint p{};
-		p.x = MapConst::RegionCenterX(r);
-		p.z = MapConst::RegionCenterZ(r);
-		FindFree(p.x, p.z, 1.5f, 60.0f);
+		if (bmpFlag[r] >= 0) { p = raw[bmpFlag[r]]; fromBmp++; }
+		else
+		{
+			p.x = WarMapData::Points[r].x;      // 탑이 서 있어도 그대로 (점령은 거리로만 판정)
+			p.z = WarMapData::Points[r].z;
+			p.generated = true;
+		}
 		p.region = (uint8_t)r;
-		p.generated = true;
 		m_flagOf[r] = (int)m_flags.size();
 		m_flags.push_back(p);
-		generated++;
 	}
-	if (generated && m_loaded) { snprintf(buf, sizeof(buf), "[map] %d regions have no flag -> generated at region center", generated); warnings.push_back(buf); }
-	if (duplicates) { snprintf(buf, sizeof(buf), "[map] %d extra flags ignored (one flag per region)", duplicates); warnings.push_back(buf); }
-	if (ignoredBase) { snprintf(buf, sizeof(buf), "[map] %d flags in base columns ignored", ignoredBase); warnings.push_back(buf); }
+	if (fromBmp && m_loaded) { snprintf(buf, sizeof(buf), "[map] %d flags from BMP markers override point positions", fromBmp); warnings.push_back(buf); }
+	if (duplicates) { snprintf(buf, sizeof(buf), "[map] %d extra flags ignored (one flag per point)", duplicates); warnings.push_back(buf); }
+	if (ignoredBase) { snprintf(buf, sizeof(buf), "[map] %d flags in bases ignored", ignoredBase); warnings.push_back(buf); }
 
-	// 부활 거점
-	CollectMarkers(CELL_SPAWN, m_spawns);
-	if (m_spawns.size() > 250) { snprintf(buf, sizeof(buf), "[map] too many spawn points (%d) -> first 250 used", (int)m_spawns.size()); warnings.push_back(buf); m_spawns.resize(250); }
-	int added = 0;
-	for (int baseCx : { 0, RC - 1 })
+	// 부활 거점 (v11): WarMapData::Spawns 순서 그대로 (id = 순서). 칸이 막혀 있으면 가장 가까운 빈 자리로
+	CollectMarkers(CELL_SPAWN, raw);
+	if (!raw.empty() && m_loaded) { snprintf(buf, sizeof(buf), "[map] %d BMP spawn markers ignored (v11: WarMapData)", (int)raw.size()); warnings.push_back(buf); }
+	m_spawns.clear();
+	int moved = 0;
+	for (int i = 0; i < WarMapData::SpawnCount; i++)
 	{
-		int have = 0;
-		bool rowHas[MapConst::RegionsY] = {};
-		for (const WarPoint& p : m_spawns)
-			if (p.region % RC == baseCx) { have++; rowHas[p.region / RC] = true; }
-		const int rows[] = { 0, 2, 4, 1, 3 };
-		for (int k = 0; k < MapConst::RegionsY && have < 3; k++)
+		const WarMapData::Spawn& s = WarMapData::Spawns[i];
+		WarPoint p{};
+		p.x = s.x; p.z = s.z;
+		p.region = s.point;
+		p.generated = false;
+		if (m_loaded && CircleBlocked(p.x, p.z, 1.5f))
 		{
-			int cy = rows[k];
-			if (rowHas[cy]) continue;
-			WarPoint p{};
-			p.region = (uint8_t)(cy * RC + baseCx);
-			p.x = MapConst::RegionCenterX(p.region);
-			p.z = MapConst::RegionCenterZ(p.region);
-			FindFree(p.x, p.z, 1.5f, 60.0f);
-			p.generated = true;
-			m_spawns.push_back(p);
-			rowHas[cy] = true;
-			have++;
-			added++;
+			FindFree(p.x, p.z, 1.5f, 40.0f);
+			moved++;
 		}
+		m_spawns.push_back(p);
 	}
-	if (added && m_loaded) { snprintf(buf, sizeof(buf), "[map] base spawn points missing -> generated %d", added); warnings.push_back(buf); }
+	if (moved && m_loaded) { snprintf(buf, sizeof(buf), "[map] %d spawn points moved to free cells", moved); warnings.push_back(buf); }
 }

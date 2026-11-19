@@ -1,5 +1,6 @@
 // [테스트 전용] v8(진영전·파티) 테스트 공용: 패킷 쓰기/파싱, 봇 (Node.js, 의존성 없음)
 'use strict';
+const REGIONS = 13;      // v11 거점 수 (WarMapData::Count)
 const net = require('net');
 
 const T = {
@@ -23,7 +24,7 @@ const NAMES = Object.fromEntries(Object.entries(T).map(([k, v]) => [v, k]));
 let failures = 0;
 function check(cond, msg) { console.log(`${cond ? '  ok  ' : '  FAIL'} ${msg}`); if (!cond) failures++; }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-const region = (x, z) => Math.floor(Math.floor(z / 50) / 3) * 7 + Math.floor(Math.floor(x / 50) / 3);   // v9: 7열 x 5행
+const region = (x, z) => Math.floor(Math.floor(z / 40) / 3) * 7 + Math.floor(Math.floor(x / 40) / 3);   // v0.20: 섹터 40m, 7열 x 5행
 
 class W {
   constructor(type) { this.b = Buffer.alloc(600); this.o = 0; this.u16(type); }
@@ -56,8 +57,8 @@ function parse(p) {
     case T.SC_HP: Object.assign(m, { id: p.readUInt32LE(2), hp: p.readUInt16LE(6) }); break;
     case T.SC_PONG: Object.assign(m, { client: p.readUInt32LE(2), server: p.readUInt32LE(6) }); break;
     case T.SC_TERRITORY: { Object.assign(m, { state: p[2], winner: p[3], endMs: p.readUInt32LE(4) }); m.owner = [];
-      // v9: 구역 35개, bit r = R, bit 56+r = 중립(2)
-      for (let r = 0; r < 35; r++) { const nb = 56 + r; m.owner.push((p[8 + (nb >> 3)] >> (nb & 7)) & 1 ? 2 : (p[8 + (r >> 3)] >> (r & 7)) & 1); } break; }
+      // v11: 거점 13개 (v9~v10은 구역 35개), bit r = R, bit 56+r = 중립(2)
+      for (let r = 0; r < REGIONS; r++) { const nb = 56 + r; m.owner.push((p[8 + (nb >> 3)] >> (nb & 7)) & 1 ? 2 : (p[8 + (r >> 3)] >> (r & 7)) & 1); } break; }
     case T.SC_CAPTURE_STATE: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 12;
       m.list.push({ region: p[o], progress: p[o + 1], att: p[o + 2] >> 4, def: p[o + 2] & 15, flags: p[o + 3], iso: p.readUInt32LE(o + 4), unblock: p.readUInt32LE(o + 8) }); } break;
     case T.SC_DEATH_INFO: Object.assign(m, { killer: p.readUInt32LE(2), killerName: readName(p, 6), respawnAt: p.readUInt32LE(30) }); break;
@@ -117,7 +118,7 @@ class Bot {
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
   last(type, pred = () => true) { for (let i = this.all.length - 1; i >= 0; i--) if (this.all[i].type === type && pred(this.all[i])) return this.all[i]; return null; }
   // v8 입장: team 0 L / 1 R, mode 0 혼자 / 1 생성 / 2 참가, code 6자, token 16자
-  enterPacket(name, team = 0, mode = 0, code = '', token = '', version = 10) {
+  enterPacket(name, team = 0, mode = 0, code = '', token = '', version = 11) {
     return new W(T.CS_ENTER_GAME).u32(version).name(name).u8(team).u8(mode).ascii(code, 6).ascii(token, 16);
   }
   async enter(name, team = 0, mode = 0, code = '', token = '') {
@@ -146,8 +147,8 @@ class Bot {
   }
   capture(regionNo, begin = 1) { this.send(new W(T.CS_CAPTURE).u8(begin).u8(regionNo)); }
   // v9 로비 (입장 전)
-  lobbyCreate(name, version = 10) { this.send(new W(T.CS_LOBBY_CREATE).u32(version).name(name)); }
-  lobbyJoin(name, code, version = 10) { this.send(new W(T.CS_LOBBY_JOIN).u32(version).name(name).ascii(code, 6)); }
+  lobbyCreate(name, version = 11) { this.send(new W(T.CS_LOBBY_CREATE).u32(version).name(name)); }
+  lobbyJoin(name, code, version = 11) { this.send(new W(T.CS_LOBBY_JOIN).u32(version).name(name).ascii(code, 6)); }
   // 입장 시퀀스 뒤 위치·id 채우기 (로비 시작으로 들어간 경우)
   async adopt(me) {
     this.me = me; this.x = me.x; this.z = me.z; this.id = me.id; this.team = me.team;
@@ -178,8 +179,8 @@ class Bot {
   close() { if (this.s) this.s.destroy(); }
 }
 
-// 테스트 BMP (8bit 팔레트: 0 흰색, 1 파랑(깃발), 2 초록(부활 거점)). points: [{x, z, c}]. v9 맵 1050 x 750
-function writeBmp(path, points, width = 1050, height = 750) {
+// 테스트 BMP (8bit 팔레트: 0 흰색, 1 파랑(깃발), 2 초록(부활 거점)). points: [{x, z, c}]. v0.20 맵 840 x 600
+function writeBmp(path, points, width = 840, height = 600) {
   const fs = require('fs');
   const stride = Math.ceil(width / 4) * 4, pal = 256 * 4, off = 54 + pal, total = off + stride * height;
   const b = Buffer.alloc(total);
@@ -195,4 +196,4 @@ function writeBmp(path, points, width = 1050, height = 750) {
   fs.writeFileSync(path, b);
 }
 
-module.exports = { T, W, Bot, parse, check, sleep, region, writeBmp, failures: () => failures };
+module.exports = { REGIONS, T, W, Bot, parse, check, sleep, region, writeBmp, failures: () => failures };

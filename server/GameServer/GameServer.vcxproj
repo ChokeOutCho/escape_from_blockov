@@ -30,6 +30,7 @@
     <ClInclude Include="BattleContent.h" />
     <ClInclude Include="GameServer.h" />
     <ClInclude Include="Territory.h" />
+    <ClInclude Include="WarMapData.h" />
     <ClInclude Include="PartyDirectory.h" />
   </ItemGroup>
   <ItemGroup>

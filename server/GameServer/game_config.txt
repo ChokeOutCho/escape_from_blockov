@@ -20,7 +20,7 @@
     "hit_tolerance": 1.0,
     "default_weapon_id": 1,
     "weapons_file": "weapons.txt",
-    "obstacle_map": "../../map/obstacles.bmp",
+    "obstacle_map": "../../map/v11/out/obstacles.bmp",
     "sprint_multiplier": 1.0,
 
     "airdrop_interval_ms": 0,

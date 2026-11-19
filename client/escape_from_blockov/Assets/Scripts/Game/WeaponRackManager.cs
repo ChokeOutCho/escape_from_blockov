@@ -27,7 +27,7 @@ namespace Blockov.Game
             foreach (var kv in GameSession.Weapons) if (kv.Value.Slot == GameSession.SlotSpecial) ids.Add(kv.Key);
             ids.Sort();
             if (ids.Count == 0) return;
-            int baseCol = GameSession.MyTeam == GameSession.TeamL ? 0 : WarSession.RX - 1;
+            int basePoint = WarSession.BasePoint(GameSession.MyTeam);
             var mpbTable = new MaterialPropertyBlock();
             var tc = new Color(0.35f, 0.27f, 0.2f);
             mpbTable.SetColor("_BaseColor", tc); mpbTable.SetColor("_Color", tc);
@@ -36,7 +36,7 @@ namespace Blockov.Game
             mpbGun.SetColor("_BaseColor", gc); mpbGun.SetColor("_Color", gc);
             foreach (var sp in WarSession.SpawnPoints)
             {
-                if (WarSession.RegionX(sp.Region) != baseCol) continue;
+                if (sp.Region != basePoint) continue;
                 float w = ids.Count * 1.6f;
                 var table = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 Destroy(table.GetComponent<Collider>());

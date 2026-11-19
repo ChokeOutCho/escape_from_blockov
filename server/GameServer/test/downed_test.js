@@ -21,7 +21,7 @@ async function down(shooter, target, watcher) {
 
 (async () => {
   const a = await bot('A', 'Alpha', 0), c = await bot('C', 'Charlie', 0), b = await bot('B', 'Bravo', 1), e = await bot('E', 'Echo', 1);
-  await a.walkTo(565, 525); await c.walkTo(566.2, 525); await b.walkTo(585, 525); await e.walkTo(585, 528);
+  await a.walkTo(565, 420); await c.walkTo(566.2, 420); await b.walkTo(585, 420); await e.walkTo(585, 423);   // v11: 세로 480m 안
   await sleep(300);
 
   console.log('== 빈사 진입');
@@ -62,7 +62,7 @@ async function down(shooter, target, watcher) {
   check(die && die.killer === b.id && dieAt - downAt >= 4500 && dieAt - downAt <= 5800, `빈사 체력 100 / 초당 20 → 약 5초 뒤 사망, 처치자 = 빈사로 만든 B (${dieAt - downAt}ms)`);
   check(die && die.respawnAt - a.serverNow() < 3600, `부활 타이머는 빈사 순간부터 (남은 ${die && die.respawnAt - a.serverNow()}ms ≈ 8초 - 빈사 5초)`);
   await a.wait(T.SC_RESPAWN, () => true, 5000);
-  await a.walkTo(565, 525);
+  await a.walkTo(565, 420);
   await sleep(300);
 
   console.log('== 빈사 중 피격 → 사망 (처치 점수는 빈사로 만든 사람)');
@@ -82,7 +82,7 @@ async function down(shooter, target, watcher) {
 
   console.log('== 스태미나 (구르기 30, 달리기 초당 20, 쿨타임 없음)');
   const r = await bot('R', 'Runner', 0);
-  await r.walkTo(560, 540);
+  await r.walkTo(560, 435);
   const roll = (dx, dz) => r.send(new W(T.CS_ROLL).f(r.x).f(r.z).f(dx).f(dz));
   r.drop(T.SC_CORRECT);
   // 걷기 3초 (스태미나 그대로)
