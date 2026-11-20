@@ -6,8 +6,9 @@ namespace Blockov.Game
 {
     /// <summary>
     /// 원격 캐릭터 (game-spec 12.2): 스냅샷(수신 시 EstServerNow 기준 시각)을 버퍼에 쌓고
-    /// 렌더 시각 EstServerNow - 100ms로 보간한다. 스냅샷이 부족하면 속도로 최대 200ms 외삽.
+    /// 렌더 시각 EstServerNow - InterpDelay(150ms)로 보간한다. 스냅샷이 부족하면 속도로 최대 200ms 외삽.
     /// 화면에 그려진 위치 = 서버 시각 (EstServerNow - InterpDelay) 의 위치 → CS_FIRE의 ViewTime과 일치.
+    /// 새 스냅샷이 들어와 렌더 위치가 갑자기 바뀌면(외삽 오차) 그 차이를 오차로 두고 짧게 줄여 없앤다(튐 방지).
     /// </summary>
     public sealed class RemoteCharacter : CharacterView
     {
@@ -21,16 +22,30 @@ namespace Blockov.Game
 
         const int MaxSnapshots = 32;
         const double MaxExtrapolateMs = 200;
+        const float ErrorDecaySec = 0.08f;     // 보정 오차가 1/e로 줄어드는 시간
+        const float ErrorSnapDist = 3f;        // 이보다 크면 순간이동으로 보고 바로 맞춘다
+
+        Vector2 _err;                          // 화면 위치 - 보간 위치 (서서히 0으로)
+        double _lastRenderTime;
+        bool _hasRenderTime;
 
         readonly List<Snapshot> _snaps = new List<Snapshot>(MaxSnapshots);
 
         public void AddSnapshot(double serverTime, float x, float z, float vx, float vz, float aim)
         {
+            bool smooth = _hasRenderTime && _snaps.Count > 0;
+            Vector2 before = smooth ? Sample(_lastRenderTime, out _) : Vector2.zero;
             // 순서 보장 (같은 시각이면 최신으로 교체)
             if (_snaps.Count > 0 && serverTime <= _snaps[_snaps.Count - 1].T)
                 serverTime = _snaps[_snaps.Count - 1].T + 0.001;
             _snaps.Add(new Snapshot { T = serverTime, Pos = new Vector2(x, z), Vel = new Vector2(vx, vz), Aim = aim });
             if (_snaps.Count > MaxSnapshots) _snaps.RemoveAt(0);
+
+            if (smooth)
+            {
+                _err += before - Sample(_lastRenderTime, out _);
+                if (_err.sqrMagnitude > ErrorSnapDist * ErrorSnapDist) _err = Vector2.zero;
+            }
         }
 
         /// <summary>렌더 시각의 위치 (보간/외삽)</summary>
@@ -73,6 +88,14 @@ namespace Blockov.Game
             if (net == null) return;
             double renderTime = net.EstServerNow - ServerClock.InterpDelayMs;
             var p = Sample(renderTime, out float aim);
+            _lastRenderTime = renderTime;
+            _hasRenderTime = true;
+            if (_err.sqrMagnitude > 1e-6f)
+            {
+                _err *= Mathf.Exp(-Time.deltaTime / ErrorDecaySec);
+                p += _err;
+            }
+            else _err = Vector2.zero;
             SetPosition(p.x, p.y);
             SetAim(aim);
 

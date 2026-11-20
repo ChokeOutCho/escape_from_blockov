@@ -10,7 +10,7 @@ namespace Blockov.Net
     /// </summary>
     public sealed class ServerClock
     {
-        public const int InterpDelayMs = 100;
+        public const int InterpDelayMs = 150;   // CS_MOVE 전송 간격(100ms) + 흔들림 여유 50ms
         const int Window = 8;
         const double MaxSlewPerSec = 50.0;
         const double SnapThresholdMs = 1000.0;

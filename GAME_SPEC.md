@@ -215,7 +215,7 @@ flowchart LR
 - 서버 처리: `CS_ROLL{시작 위치, 방향}` → 쿨타임·시작 위치(서버 위치와 3m 이내)·방향 검증 → **도착점을 서버가 계산**해 위치로 확정, 위치 이력에 시작(now)·도착(now+250) 기록, 3×3(본인 제외)에 `SC_ROLL`.
   - 구르는 0.25초 동안의 `CS_MOVE`는 무시하되, 끝나기 100ms 이내에 도착한 것은 도착 편차로 본다.
   - 구르기 후 첫 `CS_MOVE`가 서버 도착점과 `1m + 구르기 종료 후 경과 시간 × 최고 속도`보다 멀면 `SC_POSITION_CORRECT`(위반으로 세지 않음).
-- 연출: 구르는 0.25초 동안 캐릭터(캡슐+총)가 진행 방향으로 몸 중심 기준 앞으로 한 바퀴(360°) 회전, 지나간 자리에 먼지 잔상 4개(회색 구, 0.5초 동안 작아지며 사라짐). 로컬은 `CS_ROLL` 전송 시, 원격은 `SC_ROLL` 수신 후 보간 지연(100ms) 뒤에 재생.
+- 연출: 구르는 0.25초 동안 캐릭터(캡슐+총)가 진행 방향으로 몸 중심 기준 앞으로 한 바퀴(360°) 회전, 지나간 자리에 먼지 잔상 4개(회색 구, 0.5초 동안 작아지며 사라짐). 로컬은 `CS_ROLL` 전송 시, 원격은 `SC_ROLL` 수신 후 보간 지연(150ms) 뒤에 재생.
 
 ### 4.3 조준선
 
@@ -688,7 +688,7 @@ sequenceDiagram
   - `offsetSample = ServerTimeMs + rtt/2 - now`
   - 최근 8개 샘플 중 **RTT가 가장 작은 샘플의 offset** 채택, 급변은 초당 50ms 이내로 완만히 보정(1초 이상 차이는 즉시 스냅). `ServerClock.cs`
 - `EstServerNow = localNow + offset`
-- 원격 캐릭터는 **렌더 지연 `InterpDelay` = 100ms**로 보간 → 화면에 보이는 원격 캐릭터의 서버 시각은 `EstServerNow - InterpDelay`.
+- 원격 캐릭터는 **렌더 지연 `InterpDelay` = 150ms**(CS_MOVE 전송 간격 100ms + 흔들림 여유)로 보간. 새 스냅샷으로 렌더 위치가 튀면 그 차이를 오차로 두고 약 80ms에 걸쳐 줄인다(3m 넘으면 즉시 맞춤) → 화면에 보이는 원격 캐릭터의 서버 시각은 `EstServerNow - InterpDelay`.
 - **`ViewTimeMs = EstServerNow - InterpDelay`** (발사 순간 값). 이 값이 서버의 과거 위치 복원 기준이 된다.
 
 ### 9.3 레이턴시 표시
@@ -953,7 +953,7 @@ UI는 IMGUI(`UiKit`). 한글 표시를 위해 `Assets/Resources/Fonts/NotoSansKR
 | TestArena (빌드 1) | 전투 |
 | `GameSession` | 입장 정보·서버 설정값, 클라 상수(구르기·붕대·상호작용), 구역 번호 변환 |
 | `LocalPlayerController` | 입력 → 즉시 이동(예측), 달리기·붕대 감속, 엄폐물 충돌(0.25m 단위, 막히면 축별 미끄러짐), 구르기, 무기 전환·붕대, 조준선, 사격(흔들림·산탄 시드) |
-| `RemotePlayer` | 스냅샷 버퍼 보간(렌더 시각 `EstServerNow - 100ms`), 부족 시 속도 외삽 최대 200ms |
+| `RemotePlayer` | 스냅샷 버퍼 보간(렌더 시각 `EstServerNow - 150ms`, 튐 오차 감쇠), 부족 시 속도 외삽 최대 200ms |
 | `CharacterView` / `DustPuff` | 캐릭터 외형(캡슐+총), 구르기 회전 연출 / 먼지 잔상 |
 | `Projectile` | 로컬 탄: 이동 + 원격 캐릭터 충돌 판정 → HitReporter. 관찰자 탄: 연출만. 둘 다 벽에서 소멸 |
 | `HitReporter` | 보고 버퍼, 첫 항목 후 100ms 또는 29건 시 flush |
