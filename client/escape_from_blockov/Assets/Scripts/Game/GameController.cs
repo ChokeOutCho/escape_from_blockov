@@ -280,9 +280,8 @@ namespace Blockov.Game
                 rc.WeaponId = weapon;
                 if ((flags & NetConst.CreateFlagDowned) != 0) { if (!rc.IsDowned) rc.SetDowned(GameSession.DownedHpMax * 0.5f, DownedDecay); }
                 else if (rc.IsDowned) rc.StandUp(hp);
-                // 생성 시점의 상태를 현재 시각과 렌더 시각 양쪽에 두어 곧바로 보이게 한다
+                // 생성 시점의 상태를 렌더 시각에 두어 곧바로 보이게 한다 (이후 SC_MOVE는 보낸 클라 시각이라 now보다 이전일 수 있음)
                 rc.AddSnapshot(now - ServerClock.InterpDelayMs, x, z, vx, vz, aim);
-                rc.AddSnapshot(now, x, z, vx, vz, aim);
             }
         }
 
@@ -304,9 +303,20 @@ namespace Blockov.Game
         {
             uint id = r.ReadUInt32();
             float x = r.ReadFloat(), z = r.ReadFloat(), vx = r.ReadFloat(), vz = r.ReadFloat(), aim = r.ReadFloat();
+            uint t = r.ReadUInt32();
             if (_remotes.TryGetValue(id, out var rc) && rc != null)
-                rc.AddSnapshot(NetworkManager.Instance.EstServerNow, x, z, vx, vz, aim);
+            {
+                // v12 (23장): 받은 시각이 아니라 보낸 클라가 찍은 시각(서버 검증)으로 보간 → 서버 틱·네트워크·프레임 흔들림 제거
+                var net = NetworkManager.Instance;
+                double now = net.EstServerNow;
+                double st = ServerTimeNear(t, now);
+                net.Clock.ObserveRemoteLag(now - st);
+                rc.AddSnapshot(st, x, z, vx, vz, aim);
+            }
         }
+
+        /// <summary>UINT32 서버 시각 → now 근처의 double 시각 (wrap 처리)</summary>
+        static double ServerTimeNear(uint t, double now) => now + (int)(t - (uint)(long)now);
 
         void OnCorrect(PacketReader r)
         {
@@ -394,12 +404,15 @@ namespace Blockov.Game
         {
             uint id = r.ReadUInt32();
             float sx = r.ReadFloat(), sz = r.ReadFloat(), ex = r.ReadFloat(), ez = r.ReadFloat();
+            uint t = r.ReadUInt32();
             if (!_remotes.TryGetValue(id, out var rc) || rc == null) return;
             double now = NetworkManager.Instance.EstServerNow;
+            double st = ServerTimeNear(t, now);     // v12: 구르기 시작 = 보낸 클라 시각 (이동과 같은 시간축)
             float aim = rc.AimAngle;
-            rc.AddSnapshot(now, sx, sz, 0, 0, aim);
-            rc.AddSnapshot(now + GameSession.RollSeconds * 1000.0, ex, ez, 0, 0, aim);
-            rc.PlayRoll(new Vector2(ex - sx, ez - sz), (float)(ServerClock.InterpDelayMs / 1000.0));   // 보간 지연 뒤 화면에서 구름
+            rc.AddSnapshot(st, sx, sz, 0, 0, aim);
+            rc.AddSnapshot(st + GameSession.RollSeconds * 1000.0, ex, ez, 0, 0, aim);
+            double delay = st - (now - ServerClock.InterpDelayMs);                  // 렌더 시각이 시작 시각에 닿을 때 화면에서 구름
+            rc.PlayRoll(new Vector2(ex - sx, ez - sz), (float)(System.Math.Max(0, delay) / 1000.0));
         }
 
         // 체력 변경 (붕대 회복)

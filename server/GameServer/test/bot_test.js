@@ -85,7 +85,7 @@ class Bot {
     }
     return null;
   }
-  async enter(name, team = nextTeam()) { this.team = team; this.send(new W(T.CS_ENTER_GAME).u32(11).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0)); this.me = await this.wait(T.SC_ENTER_GAME); return this.me; }
+  async enter(name, team = nextTeam()) { this.team = team; this.send(new W(T.CS_ENTER_GAME).u32(12).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0)); this.me = await this.wait(T.SC_ENTER_GAME); return this.me; }
   now() { return Date.now() - this.t0; }
 }
 
@@ -126,7 +126,7 @@ class Bot {
   const dx = bx - ax, dz = bz - az, dl = Math.hypot(dx, dz) || 1;
   for (let i = 1; i <= 5; i++) {
     ax += dx / dl * 1.0; az += dz / dl * 1.0;
-    a.send(new W(T.CS_MOVE).f(ax).f(az).f(dx / dl * 10).f(dz / dl * 10).f(45).u16(i));
+    a.send(new W(T.CS_MOVE).f(ax).f(az).f(dx / dl * 10).f(dz / dl * 10).f(45).u16(i).u32(0));
     await sleep(100);
   }
   const mv = await b.wait(T.SC_MOVE, m => m.id === ea.id);
@@ -135,11 +135,11 @@ class Bot {
   // 달리기: 지나온 경로로 14 m/s(= 12 x 1.2 이내) 3스텝 되돌아가기 → 보정 없어야 함
   for (let i = 1; i <= 3; i++) {
     ax -= dx / dl * 1.4; az -= dz / dl * 1.4;
-    a.send(new W(T.CS_MOVE).f(ax).f(az).f(-dx / dl * 14).f(-dz / dl * 14).f(45).u16(10 + i));
+    a.send(new W(T.CS_MOVE).f(ax).f(az).f(-dx / dl * 14).f(-dz / dl * 14).f(45).u16(10 + i).u32(0));
     await sleep(100);
   }
   check((await a.wait(T.SC_CORRECT, () => true, 300)) === null, '달리기 속도(14 m/s) 이동은 보정 없음');
-  a.send(new W(T.CS_MOVE).f(ax + 500).f(az).f(0).f(0).f(0).u16(99));
+  a.send(new W(T.CS_MOVE).f(ax + 500).f(az).f(0).f(0).f(0).u16(99).u32(0));
   const cor = await a.wait(T.SC_CORRECT);
   check(cor && cor.seq === 99 && Math.abs(cor.x - ax) < 0.01, '순간이동 → SC_POSITION_CORRECT(원위치)');
 

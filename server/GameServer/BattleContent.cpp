@@ -13,10 +13,28 @@ namespace
 	const float FIRE_TOKEN_CAP = 3.0f;
 	const float FIRE_ORIGIN_TOLERANCE = 3.0f;
 	const int FUTURE_VIEWTIME_TOLERANCE_MS = 50;
+	const int SEND_TIME_MAX_LAG_MS = 300;      // v12 (23장): 클라 송신 시각은 서버 시각 기준 최대 300ms 과거까지 인정
+	const int SEND_TIME_GARBAGE_MS = 2000;     // 이보다 어긋나면 쓰레기 값으로 보고 서버 수신 시각을 쓴다
 	const int ONLINE_BROADCAST_MIN_MS = 200;   // 접속 인원 방송 최소 간격 (대량 접속 시 병합)
 
 	bool Finite(float v) { return std::isfinite(v); }
 	float Clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+	// v12: 클라가 보낸 시각(EstServerNow) 검증 → [now - 300, now], 직전 이력 시각보다 뒤 (보간·되감기 순서 보장)
+	uint32_t ValidateSendTime(uint32_t sendTime, uint32_t now, const GamePlayer* p)
+	{
+		int32_t lag = (int32_t)(now - sendTime);
+		uint32_t t = now;
+		if (lag >= 0 && lag <= SEND_TIME_GARBAGE_MS) t = lag > SEND_TIME_MAX_LAG_MS ? now - (uint32_t)SEND_TIME_MAX_LAG_MS : sendTime;
+		if (p->history.Count() > 0 && (int32_t)(t - p->history.LastTime()) <= 0) t = p->history.LastTime() + 1;
+		return t;
+	}
+
+	// 정지 중 이력 보충: 마지막 이력·마지막 이동 수신 모두 200ms 넘게 지났을 때만 (v12: 이동 중에는 클라 시간축 이력 사이에 서버 시각을 끼우지 않는다)
+	bool NeedHistoryRefill(const GamePlayer* p, uint32_t now)
+	{
+		return (int32_t)(now - p->history.LastTime()) > HISTORY_REFILL_MS && (int32_t)(now - p->lastMoveRecvAt) > HISTORY_REFILL_MS;
+	}
+
 	float NormalizeAngle(float deg)
 	{
 		float a = fmodf(deg, 360.0f);
@@ -455,6 +473,7 @@ void BattleContent::HandleMove(GamePlayer* p, PayloadReader& r, uint32_t now)
 {
 	float px = r.F(), pz = r.F(), vx = r.F(), vz = r.F(), aim = r.F();
 	uint16_t seq = r.U16();
+	uint32_t sendTime = r.U32();
 
 	// 구르는 동안의 이동은 무시 (4.2). 구르기 끝 무렵(100ms 이내)에 도착한 이동은 도착 편차로 보고 받는다
 	if (p->rolling)
@@ -529,7 +548,9 @@ void BattleContent::HandleMove(GamePlayer* p, PayloadReader& r, uint32_t now)
 	p->vx = clamped ? 0 : vx;
 	p->vz = clamped ? 0 : vz;
 	p->aim = NormalizeAngle(aim);
-	p->RecordHistory(now);
+	const uint32_t moveTime = ValidateSendTime(sendTime, now, p);    // v12: 원격 보간·되감기 기준 시각
+	p->lastMoveRecvAt = now;
+	p->RecordHistory(moveTime);
 
 	int nsx = MapConst::ToSectorX(p->x), nsy = MapConst::ToSectorZ(p->z);
 	if (nsx != p->sectorX || nsy != p->sectorY)
@@ -543,6 +564,7 @@ void BattleContent::HandleMove(GamePlayer* p, PayloadReader& r, uint32_t now)
 		W16(pkt, PT_SC_MOVE);
 		W32(pkt, p->playerId);
 		WF(pkt, p->x); WF(pkt, p->z); WF(pkt, p->vx); WF(pkt, p->vz); WF(pkt, p->aim);
+		W32(pkt, moveTime);
 		Multicast(hs, pkt);
 	}
 
@@ -1227,7 +1249,7 @@ void BattleContent::OnUpdate(float deltaTime)
 		{
 			// 빈사 (19.15): 기어가기 예산, 빈사 체력 감소, 아군 부활 진행
 			p->moveBudget = std::min(p->moveBudget + m_cfg.downedSpeed * dt * 1.2f, m_cfg.downedSpeed * 1.0f);
-			if (TimeDiff(now, p->history.LastTime()) > HISTORY_REFILL_MS) p->RecordHistory(now);
+			if (NeedHistoryRefill(p, now)) p->RecordHistory(now);
 			if (InWarResult()) continue;
 			if (p->reviverId)
 			{
@@ -1296,7 +1318,7 @@ void BattleContent::OnUpdate(float deltaTime)
 		}
 
 		// 정지 중 이력 보충 (10.5)
-		if (TimeDiff(now, p->history.LastTime()) > HISTORY_REFILL_MS)
+		if (NeedHistoryRefill(p, now))
 			p->RecordHistory(now);
 	}
 
@@ -1443,6 +1465,7 @@ float BattleContent::FireTokenCap(const WeaponDef* w) const
 void BattleContent::HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now)
 {
 	float sx = r.F(), sz = r.F(), dx = r.F(), dz = r.F();
+	uint32_t sendTime = r.U32();
 	bool ok = Finite(sx) && Finite(sz) && Finite(dx) && Finite(dz);
 	float len = ok ? sqrtf(dx * dx + dz * dz) : 0;
 	ok = ok && len >= 0.9f && len <= 1.1f;
@@ -1506,8 +1529,11 @@ void BattleContent::HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now)
 	p->lastMovedTime = p->rollUntil;
 
 	// 위치 이력: 시작(now) → 도착(now + roll_ms). 되감기 판정이 구르는 경로를 따른다
-	p->history.Add(now, ox, oz, dx * speed, dz * speed);
-	p->history.Add(p->rollUntil, cx, cz, 0, 0);
+	// v12: 이력 시각은 클라 송신 시각(검증값) 기준 - 이동 이력·원격 보간과 같은 시간축. 구르기 판정(rollUntil)은 서버 수신 시각 그대로
+	const uint32_t rollTime = ValidateSendTime(sendTime, now, p);
+	p->lastMoveRecvAt = now;
+	p->history.Add(rollTime, ox, oz, dx * speed, dz * speed);
+	p->history.Add(rollTime + (uint32_t)m_cfg.rollMs, cx, cz, 0, 0);
 	p->x = cx; p->z = cz;
 	p->vx = p->vz = 0;
 
@@ -1523,6 +1549,7 @@ void BattleContent::HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now)
 		W16(pkt, PT_SC_ROLL);
 		W32(pkt, p->playerId);
 		WF(pkt, ox); WF(pkt, oz); WF(pkt, cx); WF(pkt, cz);
+		W32(pkt, rollTime);
 		Multicast(hs, pkt);
 	}
 }

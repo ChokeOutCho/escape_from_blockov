@@ -936,6 +936,7 @@ bool Dummy::TryRoll(uint32_t now, float dx, float dz)
 
 	PacketWriter w(PT_CS_ROLL);
 	w.WF(m_x); w.WF(m_z); w.WF(dx); w.WF(dz);
+	w.W32(now + (uint32_t)m_clockOffset);    // v12: 보낸 순간의 서버 시각 추정값
 	Send(w);
 	m_spinning = false;     // v10: 서버는 구르면 기관총 회전을 멈춘다 → 다시 예열
 	m_reloading = false;    // v10.2: 구르면 재장전도 끊긴다 → 탄이 0이면 AmmoReady가 다시 시작
@@ -1324,6 +1325,7 @@ void Dummy::SendMoveIfNeeded(uint32_t now)
 	PacketWriter w(PT_CS_MOVE);
 	w.WF(m_x); w.WF(m_z); w.WF(m_vx); w.WF(m_vz); w.WF(m_aim);
 	w.W16(m_moveSeq);
+	w.W32(now + (uint32_t)m_clockOffset);    // v12: 보낸 순간의 서버 시각 추정값
 	Send(w);
 	m_lastMoveSend = now;
 	m_lastSentVx = m_vx;

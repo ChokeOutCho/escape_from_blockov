@@ -1,6 +1,6 @@
-# escape_from_blockov 게임 명세서 v0.21
+# escape_from_blockov 게임 명세서 v0.22
 
-> 작성일: 2026-11-12 (v0.21: 2026-11-19)
+> 작성일: 2026-11-12 (v0.21: 2026-11-19, v0.22: 2026-11-20)
 > 대상: Unity 6000.6.3f1 클라이언트(`client/escape_from_blockov`), NetLib 기반 게임 서버(`server/GameServer`), WS↔TCP 게이트웨이(`server/gateway`), 더미 클라이언트(`server/DummyClient`)
 > 선행 문서: `server/ContentEchoServer/CONTENT_SERVER_LIBRARY.md`, 맵 섹터 규격(`claude/map-sector-spec.md`)
 > 이 문서는 **현재 동작**을 기술한다. 버전별 변경 내역은 맨 끝 「변경 이력」에만 짧게 남긴다.
@@ -215,7 +215,7 @@ flowchart LR
 - 서버 처리: `CS_ROLL{시작 위치, 방향}` → 쿨타임·시작 위치(서버 위치와 3m 이내)·방향 검증 → **도착점을 서버가 계산**해 위치로 확정, 위치 이력에 시작(now)·도착(now+250) 기록, 3×3(본인 제외)에 `SC_ROLL`.
   - 구르는 0.25초 동안의 `CS_MOVE`는 무시하되, 끝나기 100ms 이내에 도착한 것은 도착 편차로 본다.
   - 구르기 후 첫 `CS_MOVE`가 서버 도착점과 `1m + 구르기 종료 후 경과 시간 × 최고 속도`보다 멀면 `SC_POSITION_CORRECT`(위반으로 세지 않음).
-- 연출: 구르는 0.25초 동안 캐릭터(캡슐+총)가 진행 방향으로 몸 중심 기준 앞으로 한 바퀴(360°) 회전, 지나간 자리에 먼지 잔상 4개(회색 구, 0.5초 동안 작아지며 사라짐). 로컬은 `CS_ROLL` 전송 시, 원격은 `SC_ROLL` 수신 후 보간 지연(150ms) 뒤에 재생.
+- 연출: 구르는 0.25초 동안 캐릭터(캡슐+총)가 진행 방향으로 몸 중심 기준 앞으로 한 바퀴(360°) 회전, 지나간 자리에 먼지 잔상 4개(회색 구, 0.5초 동안 작아지며 사라짐). 로컬은 `CS_ROLL` 전송 시, 원격은 `SC_ROLL` 수신 후 보간 지연(100ms) 뒤에 재생.
 
 ### 4.3 조준선
 
@@ -384,14 +384,14 @@ flowchart LR
 - 시각: `UINT32` **서버 시각(ms)** = 서버 프로세스 시작 기준 경과 ms (`GameProtocol.h`의 `GetServerTimeMs()`, 49일 wrap 허용, 비교는 부호 있는 차이로).
 - PlayerID: UINT32, 방 내 고유, 1부터 증가(0 = 없음). **sessionHandle은 클라에 노출하지 않는다.**
 - 패킷 타입 범위: C→S `3000~3099`, S→C `3100~3199` (`server/GameServer/GameProtocol.h`, 클라 `NetProtocol.cs`). 서버 C++ 상수는 `PT_` 접두사(`PT_SC_MOVE` 등, windows.h 매크로 충돌 회피).
-- 프로토콜 버전: `GAME_PROTOCOL_VERSION = 7`. 버전이 다르면 입장 거부(`VERSION_MISMATCH`).
+- 프로토콜 버전: `GAME_PROTOCOL_VERSION` (현재 12, 버전별 변경은 18장 이후 각 장). 버전이 다르면 입장 거부(`VERSION_MISMATCH`).
 
 ### 8.2 패킷 목록
 
 | 값 | 이름 | 방향 | 대상 | 페이로드(B) | 상태 |
 |---|---|---|---|---|---|
 | 3000 | CS_ENTER_GAME | C→S | – | 30 | |
-| 3001 | CS_MOVE | C→S | – | 24 | |
+| 3001 | CS_MOVE | C→S | – | 28 | v12 (23장) |
 | 3002 | CS_FIRE | C→S | – | 29 | |
 | 3003 | CS_HIT_REPORT | C→S | – | 3 + 17n (n≤29 → 496) | |
 | 3004 | CS_PING | C→S | – | 6 | |
@@ -400,7 +400,7 @@ flowchart LR
 | 3101 | SC_WEAPON_DEFS | S→C | 본인 | 3 + 36n (n≤14) | |
 | 3102 | SC_CREATE_CHARACTERS | S→C | 본인 / 3×3 | 3 + 54n (n≤9) | |
 | 3103 | SC_DELETE_CHARACTERS | S→C | 본인 / 3×3 | 3 + 4n (n≤127) | |
-| 3104 | SC_MOVE | S→C | 3×3(본인 제외) | 26 | |
+| 3104 | SC_MOVE | S→C | 3×3(본인 제외) | 30 | v12 (23장) |
 | 3105 | SC_POSITION_CORRECT | S→C | 본인 | 12 | |
 | 3106 | SC_FIRE | S→C | 3×3(본인 제외) | 28 | |
 | 3107 | SC_DAMAGE | S→C | 피해자 3×3 | 18 | |
@@ -431,6 +431,7 @@ CS_MOVE (3001)                               // 이동/조준 상태. 전송 규
     float   VelX, VelZ                       // 현재 속도 (정지 = 0,0)
     float   AimAngle
     UINT16  MoveSeq                          // 클라 증가 번호 (보정 응답 매칭용, wrap 허용)
+    UINT32  SendTimeMs                       // v12: 보낸 순간의 EstServerNow (23장)
 }
 
 CS_FIRE (3002)                               // 발사 1회 (Pellets개 투사체 포함)
@@ -545,6 +546,7 @@ SC_MOVE (3104)
     float   PosX, PosZ
     float   VelX, VelZ
     float   AimAngle
+    UINT32  TimeMs                           // v12: 서버가 검증한 이동 시각 = 원격 보간 기준 (23장)
 }
 
 SC_POSITION_CORRECT (3105)     // 이동 검증 실패 시 본인에게. 클라는 즉시 스냅
@@ -634,13 +636,13 @@ SC_PLAYER_COUNT (3114)         // 서버 전체 접속 인원 (모든 방 합계
 
 | 값 | 이름 | 방향 | 본문 (Type 제외) | 크기 |
 |---|---|---|---|---|
-| 3006 | CS_ROLL | C→S | float StartX, StartZ, DirX, DirZ | 18 |
+| 3006 | CS_ROLL | C→S | float StartX, StartZ, DirX, DirZ, UINT32 SendTimeMs (v12) | 22 |
 | 3007 | CS_SWITCH_WEAPON | C→S | BYTE Slot (1, 2) | 3 |
 | 3008 | CS_USE_BANDAGE | C→S | – | 2 |
 | 3009 | CS_OPEN_CONTAINER | C→S | UINT32 ContainerId | 6 |
 | 3010 | CS_TAKE_ITEM | C→S | UINT32 ContainerId, BYTE Item (1 특수 무기, 3 붕대) | 7 |
 | 3115 | SC_INVENTORY | S→C 본인 | BYTE Equipped(1·2), BYTE SpecialWeaponId(0=없음), WORD Durability, BYTE Bandages | 7 |
-| 3116 | SC_ROLL | S→C 3×3(본인 제외) | UINT32 PlayerId, float StartX, StartZ, EndX, EndZ | 22 |
+| 3116 | SC_ROLL | S→C 3×3(본인 제외) | UINT32 PlayerId, float StartX, StartZ, EndX, EndZ, UINT32 StartTimeMs (v12) | 26 |
 | 3117 | SC_HP | S→C 3×3 | UINT32 PlayerId, WORD Hp | 8 |
 | 3118 | SC_CONTAINER_CREATE | S→C 3×3 | BYTE Count, {UINT32 Id, BYTE Type(1 가방, 2 에어드랍), float X, Z}[n] | 3 + 13n |
 | 3119 | SC_CONTAINER_DELETE | S→C 3×3·방 전체(에어드랍) | BYTE Count, UINT32 Id[n] | 3 + 4n |
@@ -680,7 +682,7 @@ sequenceDiagram
 
 ### 9.1 서버 시각
 - `ServerTimeMs` = 서버 시작 기준 경과 ms(UINT32, `GetServerTimeMs()`). 모든 방이 같은 시계를 쓴다.
-- 서버는 CS_MOVE 수신 시각을 위치 이력의 시각으로 기록한다(10.5).
+- 서버는 CS_MOVE의 송신 시각(검증값, 23.2)을 위치 이력의 시각으로 기록한다(10.5). v11까지는 수신 시각.
 
 ### 9.2 클라 추정
 - `CS_PING`을 2초마다 전송(입장 직후 200ms 간격 3회). `SC_PONG` 수신 시:
@@ -688,7 +690,7 @@ sequenceDiagram
   - `offsetSample = ServerTimeMs + rtt/2 - now`
   - 최근 8개 샘플 중 **RTT가 가장 작은 샘플의 offset** 채택, 급변은 초당 50ms 이내로 완만히 보정(1초 이상 차이는 즉시 스냅). `ServerClock.cs`
 - `EstServerNow = localNow + offset`
-- 원격 캐릭터는 **렌더 지연 `InterpDelay` = 150ms**(CS_MOVE 전송 간격 100ms + 흔들림 여유)로 보간. 새 스냅샷으로 렌더 위치가 튀면 그 차이를 오차로 두고 약 80ms에 걸쳐 줄인다(3m 넘으면 즉시 맞춤) → 화면에 보이는 원격 캐릭터의 서버 시각은 `EstServerNow - InterpDelay`.
+- 원격 캐릭터는 스냅샷(시각 = 보낸 클라 시각, 23장)을 **렌더 지연 `InterpDelay`**(받은 지연에 맞춰 100~350ms 자동, 23.3)로 보간. 새 스냅샷으로 렌더 위치가 튀면 그 차이를 오차로 두고 약 80ms에 걸쳐 줄인다(3m 넘으면 즉시 맞춤) → 화면에 보이는 원격 캐릭터의 서버 시각은 `EstServerNow - InterpDelay`.
 - **`ViewTimeMs = EstServerNow - InterpDelay`** (발사 순간 값). 이 값이 서버의 과거 위치 복원 기준이 된다.
 
 ### 9.3 레이턴시 표시
@@ -766,7 +768,7 @@ sequenceDiagram
 
 ### 10.5 위치 이력 (과거 위치 추정용)
 
-- `GamePlayer`마다 링 64개. 기록 시점: 스폰, 통과한 CS_MOVE(수신 시각), 위치 보정, 구르기 시작·도착, 정지 중 200ms 주기 보충.
+- `GamePlayer`마다 링 64개. 기록 시점: 스폰, 통과한 CS_MOVE(v12: 검증한 송신 시각, 23.2), 위치 보정, 구르기 시작·도착, 정지 중 200ms 주기 보충.
 - 3초 이상 보관 → `max_rewind_ms`(500) + 탄 비행 시간을 충분히 덮는다.
 - `PosAt(t)`: 두 기록 사이 → 선형 보간 / 최신 기록 이후 → 최신 위치 + 속도 × min(경과, 200ms) / 가장 오래된 기록 이전 → 판정 불가(피격 거부).
 
@@ -953,7 +955,7 @@ UI는 IMGUI(`UiKit`). 한글 표시를 위해 `Assets/Resources/Fonts/NotoSansKR
 | TestArena (빌드 1) | 전투 |
 | `GameSession` | 입장 정보·서버 설정값, 클라 상수(구르기·붕대·상호작용), 구역 번호 변환 |
 | `LocalPlayerController` | 입력 → 즉시 이동(예측), 달리기·붕대 감속, 엄폐물 충돌(0.25m 단위, 막히면 축별 미끄러짐), 구르기, 무기 전환·붕대, 조준선, 사격(흔들림·산탄 시드) |
-| `RemotePlayer` | 스냅샷 버퍼 보간(렌더 시각 `EstServerNow - 150ms`, 튐 오차 감쇠), 부족 시 속도 외삽 최대 200ms |
+| `RemotePlayer` | 스냅샷 버퍼 보간(스냅샷 시각 = 보낸 클라 시각, 렌더 시각 `EstServerNow - InterpDelay`(자동 100~350ms), 튐 오차 감쇠), 부족 시 속도 외삽 최대 200ms |
 | `CharacterView` / `DustPuff` | 캐릭터 외형(캡슐+총), 구르기 회전 연출 / 먼지 잔상 |
 | `Projectile` | 로컬 탄: 이동 + 원격 캐릭터 충돌 판정 → HitReporter. 관찰자 탄: 연출만. 둘 다 벽에서 소멸 |
 | `HitReporter` | 보고 버퍼, 첫 항목 후 100ms 또는 29건 시 flush |
@@ -1916,7 +1918,44 @@ flowchart LR
 
 ---
 
+## 23. v0.22 변경 (구현): 보낸 클라 시각으로 원격 보간 (프로토콜 v12)
+
+> 원격 캐릭터 이동이 버벅이던 원인: 스냅샷 시각이 **받은 시각**이라 보내는 쪽 전송 간격(프레임 단위라 100/117ms), 서버 틱 묶음(0~33ms), 네트워크, 받는 쪽 프레임(16ms)의 흔들림이 그대로 구간 길이에 들어가 같은 거리를 빨랐다 느렸다 그렸다. 렌더 지연을 늘리거나 서버 틱을 줄여도 구간 길이의 흔들림은 남는다.
+
+### 23.1 프로토콜
+| 패킷 | v11 | v12 |
+|---|---|---|
+| `CS_MOVE` (3001) | … UINT16 MoveSeq (24B) | + `UINT32 SendTimeMs` (28B) = 보낸 순간의 `EstServerNow` |
+| `CS_ROLL` (3006) | float StartX, StartZ, DirX, DirZ (18B) | + `UINT32 SendTimeMs` (22B) |
+| `SC_MOVE` (3104) | UINT32 PlayerId, float X, Z, VX, VZ, Aim (26B) | + `UINT32 TimeMs` (30B) = 서버가 검증한 이동 시각 |
+| `SC_ROLL` (3116) | UINT32 PlayerId, float StartX, StartZ, EndX, EndZ (22B) | + `UINT32 StartTimeMs` (26B) |
+
+### 23.2 서버 검증 (`BattleContent.cpp` `ValidateSendTime`)
+- `lag = now - SendTimeMs`. `0 ≤ lag ≤ 300` → 그대로, `300 < lag ≤ 2000` → `now - 300`, 미래·2000ms 넘게 과거(쓰레기) → `now`.
+- 그 뒤 직전 위치 이력 시각 이하이면 `직전 + 1`(이력·스냅샷 순서 보장).
+- 이 시각으로 **위치 이력을 기록**한다(10.5. 이전엔 수신 시각). 원격 화면과 되감기 판정이 같은 시간축 → `ViewTimeMs`(쏜 사람 화면의 서버 시각)와 그대로 맞는다.
+- 구르기: 이력 = 검증 시각 → +roll_ms. 구르기 판정(`rollUntil`, 구르는 중 이동 무시)은 서버 수신 시각 그대로.
+- 정지 중 이력 보충(200ms)은 마지막 이력과 **마지막 이동 수신(`lastMoveRecvAt`)** 모두 200ms 넘게 지났을 때만(이동 중 클라 시간축 이력 사이에 서버 시각을 끼우지 않는다).
+- 이동 예산·속도·막힘 검증은 바뀌지 않음(서버 수신 시각 기준).
+
+### 23.3 클라 (`GameController.OnMove/OnRoll`, `ServerClock`)
+- 스냅샷 시각 = `TimeMs`(wrap 처리해 `EstServerNow` 근처 double로). 구르기 연출은 렌더 시각이 `StartTimeMs`에 닿을 때(`StartTimeMs - (EstServerNow - InterpDelay)` 뒤) 재생.
+- **`InterpDelay` 자동 조정**: 보낸 시각 기준이면 지연이 흔들림뿐 아니라 보낸 쪽 → 받는 쪽 전체 시간 + 전송 간격을 덮어야 한다. `SC_MOVE`마다 `lag = EstServerNow - TimeMs`를 최근 64개 모아 0.5초마다 95백분위 + 135ms(전송 간격 최대 ~117ms + 여유)를 목표로, 100~350ms 범위에서 늘릴 때 초당 60ms·줄일 때 초당 15ms로 움직인다(초기 150ms). `ViewTimeMs`도 이 값을 쓴다(서버 `max_rewind_ms` 500 이내).
+- 핑 표시(F3)에 `interp N ms` 추가.
+- 새 스냅샷으로 렌더 위치가 튀면(늦게 온 스냅샷 → 외삽 오차) 그 차이를 약 80ms에 걸쳐 줄인다(3m 넘으면 즉시).
+- 생성(`SC_CREATE`) 스냅샷은 렌더 시각 하나만(이후 `SC_MOVE`가 그보다 이전 시각일 수 있음).
+
+### 23.4 더미·테스트
+- 더미: `CS_MOVE`·`CS_ROLL`에 `now + m_clockOffset`. 수신 파싱은 앞부분만 읽으므로 그대로.
+- Node 테스트: 버전 12, `CS_MOVE`/`CS_ROLL`에 `u32(0)`(쓰레기 값 → 서버 수신 시각 = 예전 동작). `v8lib`이 `SC_MOVE.t`·`SC_ROLL` 파싱.
+- 새 테스트 `node test/v12_test.js 127.0.0.1 10513`(`test/v11` 설정): 300ms 넘는 과거 자름, 80ms 과거 그대로, 직전 이력 이전 → +1, 쓰레기·미래 → 수신 시각, `SC_ROLL` 시작 시각, 구르기 뒤 이동 순서. 통과.
+- 기존 `run`·`item`·`obs`·`cover`·`spawn`·`v11`·`party`·`fill`·`downed`·`v10` 통과. 더미 하네스 8명 25초: 킥 0, 보정 수는 변경 전과 같은 수준.
+- Unity 컴파일·실제 화면은 Windows에서 확인 필요.
+
+---
+
 ## 변경 이력
+- v0.22 (2026-11-20): 23장 (프로토콜 v12: `CS_MOVE`·`CS_ROLL`에 보낸 순간의 서버 시각, 서버 검증 후 `SC_MOVE`·`SC_ROLL`로 중계·위치 이력 기록, 클라는 그 시각으로 보간·렌더 지연 자동 조정, 정지 이력 보충 조건, `v12_test.js`).
 - v0.21 (2026-11-19): 22장 (v11 섬 맵 960×480 적용, 영토 = 거점 연결표 13개·보로노이 위치, 깃발 = 거점 탑·부활 거점 17, 프로토콜 v11, 클라 영토 텍스처·거점 이름·연결표 지도, TestArena 대응표 메시 적용, 더미 점령 자리 탑 회피).
 - v0.20 (2026-11-13): 21장 (섹터 40m · 월드 840×600 · 구역 120m, 지형: 언덕 = 벽 · 강 = 낮은 엄폐물 · 다리 = 빈 칸, 예시 맵 강 2줄·다리·언덕 대칭, 임포터 지형 메시·노이즈 머티리얼, 미니맵 지형 색, 경계벽 크기 맞춤).
 - v0.19.2 (2026-11-13): 20.15 (구르기가 재장전을 끊음, 지도 다시 항상 열림, 디버그 키 Alt, 소유 → 중립 단계 게이지 중립색).

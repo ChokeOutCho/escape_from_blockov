@@ -47,7 +47,7 @@ namespace Blockov.Net
             if (net.CurrentState == NetworkManager.State.InGame && net.LastRttMs >= 0)
             {
                 string color = net.AvgRttMs <= goodMs ? "#6EE06E" : net.AvgRttMs <= warnMs ? "#F2C94C" : "#FF6B6B";
-                text = $"<color={color}>Ping {net.LastRttMs} ms</color>  (avg {net.AvgRttMs:0} / min {net.MinRttMs})";
+                text = $"<color={color}>Ping {net.LastRttMs} ms</color>  (avg {net.AvgRttMs:0} / min {net.MinRttMs})  interp {ServerClock.InterpDelayMs:0} ms";
             }
             else if (net.CurrentState == NetworkManager.State.Disconnected || net.CurrentState == NetworkManager.State.Title)
             {

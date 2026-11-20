@@ -6,7 +6,7 @@ namespace Blockov.Game
 {
     /// <summary>
     /// 원격 캐릭터 (game-spec 12.2): 스냅샷(수신 시 EstServerNow 기준 시각)을 버퍼에 쌓고
-    /// 렌더 시각 EstServerNow - InterpDelay(150ms)로 보간한다. 스냅샷이 부족하면 속도로 최대 200ms 외삽.
+    /// 렌더 시각 EstServerNow - InterpDelay로 보간한다. v12: 스냅샷 시각 = 보낸 클라가 찍은 시각(서버 검증), InterpDelay는 받은 지연에 맞춰 자동 조정(ServerClock). 스냅샷이 부족하면 속도로 최대 200ms 외삽.
     /// 화면에 그려진 위치 = 서버 시각 (EstServerNow - InterpDelay) 의 위치 → CS_FIRE의 ViewTime과 일치.
     /// 새 스냅샷이 들어와 렌더 위치가 갑자기 바뀌면(외삽 오차) 그 차이를 오차로 두고 짧게 줄여 없앤다(튐 방지).
     /// </summary>

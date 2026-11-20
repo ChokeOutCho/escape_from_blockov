@@ -36,6 +36,7 @@ escape_from_blockov 게임 서버 (명세 `GAME_SPEC.md`). NetLib(`../ContentEch
 | `test/cover` 10503 | `node test/cover_test.js run 127.0.0.1 10503` (맵: `node test/cover_test.js make test/cover/cover_map.bmp`) |
 | `test/spawn` 10504 | `node test/cover_test.js spawn 127.0.0.1 10504` |
 | `test/v11` 10513 | `node test/v11_test.js 127.0.0.1 10513` — v11 실제 맵: 영토 13거점·깃발·부활 거점, 연결표 인접, 점령, 승리·초기화 |
+| `test/v11` 10513 | `node test/v12_test.js 127.0.0.1 10513` — v12 송신 시각 검증: `SC_MOVE.TimeMs`·`SC_ROLL.StartTimeMs` (game-spec 23장) |
 | ~~`test/war` 10505 · `test/war_win` 10508~~ | v10 구역 격자(7×5) 전용 — v11에서 폐기, `v11_test.js`로 대체 |
 | `test/party` 10506 | `node test/party_test.js 127.0.0.1 10506` — 파티 코드·초대·파티장·추방·위치 |
 | `test/fill` 10507 | `node test/fill_test.js 127.0.0.1 10507` — 더미 토큰·진영 한도 |

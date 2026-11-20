@@ -238,6 +238,7 @@ public:
 
 	// 상호작용 (6.3)
 	uint32_t lastMovedTime = 0;
+	uint32_t lastMoveRecvAt = 0;       // v12: 마지막 CS_MOVE/CS_ROLL 수신(서버 시각). 이력 시각은 클라 송신 시각이라 정지 보충은 이것으로 판단
 	uint32_t openContainerId = 0;
 
 	ViolationCounter moveViolations;

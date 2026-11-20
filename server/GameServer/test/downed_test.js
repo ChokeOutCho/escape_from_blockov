@@ -83,7 +83,7 @@ async function down(shooter, target, watcher) {
   console.log('== 스태미나 (구르기 30, 달리기 초당 20, 쿨타임 없음)');
   const r = await bot('R', 'Runner', 0);
   await r.walkTo(560, 435);
-  const roll = (dx, dz) => r.send(new W(T.CS_ROLL).f(r.x).f(r.z).f(dx).f(dz));
+  const roll = (dx, dz) => r.send(new W(T.CS_ROLL).f(r.x).f(r.z).f(dx).f(dz).u32(0));
   r.drop(T.SC_CORRECT);
   // 걷기 3초 (스태미나 그대로)
   for (let i = 0; i < 30; i++) { r.move(r.x + 1.2, r.z, 12, 0); await sleep(100); }

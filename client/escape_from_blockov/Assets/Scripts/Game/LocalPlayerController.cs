@@ -345,7 +345,8 @@ namespace Blockov.Game
             if (_stamina <= 0f) _exhausted = true;
             _view.PlayRoll(dir);
             NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_ROLL)
-                .WriteFloat(_pos.x).WriteFloat(_pos.y).WriteFloat(dir.x).WriteFloat(dir.y));
+                .WriteFloat(_pos.x).WriteFloat(_pos.y).WriteFloat(dir.x).WriteFloat(dir.y)
+                .WriteUInt32(SendTimeMs()));
         }
 
         /// <summary>
@@ -377,6 +378,8 @@ namespace Blockov.Game
         const float MinPos = 2f, MaxPosX = ObstacleMap.SizeX - 2f, MaxPosZ = ObstacleMap.SizeZ - 2f;
         static Vector2 Clamp(Vector2 p) => new Vector2(Mathf.Clamp(p.x, MinPos, MaxPosX), Mathf.Clamp(p.y, MinPos, MaxPosZ));
 
+        static uint SendTimeMs() => (uint)(long)NetworkManager.Instance.EstServerNow;
+
         void SendMoveIfNeeded()
         {
             float now = Time.unscaledTime;
@@ -395,7 +398,8 @@ namespace Blockov.Game
                 .WriteFloat(_pos.x).WriteFloat(_pos.y)
                 .WriteFloat(_vel.x).WriteFloat(_vel.y)
                 .WriteFloat(_aim)
-                .WriteUInt16(_moveSeq));
+                .WriteUInt16(_moveSeq)
+                .WriteUInt32(SendTimeMs()));   // v12: 받는 쪽은 이 시각으로 보간 (game-spec 23장)
             _lastSendTime = now;
             _lastSentVel = _vel;
             _lastSentAim = _aim;

@@ -7,7 +7,7 @@ function pk(type, fill) { const b = Buffer.alloc(128); b.writeUInt16LE(type, 0);
 const s = net.connect(PORT, HOST);
 let buf = Buffer.alloc(0), me = null, x = 0, z = 0, cx = 0, cz = 0, t0 = Date.now(), offset = 0, others = new Map(), seq = 0, mseq = 0, dead = false;
 const now = () => Date.now() - t0;
-s.on('connect', () => s.write(pk(3000, (b, o) => { b.writeUInt32LE(11, o); o += 4; for (let i = 0; i < 12; i++) { b.writeUInt16LE(i < NAME.length ? NAME.charCodeAt(i) : 0, o); o += 2; } b[o] = TEAM; return o + 24; })));
+s.on('connect', () => s.write(pk(3000, (b, o) => { b.writeUInt32LE(12, o); o += 4; for (let i = 0; i < 12; i++) { b.writeUInt16LE(i < NAME.length ? NAME.charCodeAt(i) : 0, o); o += 2; } b[o] = TEAM; return o + 24; })));
 s.on('data', d => {
   buf = Buffer.concat([buf, d]);
   while (buf.length >= 5) {
@@ -29,7 +29,7 @@ setInterval(() => {
   ang += 0.1 * 1.2; // 반경 10 원, 12u/s 이하
   const nx = cx + Math.cos(ang) * 10, nz = cz + Math.sin(ang) * 10;
   const vx = (nx - x) * 10, vz = (nz - z) * 10; x = nx; z = nz;
-  s.write(pk(3001, (b, o) => { b.writeFloatLE(x, o); b.writeFloatLE(z, o + 4); b.writeFloatLE(vx, o + 8); b.writeFloatLE(vz, o + 12); b.writeFloatLE(0, o + 16); b.writeUInt16LE(++mseq, o + 20); return o + 22; }));
+  s.write(pk(3001, (b, o) => { b.writeFloatLE(x, o); b.writeFloatLE(z, o + 4); b.writeFloatLE(vx, o + 8); b.writeFloatLE(vz, o + 12); b.writeFloatLE(0, o + 16); b.writeUInt16LE(++mseq, o + 20); return o + 26; }));
 }, 100);
 setInterval(() => { if (me) s.write(pk(3004, (b, o) => { b.writeUInt32LE(now(), o); return o + 4; })); }, 1000);
 if (SHOOT) setInterval(() => {

@@ -12,7 +12,7 @@ const T = {
   CS_LOBBY_START: 3025, CS_LOBBY_LEAVE: 3026,
   SC_ENTER_GAME: 3100, SC_WEAPON_DEFS: 3101, SC_CREATE: 3102, SC_DELETE: 3103, SC_MOVE: 3104, SC_CORRECT: 3105,
   SC_FIRE: 3106, SC_DAMAGE: 3107, SC_DIE: 3108, SC_SCORE: 3110, SC_RANK: 3111, SC_KICK: 3112, SC_PONG: 3113,
-  SC_PLAYER_COUNT: 3114, SC_INVENTORY: 3115, SC_HP: 3117, SC_C_CREATE: 3118, SC_C_DELETE: 3119, SC_AIRDROP: 3121,
+  SC_PLAYER_COUNT: 3114, SC_INVENTORY: 3115, SC_ROLL: 3116, SC_HP: 3117, SC_C_CREATE: 3118, SC_C_DELETE: 3119, SC_AIRDROP: 3121,
   SC_COVER_STATE: 3123, SC_FORECAST: 3124,
   SC_TERRITORY: 3125, SC_CAPTURE_STATE: 3126, SC_DEATH_INFO: 3127, SC_RESPAWN: 3128, SC_WAR_RESULT: 3129, SC_WAR_RESET: 3130,
   SC_PARTY_INFO: 3131, SC_PARTY_POS: 3132, SC_PARTY_INVITE: 3133, SC_PARTY_RESULT: 3134, SC_SPECTATE: 3135,
@@ -46,7 +46,8 @@ function parse(p) {
     case T.SC_CREATE: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 54;
       m.list.push({ id: p.readUInt32LE(o), x: p.readFloatLE(o + 28), z: p.readFloatLE(o + 32), hp: p.readUInt16LE(o + 48), flags: p[o + 53] }); } break;
     case T.SC_DELETE: m.ids = []; for (let i = 0; i < p[2]; i++) m.ids.push(p.readUInt32LE(3 + i * 4)); break;
-    case T.SC_MOVE: Object.assign(m, { id: p.readUInt32LE(2), x: p.readFloatLE(6), z: p.readFloatLE(10) }); break;
+    case T.SC_MOVE: Object.assign(m, { id: p.readUInt32LE(2), x: p.readFloatLE(6), z: p.readFloatLE(10), t: p.length >= 30 ? p.readUInt32LE(26) : null }); break;   // v12 TimeMs
+    case T.SC_ROLL: Object.assign(m, { id: p.readUInt32LE(2), sx: p.readFloatLE(6), sz: p.readFloatLE(10), ex: p.readFloatLE(14), ez: p.readFloatLE(18), t: p.length >= 26 ? p.readUInt32LE(22) : null }); break;
     case T.SC_CORRECT: Object.assign(m, { x: p.readFloatLE(2), z: p.readFloatLE(6), seq: p.readUInt16LE(10) }); break;
     case T.SC_FIRE: Object.assign(m, { shooter: p.readUInt32LE(2), seq: p.readUInt32LE(6) }); break;
     case T.SC_DAMAGE: Object.assign(m, { attacker: p.readUInt32LE(2), victim: p.readUInt32LE(6), seq: p.readUInt32LE(10), dmg: p.readUInt16LE(14), hp: p.readUInt16LE(16) }); break;
@@ -118,7 +119,7 @@ class Bot {
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
   last(type, pred = () => true) { for (let i = this.all.length - 1; i >= 0; i--) if (this.all[i].type === type && pred(this.all[i])) return this.all[i]; return null; }
   // v8 입장: team 0 L / 1 R, mode 0 혼자 / 1 생성 / 2 참가, code 6자, token 16자
-  enterPacket(name, team = 0, mode = 0, code = '', token = '', version = 11) {
+  enterPacket(name, team = 0, mode = 0, code = '', token = '', version = 12) {
     return new W(T.CS_ENTER_GAME).u32(version).name(name).u8(team).u8(mode).ascii(code, 6).ascii(token, 16);
   }
   async enter(name, team = 0, mode = 0, code = '', token = '') {
@@ -133,7 +134,7 @@ class Bot {
   }
   now() { return Date.now() - this.t0; }
   serverNow() { return Math.floor(this.now() + this.offset); }
-  move(x, z, vx, vz) { this.x = x; this.z = z; this.send(new W(T.CS_MOVE).f(x).f(z).f(vx).f(vz).f(0).u16(++this.moveSeq)); }
+  move(x, z, vx, vz) { this.x = x; this.z = z; this.send(new W(T.CS_MOVE).f(x).f(z).f(vx).f(vz).f(0).u16(++this.moveSeq).u32(0)); }
   async walkTo(tx, tz, stopDist = 0.3) {
     for (let i = 0; i < 2000; i++) {
       const dx = tx - this.x, dz = tz - this.z, d = Math.hypot(dx, dz);
@@ -147,8 +148,8 @@ class Bot {
   }
   capture(regionNo, begin = 1) { this.send(new W(T.CS_CAPTURE).u8(begin).u8(regionNo)); }
   // v9 로비 (입장 전)
-  lobbyCreate(name, version = 11) { this.send(new W(T.CS_LOBBY_CREATE).u32(version).name(name)); }
-  lobbyJoin(name, code, version = 11) { this.send(new W(T.CS_LOBBY_JOIN).u32(version).name(name).ascii(code, 6)); }
+  lobbyCreate(name, version = 12) { this.send(new W(T.CS_LOBBY_CREATE).u32(version).name(name)); }
+  lobbyJoin(name, code, version = 12) { this.send(new W(T.CS_LOBBY_JOIN).u32(version).name(name).ascii(code, 6)); }
   // 입장 시퀀스 뒤 위치·id 채우기 (로비 시작으로 들어간 경우)
   async adopt(me) {
     this.me = me; this.x = me.x; this.z = me.z; this.id = me.id; this.team = me.team;

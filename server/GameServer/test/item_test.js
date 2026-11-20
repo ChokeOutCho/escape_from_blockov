@@ -89,7 +89,7 @@ class Bot {
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
   async enter(name, team = nextTeam()) {
     this.team = team;
-    this.send(new W(T.CS_ENTER_GAME).u32(11).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0));
+    this.send(new W(T.CS_ENTER_GAME).u32(12).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0));
     this.me = await this.wait(T.SC_ENTER_GAME);
     this.x = this.me.x; this.z = this.me.z; this.id = this.me.id;
     const sent = this.now(); this.send(new W(T.CS_PING).u32(sent));
@@ -99,7 +99,7 @@ class Bot {
   }
   now() { return Date.now() - this.t0; }
   serverNow() { return Math.floor(this.now() + this.offset); }
-  move(x, z, vx, vz) { this.x = x; this.z = z; this.send(new W(T.CS_MOVE).f(x).f(z).f(vx).f(vz).f(0).u16(++this.moveSeq)); }
+  move(x, z, vx, vz) { this.x = x; this.z = z; this.send(new W(T.CS_MOVE).f(x).f(z).f(vx).f(vz).f(0).u16(++this.moveSeq).u32(0)); }
   // 목표까지 100ms마다 1.3m (13 m/s, 달리기 이내), 도착 후 정지 패킷
   async walkTo(tx, tz, stopDist = 1.0) {
     for (let i = 0; i < 400; i++) {
@@ -184,7 +184,7 @@ class Bot {
   await sleep(200);
   a.drop(T.SC_CORRECT);
   const r0x = a.x, r0z = a.z;
-  a.send(new W(T.CS_ROLL).f(a.x).f(a.z).f(0).f(1));
+  a.send(new W(T.CS_ROLL).f(a.x).f(a.z).f(0).f(1).u32(0));
   const roll = await b.wait(T.SC_ROLL, m => m.id === a.id, 800);
   check(roll && Math.abs(roll.sx - r0x) < 0.01 && Math.abs(roll.ez - (r0z + 9)) < 0.3 && Math.abs(roll.ex - r0x) < 0.01,
     `SC_ROLL 3x3 방송: (${roll && roll.sx.toFixed(1)},${roll && roll.sz.toFixed(1)}) → (${roll && roll.ex.toFixed(1)},${roll && roll.ez.toFixed(1)}) 약 9m`);
@@ -192,18 +192,18 @@ class Bot {
   a.x = r0x; a.z = r0z + 9;
   // v9 스태미나 (19.17-3): 쿨타임 없음, 1회 30. 100 → 70 → 40 → 10 이면 다음 구르기는 거부
   await sleep(50);
-  a.send(new W(T.CS_ROLL).f(a.x).f(a.z).f(1).f(0));
+  a.send(new W(T.CS_ROLL).f(a.x).f(a.z).f(1).f(0).u32(0));
   const rr2 = await b.wait(T.SC_ROLL, m => m.id === a.id, 800);
   check(rr2 !== null, '쿨타임 없이 바로 다시 구르기 (스태미나 70)');
   a.x = rr2 ? rr2.ex : a.x; a.z = rr2 ? rr2.ez : a.z;
   await sleep(300);
-  a.send(new W(T.CS_ROLL).f(a.x).f(a.z).f(-1).f(0));
+  a.send(new W(T.CS_ROLL).f(a.x).f(a.z).f(-1).f(0).u32(0));
   const rr3 = await b.wait(T.SC_ROLL, m => m.id === a.id, 800);
   check(rr3 !== null, '세 번째 구르기 (스태미나 40)');
   a.x = rr3 ? rr3.ex : a.x; a.z = rr3 ? rr3.ez : a.z;
   await sleep(300);
   const ex = a.x, ez = a.z;
-  a.send(new W(T.CS_ROLL).f(a.x).f(a.z).f(1).f(0));
+  a.send(new W(T.CS_ROLL).f(a.x).f(a.z).f(1).f(0).u32(0));
   const cd = await a.wait(T.SC_CORRECT, () => true, 800);
   check(cd && Math.abs(cd.x - ex) < 0.3 && Math.abs(cd.z - ez) < 0.3, '스태미나 10 → 구르기 거부 + 서버 위치로 보정');
   check((await b.wait(T.SC_ROLL, () => true, 300)) === null, '거부된 구르기는 방송 없음');
@@ -211,7 +211,7 @@ class Bot {
   check((await a.wait(T.SC_CORRECT, () => true, 400)) === null, '구르기 도착점에서 이동 → 보정 없음');
   await sleep(3000);
   const r1x = a.x, r1z = a.z;
-  a.send(new W(T.CS_ROLL).f(a.x).f(a.z).f(0).f(-1));
+  a.send(new W(T.CS_ROLL).f(a.x).f(a.z).f(0).f(-1).u32(0));
   const roll2 = await b.wait(T.SC_ROLL, m => m.id === a.id, 800);
   check(roll2 !== null, '스태미나 회복(0.8초 뒤 초당 25) 후 다시 구르기 가능');
   await sleep(350);

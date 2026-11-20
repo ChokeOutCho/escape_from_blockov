@@ -11,7 +11,7 @@ namespace Blockov.Net
         public const int HeaderSize = 5;
         public const int MaxPayload = 512;    // 서버 PAYLOAD_LEN_DEFAULT
 
-        public const uint ProtocolVersion = 11;  // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·빈사·로비 (game-spec 19장)
+        public const uint ProtocolVersion = 12;  // v12: 이동·구르기에 보낸 클라의 서버 시각 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·빈사·로비 (game-spec 19장)
         public const int NameLength = 12;     // WCHAR Name[12]
         public const int MaxHitItems = 29;    // CS_HIT_REPORT (3 + 17n <= 512)
         public const uint HitTargetCover = 0x80000000u;   // CS_HIT_REPORT TargetID = 0x80000000 | CoverId
@@ -31,12 +31,12 @@ namespace Blockov.Net
     {
         // C -> S
         CS_ENTER_GAME = 3000,
-        CS_MOVE = 3001,
+        CS_MOVE = 3001,             // float PosX, PosZ, VelX, VelZ, Aim, UINT16 Seq, UINT32 SendTimeMs (v12)
         CS_FIRE = 3002,
         CS_HIT_REPORT = 3003,
         CS_PING = 3004,
         CS_HEARTBEAT = 3005,
-        CS_ROLL = 3006,             // float StartX, StartZ, DirX, DirZ
+        CS_ROLL = 3006,             // float StartX, StartZ, DirX, DirZ, UINT32 SendTimeMs (v12)
         CS_SWITCH_WEAPON = 3007,    // BYTE Slot (1 특수 무기, 2 기본 무기)
         CS_USE_BANDAGE = 3008,
         CS_OPEN_CONTAINER = 3009,   // UINT32 ContainerId
@@ -69,7 +69,7 @@ namespace Blockov.Net
         SC_WEAPON_DEFS = 3101,
         SC_CREATE_CHARACTERS = 3102,
         SC_DELETE_CHARACTERS = 3103,
-        SC_MOVE = 3104,
+        SC_MOVE = 3104,             // UINT32 PlayerId, float X, Z, VX, VZ, Aim, UINT32 TimeMs (v12: 보낸 클라 시각, 서버 검증)
         SC_POSITION_CORRECT = 3105,
         SC_FIRE = 3106,
         SC_DAMAGE = 3107,
@@ -81,7 +81,7 @@ namespace Blockov.Net
         SC_PONG = 3113,
         SC_PLAYER_COUNT = 3114,     // UINT32 TotalPlayers (서버 전체 접속 인원, 접속·해제 시 방송)
         SC_INVENTORY = 3115,        // BYTE Equipped, BYTE SpecialWeaponId, WORD Durability, BYTE Bandages
-        SC_ROLL = 3116,             // UINT32 PlayerId, float StartX, StartZ, EndX, EndZ
+        SC_ROLL = 3116,             // UINT32 PlayerId, float StartX, StartZ, EndX, EndZ, UINT32 StartTimeMs (v12)
         SC_HP = 3117,               // UINT32 PlayerId, WORD Hp
         SC_CONTAINER_CREATE = 3118, // BYTE Count, {UINT32 Id, BYTE Type, float X, Z}[n]
         SC_CONTAINER_DELETE = 3119, // BYTE Count, UINT32 Id[n]
