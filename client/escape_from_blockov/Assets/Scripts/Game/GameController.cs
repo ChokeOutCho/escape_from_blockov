@@ -102,7 +102,8 @@ namespace Blockov.Game
             if (Party == null) Party = gameObject.AddComponent<PartyManager>();
             if (GetComponent<TouchControls>() == null) gameObject.AddComponent<TouchControls>();     // v9 모바일 (19.10)
             // v10 (game-spec 20장): 시야(안개), 본진 무기 진열대
-            if (GetComponent<FogOfWar>() == null) gameObject.AddComponent<FogOfWar>();
+            // 시야(안개) 끔 (2026-11-23): FogOfWar를 붙이지 않는다 → 모든 캐릭터·탄이 보인다. 되살리려면 이 줄 주석을 푼다
+            // if (GetComponent<FogOfWar>() == null) gameObject.AddComponent<FogOfWar>();
             if (GetComponent<WeaponRackManager>() == null) gameObject.AddComponent<WeaponRackManager>();
             GameSession.RefillAmmo();
             GameSession.MilitiaStart = -100f;
@@ -134,7 +135,6 @@ namespace Blockov.Game
             if (kb != null && kb.mKey.wasPressedThisFrame) ShowMinimap = !ShowMinimap;
             // v10.2: 디버그 키는 Alt (20.15)
             bool alt = kb != null && (kb.leftAltKey.isPressed || kb.rightAltKey.isPressed);
-            if (alt && kb.oKey.wasPressedThisFrame) FogOfWar.Enabled = !FogOfWar.Enabled;      // 숨은 기능: 안개 끄기/켜기
             if (alt && kb.pKey.wasPressedThisFrame && Rig != null) Rig.ResetView();            // 카메라 기본값
             if (kb != null && kb.escapeKey.wasPressedThisFrame) ShowMinimap = false;   // Esc로 맵 닫기 (21.3)
 #endif
