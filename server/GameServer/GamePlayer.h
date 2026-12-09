@@ -114,12 +114,14 @@ enum ViolationKind : uint8_t
 	VIOL_NONE = 0,
 	// 이동 위반 (5초 10회)
 	VIOL_MOVE_VALUE, VIOL_MOVE_SPEED, VIOL_MOVE_BLOCKED, VIOL_MOVE_BUDGET, VIOL_ROLL_STAMINA,
+	VIOL_JUMP_COOLDOWN, VIOL_JUMP_AIR, VIOL_JUMP_VALUE,     // v13 (game-spec 24장)
 	// 부정 행위 (10초 20회)
 	VIOL_FIRE_WEAPON, VIOL_FIRE_SEQ, VIOL_FIRE_VALUE, VIOL_FIRE_DIR, VIOL_FIRE_ORIGIN, VIOL_FIRE_FUTURE, VIOL_FIRE_RATE,
 	VIOL_HIT_FAKE_SHOT, VIOL_HIT_WEAPON, VIOL_HIT_PELLET, VIOL_HIT_PIERCE, VIOL_HIT_DUP, VIOL_HIT_SELF,
 	VIOL_HIT_VALUE, VIOL_HIT_RANGE, VIOL_HIT_ANGLE, VIOL_HIT_POSITION, VIOL_HIT_WALL,
 	VIOL_ROLL_DIR, VIOL_SLOT, VIOL_ITEM,
 	VIOL_CAPTURE_VALUE, VIOL_PARTY_VALUE,
+	VIOL_LOB_VALUE, VIOL_LOB_RANGE,     // v13 곡사·투척 (25장, 부정 카운터)
 	VIOL_KIND_COUNT
 };
 
@@ -128,11 +130,13 @@ inline const char* ViolationName(uint8_t k)
 	static const char* names[VIOL_KIND_COUNT] = {
 		"-",
 		"move:value", "move:speed", "move:blocked", "move:budget", "roll:cooldown",
+		"jump:cooldown", "jump:airborne", "jump:value",
 		"fire:weapon", "fire:seq", "fire:value", "fire:dir", "fire:origin>3m", "fire:viewtime-future", "fire:rate",
 		"hit:no-shot(future-seq)", "hit:weapon", "hit:pellet", "hit:pierce", "hit:dup-target", "hit:self",
 		"hit:value", "hit:range", "hit:angle", "hit:position", "hit:wall",
 		"roll:dir", "switch:slot", "take:item",
 		"capture:value", "party:value",
+		"lob:value", "lob:range",
 	};
 	return k < VIOL_KIND_COUNT ? names[k] : "?";
 }
@@ -154,6 +158,12 @@ public:
 
 	PlayerState state = PlayerState::Alive;
 	float x = 0, z = 0, vx = 0, vz = 0, aim = 0;
+	// v13 높이 (game-spec 24장): 발 높이·수직 속도·공중 여부. 서버가 이동 경로·점프로 계산한다
+	float y = 0, vy = 0;
+	bool air = false;
+	uint32_t vClock = 0;                // 수직 상태를 마지막으로 진행한 시각 (클라 송신 시각 축)
+	uint32_t lastJumpAt = 0;            // 마지막 점프 시작 (클라 송신 시각 축)
+	int32_t lastLagMs = 0;              // 마지막 이동의 (수신 - 송신) 지연, 정지 중 수직 진행용
 	uint16_t hp = 0, maxHp = 0;
 	uint8_t weaponId = 0;
 
@@ -192,6 +202,8 @@ public:
 	uint8_t specialWeaponId = 0;        // 0 = 없음
 	uint16_t specialDurability = 0;     // v10: 쓰지 않음
 	uint8_t bandages = 0;
+	uint8_t grenades = 0;               // v13 수류탄 (25장)
+	uint32_t lastThrowAt = 0;
 
 	// v10 탄창 (game-spec 20.2): [0] 특수 무기, [1] 권총. 서버 권위 + 클라 예측
 	uint16_t ammo[2] = { 0, 0 };

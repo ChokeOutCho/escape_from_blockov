@@ -9,7 +9,9 @@ namespace Blockov.Game
     /// <summary>
     /// 로컬 플레이어 조작 (game-spec 4, 12.2, 6): 클라 권위 이동(예측) + 서버 검증.
     ///  - WASD 8방향(정규화), Shift 누르는 동안 달리기(속도 x SprintMultiplier), 마우스 조준(지면 y=0), 좌클릭 사격(누르고 있으면 연사)
-    ///  - 1/2 무기 전환(1 특수 무기, 2 권총), 3 붕대(2초), Space 구르기(이동 방향, 이동속도 x3, 0.25초)
+    ///  - 1/2 무기 전환(1 특수 무기, 2 권총), 3 붕대(2초), Shift 구르기(이동 방향, 6m, 0.25초)
+    ///  - v13 (game-spec 24장): Space 점프(최고 1.5m, 체공 0.63초) → 1.2m 이하 낮은 구조물 위에 올라서기. 높이는 ObstacleMap.StepMove와 같은 공식
+    ///    (서버도 같은 공식으로 y를 계산해 검증). E 숄더뷰 ↔ 쿼터뷰 (CameraRig), 숄더뷰는 카메라 기준 이동·화면 가운데 조준·우클릭 정조준
     ///  - v9 스태미나 (19.8): 달리기 초당 20, 구르기 30, 0.8초 쉬면 초당 25 회복, 0이 되면 20까지 달리기 불가. 서버와 같은 규칙
     ///  - v9 빈사 (19.15): 2m/s로 기어가기만 (사격·구르기·붕대·무기 전환·상자 없음)
     ///  - v9 모바일 (19.10): TouchControls가 켜져 있으면 왼쪽 스틱 이동, 오른쪽 스틱 조준·사격
@@ -41,6 +43,18 @@ namespace Blockov.Game
 
         // 구르기
         float _rollStart = -10f;
+        // v13 높이·점프 (game-spec 24장)
+        ObstacleMap.VState _vs;
+        // v13 곡사·투척·넉백 (game-spec 25장)
+        float _lobHoldStart = -1f;      // 유탄발사기 왼쪽 버튼을 누른 시각 (-1 = 안 누름)
+        bool _grenadeMode;              // 5: 수류탄을 든 상태 (좌클릭으로 던짐)
+        float _lastThrowTime = -10f;
+        bool _fireHeldPrev;
+        LobPreview _preview;
+        float _kbStart = -10f, _kbDur;
+        Vector2 _kbFrom, _kbTo;
+        float _lastJumpTime = -10f;
+        float _landTime = -10f;
         // 스태미나
         float _stamina = GameSession.StaminaMax;
         bool _exhausted;
@@ -65,7 +79,15 @@ namespace Blockov.Game
         /// <summary>v9 스태미나 0~100 / 바닥나서 회복 대기 중</summary>
         public float Stamina => _stamina;
         public bool Exhausted => _exhausted;
-        public bool CanRoll => _stamina >= GameSession.StaminaRoll && !IsDowned;
+        public bool CanRoll => _stamina >= GameSession.StaminaRoll && !IsDowned && !_vs.Air && !IsKnockedBack;
+        /// <summary>v13 폭발에 밀려나는 중 (25.4)</summary>
+        public bool IsKnockedBack => Time.time - _kbStart < _kbDur;
+        /// <summary>v13 수류탄을 든 상태 (5)</summary>
+        public bool GrenadeMode => _grenadeMode;
+        /// <summary>v13: 발 높이 / 공중인가 / 점프할 수 있나</summary>
+        public float FootY => _vs.Y;
+        public bool IsAirborne => _vs.Air;
+        public bool CanJump => !_vs.Air && !IsDowned && !IsRolling && !IsKnockedBack && Time.time - _lastJumpTime >= GameSession.JumpCooldown;
         /// <summary>v9 빈사 중 (GameController가 SC_PLAYER_DOWN·SC_REVIVE로 바꾼다)</summary>
         public bool IsDowned { get; set; }
         /// <summary>붕대 사용 진행률 (사용 중이 아니면 -1)</summary>
@@ -76,6 +98,7 @@ namespace Blockov.Game
         void Awake()
         {
             _view = GetComponent<CharacterView>();
+            _preview = LobPreview.Create();
             _mpb = new MaterialPropertyBlock();
             _aimNear = MakeLine("AimLine", new Color(1f, 0.95f, 0.55f));
             _aimFar = MakeLine("AimLineOut", new Color(0.35f, 0.35f, 0.35f));
@@ -97,6 +120,7 @@ namespace Blockov.Game
 
         void OnDestroy()
         {
+            if (_preview != null) Destroy(_preview.gameObject);
             if (_aimNear != null) Destroy(_aimNear.gameObject);
             if (_aimFar != null) Destroy(_aimFar.gameObject);
         }
@@ -105,7 +129,10 @@ namespace Blockov.Game
         {
             _pos = new Vector2(x, z);
             _rollStart = -10f;      // 보정은 구르기를 끊는다
-            _view.SetPosition(x, z);
+            _kbDur = 0f;            // v13: 넉백도
+            // v13: 보정·부활 위치의 발밑 높이에 선다 (서버도 그 위치의 높이를 쓴다)
+            _vs = new ObstacleMap.VState { Y = ObstacleMap.FootFloor(x, z, GameSession.CharacterRadius - 0.1f), Vy = 0f, Air = false };
+            _view.SetPosition(x, z, _vs.Y);
             _forceSend = true;
         }
 
@@ -160,10 +187,11 @@ namespace Blockov.Game
 
             // 입력
             Vector2 input = Vector2.zero;
-            bool fireHeld = false, sprint = false, rollPressed = false, reloadPressed = false;
+            bool fireHeld = false, sprint = false, rollPressed = false, reloadPressed = false, jumpPressed = false, adsHeld = false;
             int slotPressed = 0;
             Vector2 mouseScreen = Vector2.zero;
             bool touch = TouchControls.Active;
+            bool shoulder = CameraRig.Shoulder && Rig != null && !touch;      // v13 숄더뷰 (24.1)
 #if ENABLE_INPUT_SYSTEM
             var kb = Keyboard.current;
             var mouse = touch ? null : Mouse.current;     // 모바일: 터치가 마우스로도 들어오므로 마우스는 무시
@@ -174,11 +202,13 @@ namespace Blockov.Game
                 if (kb.dKey.isPressed) input.x += 1;
                 if (kb.aKey.isPressed) input.x -= 1;
                 sprint = false;     // v10: 달리기 없음 (20.1)
-                rollPressed = kb.spaceKey.wasPressedThisFrame;
+                rollPressed = kb.leftShiftKey.wasPressedThisFrame || kb.rightShiftKey.wasPressedThisFrame;   // v13: Shift 구르기
+                jumpPressed = kb.spaceKey.wasPressedThisFrame;                                                // v13: Space 점프
                 reloadPressed = kb.rKey.wasPressedThisFrame;
                 if (kb.digit1Key.wasPressedThisFrame || kb.numpad1Key.wasPressedThisFrame) slotPressed = 1;
                 else if (kb.digit2Key.wasPressedThisFrame || kb.numpad2Key.wasPressedThisFrame) slotPressed = 2;
                 else if (kb.digit3Key.wasPressedThisFrame || kb.numpad3Key.wasPressedThisFrame) slotPressed = 3;
+                else if (kb.digit5Key.wasPressedThisFrame || kb.numpad5Key.wasPressedThisFrame) slotPressed = 5;     // v13 수류탄
             }
             if (mouse != null)
             {
@@ -196,19 +226,50 @@ namespace Blockov.Game
                 input = tc.Move;
                 sprint = false;     // v10: 달리기 없음
                 rollPressed = tc.ConsumeRoll();
+                jumpPressed = tc.ConsumeJump();
                 slotPressed = tc.ConsumeSlot();
                 touchAim = tc.Aim;
                 fireHeld = tc.Fire && !(GameController.Instance != null && GameController.Instance.ShowMinimap);
             }
-            if (IsDowned) { sprint = false; rollPressed = false; slotPressed = 0; fireHeld = false; reloadPressed = false; }
+            if (IsDowned) { sprint = false; rollPressed = false; slotPressed = 0; fireHeld = false; reloadPressed = false; jumpPressed = false; adsHeld = false; }
+            // 저격총 조준경 (케로로팡팡): 저격총을 들고 E(숄더뷰 상태) → 1인칭 조준경, 매우 느리게 이동. 조준경 없이 쏘면 크게 빗나간다 (CameraRig.Scope)
+            bool scopeHeld = CameraRig.Scope;
+            // 숄더뷰에서 마우스 잠금이 풀린 동안의 클릭은 다시 잠그는 데만 쓴다 (사격 안 함)
+            if (shoulder && !CameraRig.PointerLocked) fireHeld = false;
+            // v13: 이동 입력은 지금 시점의 방향 기준 (W = 카메라 앞). 쿼터뷰를 오른쪽 버튼으로 돌리면 그 방향 (24.1)
+            if (input.sqrMagnitude > 0f && Mathf.Abs(Mathf.DeltaAngle(CameraRig.MoveYaw, 0f)) > 0.01f)
+            {
+                float yr = CameraRig.MoveYaw * Mathf.Deg2Rad;
+                var fwd = new Vector2(Mathf.Sin(yr), Mathf.Cos(yr));
+                var right = new Vector2(Mathf.Cos(yr), -Mathf.Sin(yr));
+                input = right * input.x + fwd * input.y;
+            }
+            CameraRig.Ads = adsHeld;
+            CameraRig.AdsSniper = adsHeld && GameSession.MyWeapon != null && GameSession.MyWeapon.Range >= 35f;
             UpdateReload(reloadPressed);
             HasMoveInput = input.sqrMagnitude > 0.0025f;
 
             // 조준 (구르는 중에도 갱신)
             Vector2 aimDir = new Vector2(Mathf.Cos(_aim * Mathf.Deg2Rad), Mathf.Sin(_aim * Mathf.Deg2Rad));
             Vector3 ground = default;
-            bool hasGround = !touch && Rig != null && Rig.MouseGround(mouseScreen, out ground);
-            if (touch)
+            Vector3 aimPoint = default;     // v13: 수류탄 투척 지점 (쿼터뷰 = 커서 지면, 숄더뷰 = 가운데 레이가 닿은 곳)
+            bool hasAimPoint = false;
+            bool hasGround = !touch && !shoulder && Rig != null && Rig.MouseGround(mouseScreen, out ground);
+            if (shoulder)
+            {
+                // 숄더뷰·조준경 (24.1): 조준점은 화면 가운데 고정. 가운데 레이가 처음 닿는 곳을 향해 수평 방향으로 쏜다
+                Rig.ShoulderAimPoint(new Vector2(Screen.width * 0.5f, Screen.height * 0.5f), out var ap);
+                aimPoint = ap; hasAimPoint = true;
+                var d = new Vector2(ap.x - _pos.x, ap.z - _pos.y);
+                if (d.sqrMagnitude < 2.25f)
+                {
+                    float yr = CameraRig.Yaw * Mathf.Deg2Rad;
+                    d = new Vector2(Mathf.Sin(yr), Mathf.Cos(yr));
+                }
+                aimDir = d.normalized;
+                _aim = Mathf.Repeat(Mathf.Atan2(aimDir.y, aimDir.x) * Mathf.Rad2Deg, 360f);
+            }
+            else if (touch)
             {
                 // 오른쪽 스틱 방향, 놓으면 이동 방향을 본다
                 var d = touchAim.sqrMagnitude > 0.01f ? touchAim : (HasMoveInput ? input : Vector2.zero);
@@ -228,19 +289,37 @@ namespace Blockov.Game
                 }
             }
 
-            if (slotPressed == 1 || slotPressed == 2) SwitchWeapon((byte)slotPressed);
-            else if (slotPressed == 3) UseBandage();
+            if (hasGround) { aimPoint = ground; hasAimPoint = true; }
+            if (slotPressed == 1 || slotPressed == 2) { _grenadeMode = false; SwitchWeapon((byte)slotPressed); }
+            else if (slotPressed == 3) { _grenadeMode = false; UseBandage(); }
+            else if (slotPressed == 5) ToggleGrenade();
             // 구르기 방향 = 키보드 이동 방향, 입력이 없으면 마지막 이동 방향(한 번도 안 움직였으면 조준 방향) (21.5)
             if (HasMoveInput) _lastMoveDir = input.normalized;
             if (rollPressed && !IsRolling && CanRoll)
                 StartRoll(HasMoveInput ? input.normalized : (_lastMoveDir.sqrMagnitude > 0.5f ? _lastMoveDir : aimDir));
+            if (jumpPressed && CanJump) StartJump();
 
-            if (IsRolling)
+            if (_kbDur > 0f && Time.time - _kbStart < _kbDur + 0.2f)
+            {
+                // v13 넉백 (25.4): 서버가 정한 도착점까지 미끄러진다. 입력 무시, 중력은 그대로
+                float k = Mathf.Clamp01((Time.time - _kbStart) / _kbDur);
+                _pos = Vector2.Lerp(_kbFrom, _kbTo, k);
+                _vel = Vector2.zero;
+                ObstacleMap.Fall(ref _vs, dt);
+                ObstacleMap.Settle(ref _vs, ObstacleMap.FootFloor(_pos.x, _pos.y, GameSession.CharacterRadius - 0.1f));
+                if (k >= 1f) { _kbDur = 0f; _forceSend = true; }
+            }
+            else if (IsRolling)
             {
                 float k = Mathf.Clamp01((Time.time - _rollStart) / GameSession.RollSeconds);
                 _pos = Vector2.Lerp(_rollFrom, _rollTo, k);
                 _vel = Vector2.zero;
-                if (k >= 1f) { _rollStart = -10f; _forceSend = true; }
+                if (k >= 1f)
+                {
+                    _rollStart = -10f; _forceSend = true;
+                    // v13: 구르기 끝 - 발밑이 낮으면 떨어지기 시작 (서버와 같음)
+                    ObstacleMap.Settle(ref _vs, ObstacleMap.FootFloor(_pos.x, _pos.y, GameSession.CharacterRadius - 0.1f));
+                }
             }
             else
             {
@@ -251,18 +330,19 @@ namespace Blockov.Game
                 float wmul = (mw != null ? mw.MoveMult : 1f) * GameSession.MilitiaMultNow();
                 float speed = IsDowned ? GameSession.DownedSpeed
                             : GameSession.MoveSpeed * wmul * (_usingBandage ? GameSession.BandageMoveMult : (IsSprinting ? GameSession.SprintMultiplier : 1f));
+                if (scopeHeld) speed *= ScopeMoveMult;
                 float mag = Mathf.Clamp01(input.magnitude);
                 if (!touch && HasMoveInput) mag = 1f;
                 _vel = HasMoveInput ? input.normalized * speed * (IsSprinting ? 1f : Mathf.Max(mag, 0.35f)) : Vector2.zero;
-                MoveWithCollision(_vel * dt);
+                MoveWithCollision(_vel * dt, dt);
             }
             UpdateStamina(dt);
-            _view.SetPosition(_pos.x, _pos.y);
+            _view.SetPosition(_pos.x, _pos.y, _vs.Y);
             _view.SetAim(_aim);
 
             if (_usingBandage && Time.time - _bandageStart > GameSession.BandageSeconds + 1.5f) _usingBandage = false;   // 서버 응답 없음 (가득 참 등)
 
-            if (!IsRolling) SendMoveIfNeeded();
+            if (!IsRolling && !IsKnockedBack) SendMoveIfNeeded();
 
             // v10 기관총 예열 (20.2): 누르고 있는 동안 회전, 1초 뒤부터 연사. 손을 떼거나 재장전·구르기·빈사면 멈춤
             var fw = GameSession.MyWeapon;
@@ -270,8 +350,52 @@ namespace Blockov.Game
             if (wantSpin && !_spinning) StartSpin();
             else if (!wantSpin && _spinning) StopSpin();
             bool spinReady = fw == null || fw.SpinUpMs == 0 || (_spinning && Time.time - _spinStart >= fw.SpinUpMs / 1000f);
-            if (fireHeld && !IsRolling && !IsDowned && Time.time >= _nextFireTime && spinReady && !GameSession.Reloading && CurrentAmmo() > 0) Fire(aimDir);
-            else if (fireHeld && !GameSession.Reloading && CurrentAmmo() == 0 && fw != null && fw.MagazineSize > 0) StartReload();
+            bool firePressed = fireHeld && !_fireHeldPrev;
+            _fireHeldPrev = fireHeld;
+            bool actBlocked = IsRolling || IsKnockedBack || IsDowned || !InputEnabled;
+            if (_grenadeMode)
+            {
+                // v13 수류탄 (25.2): 커서(숄더뷰는 가운데) 지점으로 투척. 예고선 표시
+                var gw = GameSession.ThrowWeapon;
+                if (gw == null || GameSession.Grenades == 0 || IsDowned) { _grenadeMode = false; _preview.Hide(); }
+                else
+                {
+                    Vector2 tgt = hasAimPoint ? new Vector2(aimPoint.x, aimPoint.z) : _pos + aimDir * gw.Range;
+                    tgt = ClampRange(tgt, gw.Range);
+                    ShowLobPreview(tgt, gw.BlastRadius);
+                    if (firePressed && !actBlocked && Time.time - _lastThrowTime >= GameSession.ThrowCooldown) ThrowGrenade(gw, tgt);
+                }
+            }
+            else if (fw != null && fw.Kind == 1)
+            {
+                // v13 유탄발사기 (25.2, 케로로팡팡 바주카): 짧게 = 직사, 길게 = 착탄 거리가 4m ↔ 최대 거리를 오가다 손을 떼면 곡사
+                bool canShoot = !actBlocked && Time.time >= _nextFireTime && !GameSession.Reloading && CurrentAmmo() > 0;
+                if (firePressed && canShoot) _lobHoldStart = Time.time;
+                if (_lobHoldStart >= 0f)
+                {
+                    float held = Time.time - _lobHoldStart;
+                    if (actBlocked || GameSession.Reloading || CurrentAmmo() == 0) { _lobHoldStart = -1f; _preview.Hide(); }
+                    else if (fireHeld)
+                    {
+                        if (held >= GameSession.LobHoldSeconds) ShowLobPreview(_pos + aimDir * LobDistance(held, fw.Range), fw.BlastRadius);
+                    }
+                    else
+                    {
+                        if (held < GameSession.LobHoldSeconds) Fire(aimDir);
+                        else LaunchLob(fw, _pos + aimDir * LobDistance(held, fw.Range));
+                        _lobHoldStart = -1f;
+                        _preview.Hide();
+                    }
+                }
+                if (fireHeld && _lobHoldStart < 0f && !GameSession.Reloading && CurrentAmmo() == 0 && fw.MagazineSize > 0) StartReload();
+            }
+            else
+            {
+                if (_lobHoldStart >= 0f) { _lobHoldStart = -1f; _preview.Hide(); }
+                if (fireHeld && !IsRolling && !IsKnockedBack && !IsDowned && Time.time >= _nextFireTime && spinReady && !GameSession.Reloading && CurrentAmmo() > 0) Fire(aimDir);
+                else if (fireHeld && !GameSession.Reloading && CurrentAmmo() == 0 && fw != null && fw.MagazineSize > 0) StartReload();
+            }
+            if (!_grenadeMode && _lobHoldStart < 0f) _preview.Hide();
 
             UpdateAimLine(hasGround, ground, aimDir);
         }
@@ -295,6 +419,94 @@ namespace Blockov.Game
             if (_exhausted && _stamina >= GameSession.StaminaResume) _exhausted = false;
         }
 
+        ////////////////////////////////////////////////////////////////
+        // v13 곡사 · 투척 · 넉백 (game-spec 25장)
+        ////////////////////////////////////////////////////////////////
+        /// <summary>곡사 거리: 누른 지 LobHoldSeconds 뒤부터 4m에서 시작해 최대 거리까지 LobCycleSeconds 주기로 오간다</summary>
+        static float LobDistance(float held, float range)
+        {
+            float t = Mathf.Max(0f, held - GameSession.LobHoldSeconds);
+            float k = 0.5f - 0.5f * Mathf.Cos(2f * Mathf.PI * t / GameSession.LobCycleSeconds);
+            return Mathf.Lerp(GameSession.LobMinDist, Mathf.Max(GameSession.LobMinDist, range), k);
+        }
+
+        Vector2 ClampRange(Vector2 tgt, float range)
+        {
+            var d = tgt - _pos;
+            return d.magnitude > range ? _pos + d.normalized * range : tgt;
+        }
+
+        Vector3 LobFrom() => new Vector3(_pos.x, _vs.Y + 1.3f, _pos.y);
+        static Vector3 LobTo(Vector2 land) => new Vector3(land.x, ObstacleMap.FloorAt(Mathf.FloorToInt(land.x), Mathf.FloorToInt(land.y)) + 0.15f, land.y);
+
+        void ShowLobPreview(Vector2 tgt, float radius)
+        {
+            var land = ObstacleMap.LobLanding(_pos, tgt);
+            _preview.Show(LobFrom(), LobTo(land), radius);
+        }
+
+        void ToggleGrenade()
+        {
+            if (_grenadeMode) { _grenadeMode = false; return; }
+            if (GameSession.ThrowWeapon == null || GameSession.Grenades == 0 || IsDowned) return;
+            _grenadeMode = true;
+            _lobHoldStart = -1f;
+            StopSpin();
+        }
+
+        /// <summary>곡사·투척 보내기: 착탄 지점은 서버가 같은 규칙(LobLanding)으로 다시 계산한다. 내 화면은 바로 날린다 (SC_LOB은 나에게 오지 않는다)</summary>
+        void SendLob(WeaponDef w, Vector2 tgt, float fuseSec)
+        {
+            var land = ObstacleMap.LobLanding(_pos, tgt);
+            float flight = GameSession.LobFlightMs(Vector2.Distance(_pos, land), w.Range) / 1000f;
+            _shotSeq++;
+            NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_LOB)
+                .WriteUInt32(_shotSeq).WriteByte(w.Id)
+                .WriteFloat(_pos.x).WriteFloat(_pos.y)
+                .WriteFloat(tgt.x).WriteFloat(tgt.y)
+                .WriteUInt32(SendTimeMs()));
+            Explosives.SpawnLob(LobFrom(), LobTo(land), flight, fuseSec, w.Kind == 2);
+            CancelBandage();
+            LastFireTime = Time.time;
+            GameSession.MilitiaStart = -100f; GameSession.MilitiaStartMs = -1; _view.MilitiaStart = -100f;
+        }
+
+        void LaunchLob(WeaponDef w, Vector2 tgt)
+        {
+            if (w.MagazineSize > 0 && GameSession.Ammo[GameSession.AmmoSlot] > 0) GameSession.Ammo[GameSession.AmmoSlot]--;
+            _nextFireTime = Time.time + w.FireIntervalMs / 1000f;
+            _view.MuzzleFlash();
+            SendLob(w, tgt, 0f);
+            SoundManager.Play(SoundManager.Shotgun, 0.8f);
+            if (w.MagazineSize > 0 && GameSession.Ammo[GameSession.AmmoSlot] == 0) StartReload();
+        }
+
+        void ThrowGrenade(WeaponDef gw, Vector2 tgt)
+        {
+            _lastThrowTime = Time.time;
+            if (GameSession.Grenades > 0) GameSession.Grenades--;
+            SendLob(gw, tgt, GameSession.GrenadeFuseSeconds);
+            SoundManager.Play(SoundManager.Step, 0.8f);
+            _grenadeMode = false;
+            _preview.Hide();
+        }
+
+        /// <summary>SC_KNOCKBACK(본인): 서버가 정한 도착점까지 dur초 동안 미끄러진다. 구르기·곡사·붕대 취소</summary>
+        public void StartKnockback(Vector2 from, Vector2 to, float dur)
+        {
+            _kbFrom = from; _kbTo = to;
+            _kbStart = Time.time;
+            _kbDur = Mathf.Max(0.05f, dur);
+            _rollStart = -10f;
+            _lobHoldStart = -1f;
+            _preview.Hide();
+            CancelBandage();
+            if (_vs.Vy > 0f) _vs.Vy = 0f;
+            _view.PlayLand();
+        }
+
+        public const float ScopeMoveMult = 0.3f, UnscopedJitter = 6f;
+
         void SwitchWeapon(byte slot)
         {
             if (slot == GameSession.SlotSpecial && GameSession.SpecialWeaponId == 0) return;
@@ -312,7 +524,7 @@ namespace Blockov.Game
         void UseBandage()
         {
             if (IsDowned) return;
-            if (_usingBandage || IsRolling || GameSession.Bandages == 0 || GameSession.Hp >= GameSession.MaxHp) return;
+            if (_usingBandage || IsRolling || _vs.Air || GameSession.Bandages == 0 || GameSession.Hp >= GameSession.MaxHp) return;
             _usingBandage = true;
             _bandageStart = Time.time;
             NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_USE_BANDAGE));
@@ -334,7 +546,7 @@ namespace Blockov.Game
             for (int i = 0; i < steps; i++)
             {
                 var n = Clamp(c + dir * stepLen);
-                if (ObstacleMap.CircleBlocked(n.x, n.y, GameSession.CharacterRadius)) break;
+                if (ObstacleMap.CircleBlockedAt(n.x, n.y, GameSession.CharacterRadius, _vs.Y)) break;     // v13: 높이 기준 (윗면 위에서 구르기)
                 c = n;
             }
             _rollFrom = _pos;
@@ -350,28 +562,55 @@ namespace Blockov.Game
         }
 
         /// <summary>
-        /// 엄폐물(벽·낮은 엄폐물) 충돌 이동: 0.25m 단위로 나눠 이동하고, 막히면 X/Z 축별로 미끄러진다.
+        /// 엄폐물(벽·낮은 엄폐물) 충돌 이동: 0.25m·0.05초 단위로 나눠 이동하고, 막히면 X/Z 축별로 미끄러진다.
         /// 서버는 경로 중심선과 도착 원(반지름 - 0.1)으로 검증하므로 클라가 반지름 그대로 막으면 보정이 나지 않는다.
+        /// v13 (24.3): 조각마다 중력을 진행하고, 발 높이 기준으로 막힘(CircleBlockedAt)·착지·떨어짐(Settle)을 판정한다.
         /// </summary>
-        void MoveWithCollision(Vector2 delta)
+        void MoveWithCollision(Vector2 delta, float dt)
         {
-            float r = GameSession.CharacterRadius;
-            int steps = Mathf.Max(1, Mathf.CeilToInt(delta.magnitude / 0.25f));
+            float r = GameSession.CharacterRadius, footR = r - 0.1f;
+            int steps = Mathf.Max(1, Mathf.Max(Mathf.CeilToInt(delta.magnitude / 0.25f), Mathf.CeilToInt(dt / 0.05f)));
             Vector2 step = delta / steps;
-            bool blockedX = false, blockedZ = false;
+            float sdt = dt / steps;
+            bool blockedX = false, blockedZ = false, stopped = false;
             for (int i = 0; i < steps; i++)
             {
-                var full = Clamp(_pos + step);
-                if (!ObstacleMap.CircleBlocked(full.x, full.y, r)) { _pos = full; continue; }
-                var onlyX = Clamp(new Vector2(_pos.x + step.x, _pos.y));
-                var onlyZ = Clamp(new Vector2(_pos.x, _pos.y + step.y));
-                if (!blockedX && step.x != 0 && !ObstacleMap.CircleBlocked(onlyX.x, onlyX.y, r)) { _pos = onlyX; blockedZ = true; }
-                else if (!blockedZ && step.y != 0 && !ObstacleMap.CircleBlocked(onlyZ.x, onlyZ.y, r)) { _pos = onlyZ; blockedX = true; }
-                else break;
+                ObstacleMap.Fall(ref _vs, sdt);
+                if (!stopped && step.sqrMagnitude > 0f)
+                {
+                    var full = Clamp(_pos + step);
+                    if (Free(full, r, footR)) _pos = full;
+                    else
+                    {
+                        var onlyX = Clamp(new Vector2(_pos.x + step.x, _pos.y));
+                        var onlyZ = Clamp(new Vector2(_pos.x, _pos.y + step.y));
+                        if (!blockedX && step.x != 0 && Free(onlyX, r, footR)) { _pos = onlyX; blockedZ = true; }
+                        else if (!blockedZ && step.y != 0 && Free(onlyZ, r, footR)) { _pos = onlyZ; blockedX = true; }
+                        else stopped = true;
+                    }
+                }
+                ObstacleMap.Settle(ref _vs, ObstacleMap.FootFloor(_pos.x, _pos.y, footR));
             }
+            if (!_vs.Air && _landTime < _lastJumpTime) { _landTime = Time.time; _view.PlayLand(); SoundManager.Play(SoundManager.Step, 0.7f); }
             // 실제 이동 방향 기준으로 속도 보고 (벽에 막히면 0)
             if (blockedX) _vel.x = 0;
             if (blockedZ) _vel.y = 0;
+        }
+
+        bool Free(Vector2 p, float r, float footR) =>
+            !ObstacleMap.CircleBlockedAt(p.x, p.y, r, _vs.Y) && ObstacleMap.FootFloor(p.x, p.y, footR) <= _vs.Y + GameSession.StepHeight;
+
+        /// <summary>v13 점프 (game-spec 24.2): 서버에 시작 위치·시각을 보내고 바로 뜬다 (서버도 같은 포물선)</summary>
+        void StartJump()
+        {
+            CancelBandage();
+            _vs.Air = true;
+            _vs.Vy = GameSession.JumpVelocity;
+            _lastJumpTime = Time.time;
+            NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_JUMP)
+                .WriteFloat(_pos.x).WriteFloat(_pos.y)
+                .WriteUInt32(SendTimeMs()));
+            SoundManager.Play(SoundManager.Step, 0.6f);
         }
 
         // 이동 가능 영역: 외벽 두께 2 → [2, 월드 크기 - 2] (서버 MapConst::MinPos/MaxPosX/MaxPosZ)
@@ -385,7 +624,7 @@ namespace Blockov.Game
             float now = Time.unscaledTime;
             float since = now - _lastSendTime;
             bool velChanged = (_vel - _lastSentVel).sqrMagnitude > 0.01f;
-            bool moving = _vel.sqrMagnitude > 0;
+            bool moving = _vel.sqrMagnitude > 0 || _vs.Air;     // v13: 공중이면 100ms마다 보내 서버 높이 계산을 맞춘다
             bool aimChanged = Mathf.Abs(Mathf.DeltaAngle(_aim, _lastSentAim)) >= AimSendThreshold;
 
             bool send = false;
@@ -422,11 +661,12 @@ namespace Blockov.Game
             var net = NetworkManager.Instance;
             uint viewTime = net.ViewTimeMs;
 
-            // 흔들림 (19.2): 조준 방향 ± JitterDeg
+            // 흔들림 (19.2): 조준 방향 ± JitterDeg. 저격총은 조준경 없이 쏘면 ± UnscopedJitter 더 (케로로팡팡)
             Vector2 dir = aimDir;
-            if (w.JitterDeg > 0)
+            float jit = w.JitterDeg + (CameraRig.IsScopeWeapon(w) && !CameraRig.Scope ? UnscopedJitter : 0f);
+            if (jit > 0)
             {
-                float j = Random.Range(-w.JitterDeg, w.JitterDeg) * Mathf.Deg2Rad;
+                float j = Random.Range(-jit, jit) * Mathf.Deg2Rad;
                 float c = Mathf.Cos(j), s = Mathf.Sin(j);
                 dir = new Vector2(aimDir.x * c - aimDir.y * s, aimDir.x * s + aimDir.y * c);
             }
@@ -441,7 +681,7 @@ namespace Blockov.Game
                 .WriteByte(seed).WriteByte(0));
 
             for (byte i = 0; i < w.Pellets; i++)
-                Projectile.Spawn(GameSession.MyPlayerId, _shotSeq, i, true, _pos, GameSession.PelletDir(dir, seed, i, w.SpreadDeg), w);
+                Projectile.Spawn(GameSession.MyPlayerId, _shotSeq, i, true, _pos, GameSession.PelletDir(dir, seed, i, w.SpreadDeg), w, _vs.Y);
             SoundManager.Play(SoundManager.FireClip(w), 0.9f);
             if (w.MagazineSize > 0 && GameSession.Ammo[GameSession.AmmoSlot] == 0) StartReload();     // 다 쓰면 자동 재장전
 

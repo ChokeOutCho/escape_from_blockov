@@ -41,7 +41,7 @@ const bot = async (label, name, team) => { const b = new Bot(label, HOST, PORT);
   a.drop(SC_INVENTORY);
   a.send(new W(3029).u8(4));
   const inv = await a.wait(SC_INVENTORY, () => true, 800);
-  check(inv && inv.len === 7, '본진 밖 → 인벤토리 그대로 (재동기화)');
+  check(inv && inv.len === 8, '본진 밖 → 인벤토리 그대로 (재동기화, v13 8B)');
 
   console.log('== 무기 이동속도: 권총 +10% (9.9 m/s 허용, 12 m/s 보정)');
   a.drop(T.SC_CORRECT);

@@ -8,7 +8,7 @@
 ////////////////////////////////////////////////////////////////////////
 #include <cstdint>
 
-const uint32_t GAME_PROTOCOL_VERSION = 12;  // v12: 이동·구르기에 보낸 클라의 서버 시각 추정값 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (패킷 형식은 v10과 같음, game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·무작위 관전·모두 갖기 (game-spec 18장)
+const uint32_t GAME_PROTOCOL_VERSION = 13;  // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS에 발 높이, SC_ENTER_GAME에 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 추정값 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (패킷 형식은 v10과 같음, game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·무작위 관전·모두 갖기 (game-spec 18장)
 const int NAME_LEN = 12;                // WCHAR Name[12] (UTF-16LE, 24B)
 
 // 접두사 PT_: windows.h의 SC_MOVE/SC_CLOSE 등(WM_SYSCOMMAND) 매크로와 충돌을 피하기 위함
@@ -48,13 +48,16 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	PT_CS_RELOAD = 3027,       // BYTE WeaponId                                                            (3B)
 	PT_CS_SPIN = 3028,         // BYTE On (기관총 예열 시작 1 / 멈춤 0)                                     (3B)
 	PT_CS_TAKE_RACK = 3029,    // BYTE WeaponId (본진 진열대에서 특수 무기 가져가기)                         (3B)
+	// v13 높이 필드·점프 (game-spec 24장)
+	PT_CS_JUMP = 3030,         // float StartX,StartZ, UINT32 SendTimeMs                                   (14B)
+	PT_CS_LOB = 3031,          // 곡사·투척 (game-spec 25장): UINT32 ShotSeq, BYTE WeaponId, float OX,OZ, float TX,TZ, UINT32 SendTimeMs (27B)
 
 	// S -> C
 	PT_SC_ENTER_GAME = 3100,
 	PT_SC_WEAPON_DEFS = 3101,
 	PT_SC_CREATE_CHARACTERS = 3102,
 	PT_SC_DELETE_CHARACTERS = 3103,
-	PT_SC_MOVE = 3104,         // UINT32 PlayerId, float PosX,PosZ,VelX,VelZ,AimAngle, UINT32 TimeMs     (30B)  v12: TimeMs = 서버가 검증한 이동 시각
+	PT_SC_MOVE = 3104,         // UINT32 PlayerId, float PosX,PosZ,VelX,VelZ,AimAngle, UINT32 TimeMs, BYTE Y (31B)  v12: TimeMs = 서버가 검증한 이동 시각, v13: Y = 발 높이(0.1m)
 	PT_SC_POSITION_CORRECT = 3105,
 	PT_SC_FIRE = 3106,
 	PT_SC_DAMAGE = 3107,
@@ -65,7 +68,7 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	PT_SC_KICK = 3112,
 	PT_SC_PONG = 3113,
 	PT_SC_PLAYER_COUNT = 3114,  // UINT32 TotalPlayers (서버 전체 접속 인원)                            (6B)
-	PT_SC_INVENTORY = 3115,     // BYTE Equipped, BYTE SpecialWeaponId, WORD Durability, BYTE Bandages     (7B)
+	PT_SC_INVENTORY = 3115,     // BYTE Equipped, BYTE SpecialWeaponId, WORD Durability, BYTE Bandages, BYTE Grenades(v13) (8B)
 	PT_SC_ROLL = 3116,          // UINT32 PlayerId, float StartX,StartZ,EndX,EndZ, UINT32 StartTimeMs      (26B)  v12
 	PT_SC_HP = 3117,            // UINT32 PlayerId, WORD Hp                                                (8B)
 	PT_SC_CONTAINER_CREATE = 3118, // BYTE Count, {UINT32 Id, BYTE Type, float X,Z}[n]                     (3+13n)
@@ -99,6 +102,10 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	PT_SC_AMMO = 3143,          // BYTE WeaponId, WORD Ammo, UINT32 ReloadEndMs(0 = 재장전 아님) (서버 보정)   (9B)
 	PT_SC_SPIN = 3144,          // UINT32 PlayerId, BYTE On (3x3, 본인 제외)                               (7B)
 	PT_SC_MILITIA = 3145,       // UINT32 PlayerId, UINT32 StartMs (0 = 끝) (3x3, 본인 포함)               (10B)
+	PT_SC_LOB = 3148,           // v13 (25장): UINT32 ShooterId, BYTE WeaponId, float OX,OZ, BYTE OY, float TX,TZ, BYTE TY, UINT32 StartMs, WORD FlightMs, WORD FuseMs (3x3, 사수 제외) (33B)
+	PT_SC_EXPLOSION = 3149,     // v13 (25장): UINT32 ShooterId, BYTE WeaponId, float X,Z, BYTE Y, BYTE Radius(0.1m) (폭발 지점 3x3)  (17B)
+	PT_SC_KNOCKBACK = 3150,     // v13 (25장): UINT32 PlayerId, float SX,SZ,EX,EZ, UINT32 StartTimeMs, WORD DurMs, BYTE EndY (3x3, 본인 포함) (29B)
+	PT_SC_JUMP = 3147,          // v13: UINT32 PlayerId, UINT32 StartTimeMs, BYTE StartY(0.1m) (3x3, 본인 제외)   (11B)
 	PT_SC_WAR_STATS = 3146,     // UINT32 Kills[2], UINT32 Captures[2], BYTE N[2], {WCHAR Name[12], WORD Kills, WORD Caps, UINT32 Damage}[N0+N1], WORD MyKills, WORD MyCaps, UINT32 MyDamage (최대 352B)
 };
 
@@ -135,6 +142,8 @@ const int LEN_CS_LOBBY_LEAVE = 2;
 const int LEN_CS_RELOAD = 3;
 const int LEN_CS_SPIN = 3;
 const int LEN_CS_TAKE_RACK = 3;
+const int LEN_CS_JUMP = 14;            // v13
+const int LEN_CS_LOB = 27;             // v13 (25장)
 const int WAR_STATS_TOP = 5;            // 진영당 피해량 상위 5명
 const int LOBBY_SLOTS = 4;
 enum en_LOBBY_RESULT : uint8_t
@@ -154,7 +163,7 @@ const int DUMMY_TOKEN_LEN = 16;
 const int PARTY_CODE_LEN = 6;
 
 // 목록형 패킷의 패킷당 최대 항목 수 (512B 한도)
-const int MAX_CREATE_PER_PACKET = 9;    // 3 + 54*9 = 489
+const int MAX_CREATE_PER_PACKET = 9;    // 3 + 55*9 = 498 (v13 항목 55B: + BYTE Y)
 const int MAX_DELETE_PER_PACKET = 127;  // 3 + 4*127 = 511
 const int MAX_WEAPON_DEFS_PER_PACKET = 12;   // 3 + 42*12 = 507 (v10 항목 42B: + float MoveMult, WORD SpinUpMs)
 const int MAX_CONTAINER_CREATE_PER_PACKET = 39;  // 3 + 13*39 = 510
@@ -164,7 +173,7 @@ const uint32_t HIT_TARGET_COVER = 0x80000000u;      // CS_HIT_REPORT TargetID 최
 const uint8_t CREATE_FLAG_SPAWN = 0x01;             // SC_CREATE_CHARACTERS Flags: 방금 스폰
 const uint8_t CREATE_FLAG_TEAM_R = 0x02;            // SC_CREATE_CHARACTERS Flags: 진영 (0 L, 1 R) (v8)
 const uint8_t CREATE_FLAG_DOWNED = 0x04;            // v9: 빈사 상태
-const int LEN_SC_ENTER_GAME = 66;      // v8 (Team 포함)
+const int LEN_SC_ENTER_GAME = 70;      // v13 (v8 Team + UINT32 FloorHash)
 const int MAX_CAPTURE_STATE_PER_PACKET = 42;        // 3 + 12*42 = 507
 const int MAX_WAR_POINTS_PER_PACKET = 56;           // 5 + 9*56 = 509
 const uint32_t SPECTATE_NEXT = 0xFFFFFFFFu;         // v9 CS_SPECTATE: 다음 교전 중 플레이어

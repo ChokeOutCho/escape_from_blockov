@@ -24,6 +24,7 @@ namespace Blockov.EditorTools
         const int SizeX = ObstacleMap.SizeX, SizeZ = ObstacleMap.SizeZ;
         const string ArenaScene = "Assets/Scenes/TestArena.unity";
         const string BytesPath = "Assets/Resources/Map/obstacle_map.bytes";
+        const string FloorBytesPath = "Assets/Resources/Map/floor_map.bytes";     // v13 바닥 높이 (game-spec 24장) = BMP 옆 floor.raw 복사
         const string MeshAssetPath = "Assets/Map/Generated/ObstacleChunks.asset";
         const string WallMatPath = "Assets/Materials/Arena/M_Obstacle_Wall.mat";
         const string LowMatPath = "Assets/Materials/Arena/M_Obstacle_Low.mat";
@@ -132,6 +133,21 @@ namespace Blockov.EditorTools
             }
             AssetDatabase.ImportAsset(BytesPath);
 
+            // 1-1) v13 바닥 높이: BMP와 같은 폴더의 floor.raw (map/v11/floor_map.py가 굽는다)를 그대로 복사
+            string floorSrc = Path.Combine(Path.GetDirectoryName(bmpPath) ?? "", "floor.raw");
+            string floorNote;
+            if (File.Exists(floorSrc) && new FileInfo(floorSrc).Length == (long)SizeX * SizeZ)
+            {
+                File.Copy(floorSrc, FloorBytesPath, true);
+                AssetDatabase.ImportAsset(FloorBytesPath);
+                floorNote = "floor.raw 복사";
+            }
+            else
+            {
+                floorNote = "floor.raw 없음 (올라설 수 있는 칸 없음) — map/v11에서 python floor_map.py out";
+                Debug.LogWarning("[ObstacleMapImporter] " + floorSrc + ": " + floorNote);
+            }
+
             // 2) 청크 메시
             var chunks = new Dictionary<Vector2Int, List<ObstacleMap.RectCell>>();
             var chunkRails = new Dictionary<Vector2Int, List<Rect>>();
@@ -227,7 +243,7 @@ namespace Blockov.EditorTools
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene);
 
-            return groundLog + $" [ObstacleMap] {bmpPath} ({imgW}x{imgH}) → wall {wallCells}, low {lowCells}, destructible {destCells} cells ({coverHp.Count} covers), {rects.Count} rects, " +
+            return groundLog + $" [ObstacleMap] ({floorNote}) {bmpPath} ({imgW}x{imgH}) → wall {wallCells}, low {lowCells}, destructible {destCells} cells ({coverHp.Count} covers), {rects.Count} rects, " +
                    $"{meshes.Count} chunks, flag cells {flagCells}, spawn cells {spawnCells}, terrain hill {hillCells} / river {riverCells} / bridge {bridgeCells} cells ({terrainRects.Count} rects, {rails.Count} rails), hash 0x{hash:X8}, {sw.ElapsedMilliseconds}ms";
         }
 

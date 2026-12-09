@@ -52,6 +52,10 @@ namespace Blockov.Game
         {
             if (_loadTried) return;
             _loadTried = true;
+            // v13 바닥 높이 (game-spec 24장): Resources/Map/floor_map.bytes (= map/v11/out/floor.raw, 임포터가 복사)
+            var fa = Resources.Load<TextAsset>(FloorResourcePath);
+            if (fa != null) LoadFloor(fa.bytes);
+            else Debug.LogWarning("[ObstacleMap] Resources/" + FloorResourcePath + ".bytes 없음 → 올라설 수 있는 칸 없음");
             var ta = Resources.Load<TextAsset>(ResourcePath);
             if (ta == null)
             {
@@ -124,6 +128,157 @@ namespace Blockov.Game
             for (int i = 0; i < tn; i++)
                 terrain.Add(new RectCell { Type = br.ReadByte(), X = br.ReadUInt16(), Z = br.ReadUInt16(), W = br.ReadUInt16(), H = br.ReadUInt16(), Cover = NoCover });
             return list;
+        }
+
+        ////////////////////////////////////////////////////////////////
+        // v13 높이 필드 (game-spec 24장). 서버 ObstacleMap::CanEnter/CircleBlockedAt/FootFloor/StepMove와 같은 공식.
+        //  floor: 칸마다 올라설 수 있는 낮은 엄폐물 윗면 높이 (u8, 0.1m, z=0 줄부터). Low 칸 중 floor > 0만 올라설 수 있다.
+        //  floor 0인 Low = 물(들어갈 수 없음). 파괴 가능 엄폐물은 올라설 수 없다. 공통 테스트: server/GameServer/test/height_vectors.json
+        ////////////////////////////////////////////////////////////////
+        public const string FloorResourcePath = "Map/floor_map";
+        public struct VState { public float Y, Vy; public bool Air; }
+        static byte[] _floor;
+        public static bool FloorLoaded => _floor != null;
+        public static uint FloorHash { get; private set; }
+
+        public static void LoadFloor(byte[] data)
+        {
+            if (data == null || data.Length != SizeX * SizeZ) { Debug.LogWarning($"[ObstacleMap] floor_map 크기 {data?.Length} (기대 {SizeX * SizeZ})"); _floor = null; return; }
+            _floor = (byte[])data.Clone();
+            uint h = 2166136261u;
+            for (int i = 0; i < _floor.Length; i++)
+            {
+                if (_floor[i] > 12) _floor[i] = 12;
+                h ^= _floor[i];
+                h *= 16777619u;
+            }
+            FloorHash = h;
+        }
+
+        static bool IsLowCell(int x, int z) => Bit(_move, x, z) && !Bit(_bullet, x, z) && CoverAt(x, z) < 0;
+
+        /// <summary>칸 윗면 높이(m). 올라설 수 있는 Low 칸이 아니면 0</summary>
+        public static float FloorAt(int x, int z)
+        {
+            if (_floor == null || x < 0 || z < 0 || x >= SizeX || z >= SizeZ) return 0f;
+            byte v = _floor[(long)z * SizeX + x];
+            if (v == 0 || !IsLowCell(x, z)) return 0f;
+            return v * 0.1f;
+        }
+
+        /// <summary>발 높이 y로 칸에 들어갈 수 있는가 (서버 CanEnter)</summary>
+        public static bool CanEnter(int x, int z, float y, float tol = 0f)
+        {
+            if (x < 0 || z < 0 || x >= SizeX || z >= SizeZ) return false;
+            if (!Bit(_move, x, z)) return true;                 // 빈 칸
+            if (Bit(_bullet, x, z)) return false;              // 벽
+            int c = CoverAt(x, z);
+            if (c >= 0) return IsDestroyed(c);                 // 파괴 가능: 부서졌을 때만
+            float f = FloorAt(x, z);                           // Low
+            if (f <= 0f) return false;                         // 물
+            return f <= y + GameSession.StepHeight + tol;
+        }
+
+        /// <summary>원(x,z,r)이 높이 y에서 막히는가 (서버 CircleBlockedAt)</summary>
+        public static bool CircleBlockedAt(float x, float z, float r, float y, float tol = 0f)
+        {
+            if (!Loaded) return false;
+            int x0 = Mathf.FloorToInt(x - r), x1 = Mathf.FloorToInt(x + r);
+            int z0 = Mathf.FloorToInt(z - r), z1 = Mathf.FloorToInt(z + r);
+            for (int cz = z0; cz <= z1; cz++)
+                for (int cx = x0; cx <= x1; cx++)
+                {
+                    if (CanEnter(cx, cz, y, tol)) continue;
+                    float nx = Mathf.Clamp(x, cx, cx + 1), nz = Mathf.Clamp(z, cz, cz + 1);
+                    float dx = x - nx, dz = z - nz;
+                    if (dx * dx + dz * dz < r * r) return true;
+                }
+            return false;
+        }
+
+        /// <summary>발밑 바닥 = 원(x,z,r)과 겹치는 칸 윗면 높이의 최댓값 (r = 반지름 - 0.1, 서버 FootFloor)</summary>
+        public static float FootFloor(float x, float z, float r)
+        {
+            if (_floor == null) return 0f;
+            float best = 0f;
+            int x0 = Mathf.FloorToInt(x - r), x1 = Mathf.FloorToInt(x + r);
+            int z0 = Mathf.FloorToInt(z - r), z1 = Mathf.FloorToInt(z + r);
+            for (int cz = z0; cz <= z1; cz++)
+                for (int cx = x0; cx <= x1; cx++)
+                {
+                    float f = FloorAt(cx, cz);
+                    if (f <= best) continue;
+                    float nx = Mathf.Clamp(x, cx, cx + 1), nz = Mathf.Clamp(z, cz, cz + 1);
+                    float dx = x - nx, dz = z - nz;
+                    if (dx * dx + dz * dz < r * r) best = f;
+                }
+            return best;
+        }
+
+        /// <summary>수직 상태 한 조각 진행 (중력, 정확한 포물선)</summary>
+        public static void Fall(ref VState s, float dt)
+        {
+            if (!s.Air) return;
+            s.Y += s.Vy * dt - 0.5f * GameSession.Gravity * dt * dt;
+            s.Vy -= GameSession.Gravity * dt;
+        }
+
+        /// <summary>발밑 바닥 f에 대해 착지·계단 오르기·떨어지기 시작 (서버 StepMove의 조각 끝 처리)</summary>
+        public static void Settle(ref VState s, float f)
+        {
+            if (s.Y < f)
+            {
+                s.Y = f;
+                if (s.Vy <= 0f) { s.Vy = 0f; s.Air = false; }
+            }
+            else if (!s.Air && s.Y > f + 0.01f) { s.Air = true; s.Vy = 0f; }
+        }
+
+        /// <summary>서버 ObstacleMap::StepMove와 같다: a→b(dt초)를 0.25m·0.05초 조각으로 진행. 막히면 false (out = 막히기 직전 위치)</summary>
+        public static bool StepMove(ref VState s, Vector2 a, Vector2 b, float dt, float r, float tol, out Vector2 outPos)
+        {
+            float dx = b.x - a.x, dz = b.y - a.y;
+            float len = Mathf.Sqrt(dx * dx + dz * dz);
+            if (dt < 0f) dt = 0f;
+            int n = Mathf.CeilToInt(len / 0.25f);
+            int nt = Mathf.CeilToInt(dt / 0.05f);
+            if (nt > n) n = nt;
+            if (n < 1) n = 1;
+            if (n > 4000) n = 4000;
+            float sdt = dt / n;
+            float px = a.x, pz = a.y;
+            bool ok = true;
+            for (int i = 1; i <= n; i++)
+            {
+                float t = (float)i / n;
+                float nx = a.x + dx * t, nz = a.y + dz * t;
+                Fall(ref s, sdt);
+                if (!CanEnter(Mathf.FloorToInt(nx), Mathf.FloorToInt(nz), s.Y, tol)) { ok = false; break; }
+                float f = FootFloor(nx, nz, r);
+                if (f > s.Y + GameSession.StepHeight + tol) { ok = false; break; }
+                px = nx; pz = nz;
+                Settle(ref s, f);
+            }
+            if (ok && CircleBlockedAt(px, pz, r, s.Y, tol)) ok = false;
+            outPos = new Vector2(px, pz);
+            return ok;
+        }
+
+        /// <summary>v13 곡사 착탄 (서버 LobLanding과 같음): a→b를 0.25m 간격으로 따라가다 벽(Wall) 칸에 닿으면 그 앞 지점. 낮은 엄폐물·파괴 가능·물은 넘어간다</summary>
+        public static Vector2 LobLanding(Vector2 a, Vector2 b)
+        {
+            float dx = b.x - a.x, dz = b.y - a.y;
+            float len = Mathf.Sqrt(dx * dx + dz * dz);
+            int n = Mathf.Min(4000, Mathf.CeilToInt(len / 0.25f));
+            Vector2 l = a;
+            for (int i = 1; i <= n; i++)
+            {
+                float t = (float)i / n;
+                float px = a.x + dx * t, pz = a.y + dz * t;
+                if (Loaded && BlocksBullet(Mathf.FloorToInt(px), Mathf.FloorToInt(pz))) break;     // _bullet = Wall만
+                l = new Vector2(px, pz);
+            }
+            return l;
         }
 
         /// <summary>셀의 엄폐물 id (없으면 -1)</summary>

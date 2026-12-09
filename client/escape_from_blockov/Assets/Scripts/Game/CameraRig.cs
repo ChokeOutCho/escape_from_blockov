@@ -6,6 +6,11 @@ namespace Blockov.Game
     /// 2.5D 사선 시점 카메라 (정사영). 대상(로컬 플레이어)을 따라간다.
     /// 보이는 반경 = orthographicSize(화면 세로 절반). [ ] 키로 minZoom ~ CameraViewHalfExtent 사이 조절.
     /// game-spec 3.2: CameraViewHalfExtent = 200 (디버그 설정).
+    /// v13 (game-spec 24.1): E로 숄더뷰(원근, 오른쪽 어깨 뒤) ↔ 쿼터뷰(지금 화면) 전환 (케로로팡팡 방식).
+    ///  쿼터뷰: 피치 35°, 마우스 오른쪽 버튼 끌기로 회전, 탄은 커서가 가리키는 지면으로.
+    ///  숄더뷰: FPS처럼 마우스 잠금·조준점 화면 가운데 고정·마우스 움직임으로 시점. E로 들어갈 때 쿼터뷰에서 마우스가 가리키던 방향을 바라본다.
+    ///  저격총을 들고 있으면 숄더뷰 대신 1인칭 조준경(케로로팡팡의 R). 이동은 지금 시점의 방향 기준.
+    ///  숄더뷰는 캐릭터 기준 40m부터 안개, 55m에서 가림(서버 시야 3x3 섹터 = 최소 40m).
     /// </summary>
     [RequireComponent(typeof(Camera))]
     public sealed class CameraRig : MonoBehaviour
@@ -16,7 +21,7 @@ namespace Blockov.Game
         public float CameraViewHalfExtent = 200f;
         public float MinZoom = 15f;
         public float Zoom = 20f;      // v10: 20% 가깝게 (25 → 20)
-        public float Pitch = 55f;
+        public float Pitch = 35f;      // v13: 55 → 35 (머리 위가 아니라 앞이 더 보이게)
         public float Distance = 400f;
         public float FollowSharpness = 12f;
         [Tooltip("[ ] 키 줌 속도 (로그 배율/초, 0.9 ≈ 초당 x2.5)")]
@@ -25,12 +30,68 @@ namespace Blockov.Game
         Camera _cam;
         Vector3 _focus;
 
+        // ---- v13 숄더뷰 (game-spec 24.1) ----
+        public const string PrefKey = "blockov.view.shoulder";
+        /// <summary>지금 원근 시점(숄더뷰 또는 조준경)인가</summary>
+        public static bool Shoulder { get; private set; }
+        /// <summary>저격총 조준경: 숄더뷰 상태에서 저격총을 들고 있으면 1인칭 조준경 (E = 케로로팡팡의 R)</summary>
+        public static bool Scope { get; private set; }
+        /// <summary>숄더뷰 시점 (도). Yaw: Unity Y 회전 (앞 = (sin, cos)), ViewPitch: 아래가 +</summary>
+        public static float Yaw, ViewPitch = 6f;
+        /// <summary>쿼터뷰 방향 (오른쪽 버튼 끌기로 돌림)</summary>
+        public static float QuarterYaw;
+        /// <summary>이동(WASD) 기준 방향 = 지금 시점의 방향</summary>
+        public static float MoveYaw => Shoulder ? Yaw : QuarterYaw;
+        /// <summary>쿼터뷰에서 마우스 오른쪽 버튼으로 시점을 돌리는 중</summary>
+        public static bool Rotating { get; private set; }
+        /// <summary>마우스가 잠겨 있다 (숄더뷰 FPS 시점)</summary>
+        public static bool PointerLocked => Cursor.lockState == CursorLockMode.Locked;
+        // 호환용 (쓰지 않음)
+        public static bool Ads, AdsSniper;
+        public float ShoulderDistance = 3.5f, ShoulderHeight = 1.8f, ShoulderSide = 0.7f;
+        public float ShoulderFov = 60f, AdsFov = 35f, SniperFov = 20f;
+        [Tooltip("숄더뷰 마우스 시점 (도 / 픽셀)")]
+        public float MouseSensitivity = 0.12f;
+        [Tooltip("쿼터뷰 오른쪽 버튼 끌기 회전 (도 / 픽셀)")]
+        public float RotateSensitivity = 0.25f;
+        public const float FogStart = 40f, FogEnd = 55f;     // 캐릭터 기준 (카메라 거리 = + ShoulderDistance)
+        bool _fogSaved, _fogWas;
+        FogMode _fogModeWas;
+        float _fogStartWas, _fogEndWas;
+        Color _fogColorWas;
+        float _fov;
+
+        /// <summary>숄더뷰 전환 가능 (터치·사망·맵 열림이 아니고 게임 중)</summary>
+        static bool CanShoulder()
+        {
+            var gc = GameController.Instance;
+            return !TouchControls.Active && GameSession.InGame && gc != null && !gc.LocalDead && !gc.ShowMinimap;
+        }
+        bool _wantShoulder;
+
+        public void SetShoulder(bool on)
+        {
+            _wantShoulder = on;
+            PlayerPrefs.SetInt(PrefKey, on ? 1 : 0);
+        }
+
+        /// <summary>조준경 무기 = 사거리 35m 이상 (지금은 저격총)</summary>
+        public static bool IsScopeWeapon(WeaponDef w) => w != null && w.Range >= 35f;
+
         void Awake()
         {
             _cam = GetComponent<Camera>();
             _cam.orthographic = true;
             _cam.nearClipPlane = 1f;
             _cam.farClipPlane = Distance + 600f;
+            _wantShoulder = PlayerPrefs.GetInt(PrefKey, 0) == 1;
+            _fov = ShoulderFov;
+        }
+
+        void OnDisable()
+        {
+            if (Shoulder) ExitShoulder();
+            Scope = false;
         }
 
         public void SnapTo(Vector3 p)
@@ -41,6 +102,21 @@ namespace Blockov.Game
 
         void LateUpdate()
         {
+#if ENABLE_INPUT_SYSTEM
+            var kbv = UnityEngine.InputSystem.Keyboard.current;
+            if (kbv != null && kbv.eKey.wasPressedThisFrame && !TouchControls.Active && GameSession.InGame && !WebTextInputFocused())
+            {
+                SetShoulder(!_wantShoulder);
+                // 쿼터뷰 → 숄더뷰: 마우스가 가리키던 방향(캐릭터 조준 방향)을 바로 바라본다
+                if (_wantShoulder) FaceAim();
+            }
+#endif
+            bool shoulder = _wantShoulder && CanShoulder() && Target != null;
+            if (shoulder && !Shoulder) EnterShoulder();
+            else if (!shoulder && Shoulder) ExitShoulder();
+            Scope = Shoulder && IsScopeWeapon(GameSession.MyWeapon);
+            if (Shoulder) { UpdateLook(); UpdateShoulder(); return; }
+            UpdateRotateInput();
 #if ENABLE_INPUT_SYSTEM
             // 줌: [ 줌인 / ] 줌아웃, 누르는 동안 연속 (game-spec 3.5). 마우스 휠은 전체 맵 줌 전용
             var kb = UnityEngine.InputSystem.Keyboard.current;
@@ -60,9 +136,163 @@ namespace Blockov.Game
         void Apply()
         {
             _cam.orthographicSize = Mathf.Clamp(Zoom, MinZoom, CameraViewHalfExtent);
-            var rot = Quaternion.Euler(Pitch, 0, 0);
+            var rot = Quaternion.Euler(Pitch, QuarterYaw, 0);      // v13: 오른쪽 버튼으로 돌린 방향
             transform.rotation = rot;
             transform.position = _focus - rot * Vector3.forward * Distance;
+        }
+
+        static bool WebTextInputFocused() => GUIUtility.keyboardControl != 0;
+
+        /// <summary>캐릭터 조준 방향(쿼터뷰에서 마우스가 가리키던 쪽)으로 숄더뷰 Yaw를 맞춘다 (aim: X-Z 각도, 0 = +X)</summary>
+        static void FaceAim()
+        {
+            var local = GameController.Instance != null ? GameController.Instance.LocalView : null;
+            if (local != null) Yaw = Mathf.Repeat(90f - local.AimAngle, 360f);
+            ViewPitch = 6f;
+        }
+
+        void EnterShoulder()
+        {
+            Shoulder = true;
+            _cam.orthographic = false;
+            _cam.nearClipPlane = 0.1f;
+            _cam.farClipPlane = FogEnd + ShoulderDistance + 12f;
+            _fov = ShoulderFov;
+            _cam.fieldOfView = _fov;
+            if (!_fogSaved)
+            {
+                _fogSaved = true;
+                _fogWas = RenderSettings.fog; _fogModeWas = RenderSettings.fogMode;
+                _fogStartWas = RenderSettings.fogStartDistance; _fogEndWas = RenderSettings.fogEndDistance; _fogColorWas = RenderSettings.fogColor;
+            }
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogStartDistance = FogStart + ShoulderDistance;
+            RenderSettings.fogEndDistance = FogEnd + ShoulderDistance;
+            RenderSettings.fogColor = _cam.backgroundColor;
+            // FPS처럼 마우스를 잠근다 (WebGL은 E 키·클릭 같은 사용자 입력 안에서 잠긴다)
+            Cursor.lockState = CursorLockMode.Locked;
+        }
+
+        void ExitShoulder()
+        {
+            Shoulder = false;
+            Scope = false;
+            _cam.orthographic = true;
+            _cam.nearClipPlane = 1f;
+            _cam.farClipPlane = Distance + 600f;
+            if (_fogSaved)
+            {
+                RenderSettings.fog = _fogWas; RenderSettings.fogMode = _fogModeWas;
+                RenderSettings.fogStartDistance = _fogStartWas; RenderSettings.fogEndDistance = _fogEndWas; RenderSettings.fogColor = _fogColorWas;
+            }
+            if (Cursor.lockState != CursorLockMode.None) Cursor.lockState = CursorLockMode.None;
+            if (Target != null) SnapTo(Target.position);
+        }
+
+        /// <summary>숄더뷰·조준경: 조준점은 화면 가운데 고정, 마우스 움직임으로 시점 (FPS). 잠금이 풀리면(Esc) 화면 클릭으로 다시 잠근다</summary>
+        void UpdateLook()
+        {
+            Rotating = false;
+#if ENABLE_INPUT_SYSTEM
+            var mouse = UnityEngine.InputSystem.Mouse.current;
+            if (mouse == null) return;
+            if (!PointerLocked)
+            {
+                if (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame)
+                {
+                    var mp = mouse.position.ReadValue();
+                    if (!GameHUD.IsPointerOverUi(mp) && !PartyManager.IsPointerOverUi(mp)) Cursor.lockState = CursorLockMode.Locked;
+                }
+                return;
+            }
+            var d = mouse.delta.ReadValue();
+            float sens = MouseSensitivity * (_fov / ShoulderFov);      // 조준경은 시야각에 비례해 느리게
+            Yaw = Mathf.Repeat(Yaw + d.x * sens, 360f);
+            ViewPitch = Mathf.Clamp(ViewPitch - d.y * sens, -35f, 35f);
+#endif
+        }
+
+        /// <summary>쿼터뷰: 마우스 오른쪽 버튼을 누른 채 끌면 시점 회전 (케로로팡팡). UI·전체 맵 위에서 누른 것은 무시</summary>
+        void UpdateRotateInput()
+        {
+#if ENABLE_INPUT_SYSTEM
+            var mouse = UnityEngine.InputSystem.Mouse.current;
+            var gc = GameController.Instance;
+            if (mouse == null || TouchControls.Active || !GameSession.InGame || Target == null || (gc != null && gc.ShowMinimap)) { Rotating = false; return; }
+            if (mouse.rightButton.wasPressedThisFrame)
+            {
+                var mp = mouse.position.ReadValue();
+                Rotating = !GameHUD.IsPointerOverUi(mp) && !PartyManager.IsPointerOverUi(mp);
+            }
+            if (!mouse.rightButton.isPressed) Rotating = false;
+            if (!Rotating) return;
+            var d = mouse.delta.ReadValue();
+            QuarterYaw = Mathf.Repeat(QuarterYaw + d.x * RotateSensitivity, 360f);
+#else
+            Rotating = false;
+#endif
+        }
+
+        void UpdateShoulder()
+        {
+            float targetFov = Scope ? SniperFov : ShoulderFov;
+            _fov = Mathf.Lerp(_fov, targetFov, 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime));
+            _cam.fieldOfView = _fov;
+
+            var rot = Quaternion.Euler(ViewPitch, Yaw, 0);
+            if (Scope)
+            {
+                // 1인칭 조준경: 눈 높이(1.6m), 몸 앞 0.55m
+                float yr = Yaw * Mathf.Deg2Rad;
+                Vector3 eye = Target.position + Vector3.up * 1.6f + new Vector3(Mathf.Sin(yr), 0, Mathf.Cos(yr)) * 0.55f;
+                transform.SetPositionAndRotation(eye, rot);
+                _focus = Target.position;
+                return;
+            }
+            Vector3 pivot = Target.position + Vector3.up * ShoulderHeight;
+            Vector3 want = pivot + rot * new Vector3(ShoulderSide, 0, -ShoulderDistance);
+            // 스프링 암: 캐릭터 → 카메라 사이에 벽(총알이 막히는 칸)이 있으면 그 앞으로 당긴다 (여유 0.3m)
+            Vector2 a = new Vector2(pivot.x, pivot.z), b = new Vector2(want.x, want.z);
+            float t = ObstacleMap.RaycastBullet(a, b);
+            if (t <= 1f)
+            {
+                float len = Vector2.Distance(a, b);
+                float k = len > 0.01f ? Mathf.Max(0f, t * len - 0.3f) / len : 0f;
+                want = Vector3.Lerp(pivot, want, k);
+            }
+            transform.SetPositionAndRotation(want, rot);
+            _focus = Target.position;
+        }
+
+        /// <summary>
+        /// 숄더뷰 조준점 (game-spec 24.1): screenPos를 지나는 카메라 레이를 0.25m 간격으로 따라가며
+        /// 처음 닿는 곳(바닥·윗면, 벽·멀쩡한 파괴 가능 엄폐물(높이 3m까지), 적 캐릭터 몸통)을 돌려준다. 없으면 레이 위 45m.
+        /// </summary>
+        public bool ShoulderAimPoint(Vector2 screenPos, out Vector3 point)
+        {
+            var ray = _cam.ScreenPointToRay(screenPos);
+            var gc = GameController.Instance;
+            const float step = 0.25f, maxDist = 60f;
+            Vector3 self = Target != null ? Target.position : Vector3.zero;
+            for (float d = 1f; d <= maxDist; d += step)
+            {
+                var q = ray.GetPoint(d);
+                if ((new Vector2(q.x - self.x, q.z - self.z)).sqrMagnitude < 0.36f) continue;    // 내 몸
+                int cx = Mathf.FloorToInt(q.x), cz = Mathf.FloorToInt(q.z);
+                if (q.y <= ObstacleMap.FloorAt(cx, cz)) { point = q; return true; }
+                if (q.y < 3f && ObstacleMap.RaycastBullet(new Vector2(q.x, q.z), new Vector2(q.x, q.z)) <= 1f) { point = q; return true; }
+                if (gc != null)
+                    foreach (var rc in gc.RemoteCharacters)
+                    {
+                        if (rc == null || rc.IsDying) continue;
+                        var p = rc.transform.position;
+                        float dx = q.x - p.x, dz = q.z - p.z;
+                        if (dx * dx + dz * dz < 0.36f && q.y >= p.y && q.y <= p.y + 2f) { point = q; return true; }
+                    }
+            }
+            point = ray.GetPoint(45f);
+            return false;
         }
 
         /// <summary>v10.2 Alt+P: 카메라 기본값 (줌 20, 바로 대상 위치로)</summary>

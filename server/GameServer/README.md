@@ -37,9 +37,13 @@ escape_from_blockov 게임 서버 (명세 `GAME_SPEC.md`). NetLib(`../ContentEch
 | `test/spawn` 10504 | `node test/cover_test.js spawn 127.0.0.1 10504` |
 | `test/v11` 10513 | `node test/v11_test.js 127.0.0.1 10513` — v11 실제 맵: 영토 13거점·깃발·부활 거점, 연결표 인접, 점령, 승리·초기화 |
 | `test/v11` 10513 | `node test/v12_test.js 127.0.0.1 10513` — v12 송신 시각 검증: `SC_MOVE.TimeMs`·`SC_ROLL.StartTimeMs` (game-spec 23장) |
+| `test/v13` 10514 | `node test/v13_test.js 127.0.0.1 10514` — v13 높이 필드·점프 (game-spec 24장): 바닥 해시, 점프 없이 막힘, 점프로 모래주머니 위 착지, 윗면 걷기·제자리 점프, 공중 점프 거부, 떨어지기, 구르기 |
+| `test/v13` 10514 | `node test/v13_blast_test.js 127.0.0.1 10514` — v13 유탄발사기(직사·곡사)·수류탄·폭발·아군/본인 피해·넉백 (game-spec 25장). `test/v13` 설정은 기본 무기 = 유탄발사기, 수류탄 3 |
+| (서버 없음) | 높이 공통 벡터: `g++ -std=c++20 -I. test/height_vectors_gen.cpp ObstacleMap.cpp -o hvgen` → `./hvgen ../../map/v11/out/obstacles.bmp ../../map/v11/out/floor.raw > test/height_vectors.json`. 클라는 Unity 메뉴 `Blockov/Test/Height Vectors`로 같은 결과인지 확인 |
 | ~~`test/war` 10505 · `test/war_win` 10508~~ | v10 구역 격자(7×5) 전용 — v11에서 폐기, `v11_test.js`로 대체 |
 | `test/party` 10506 | `node test/party_test.js 127.0.0.1 10506` — 파티 코드·초대·파티장·추방·위치 |
 | `test/fill` 10507 | `node test/fill_test.js 127.0.0.1 10507` — 더미 토큰·진영 한도 |
 | `test/fill2` 10509 | 더미 `fill` 모드 확인용 (`../DummyClient/test/linux_harness.cpp`) |
 
-v8 공용 패킷 모듈은 `test/v8lib.js`. 기존 테스트도 v8 입장(54B)으로 갱신되어 있다.
+v8 공용 패킷 모듈은 `test/v8lib.js`. 기존 테스트도 v8 입장(54B)으로 갱신되어 있다. v13: 입장 버전 13, `SC_ENTER_GAME` 70B, 캐릭터 항목 55B.
+`item_test.js`의 에어드랍 위치 검사 2개는 v9 구역 격자(7×5) 기준이라 v11 맵 이후 무작위로 실패한다(v13 변경과 무관, 고칠 일).

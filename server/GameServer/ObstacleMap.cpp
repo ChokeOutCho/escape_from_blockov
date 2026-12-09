@@ -247,6 +247,158 @@ bool ObstacleMap::SegmentBlocked(float ax, float az, float bx, float bz, bool bu
 	return true;
 }
 
+////////////////////////////////////////////////////////////////////////
+// 높이 필드 (game-spec 24장)
+////////////////////////////////////////////////////////////////////////
+bool ObstacleMap::LoadFloor(const char* path, std::string& err)
+{
+	m_floorLoaded = false;
+	m_floor.clear();
+	m_floorCells = 0;
+	m_floorHash = 0;
+	std::ifstream f(path, std::ios::binary);
+	if (!f) { err = "file not found"; return false; }
+	std::vector<uint8_t> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+	const size_t n = (size_t)MapConst::WorldCellsX * MapConst::WorldCellsY;
+	if (b.size() != n) { err = "size mismatch (expected 960x480 bytes)"; return false; }
+	int bad = 0;
+	uint32_t h = 2166136261u;
+	for (size_t i = 0; i < n; i++)
+	{
+		// 올라설 수 있는 칸은 LOW만. 맵과 어긋난 값(벽·빈 칸 위의 높이)은 버린다
+		if (b[i] && (!m_loaded || (m_cells[i] & 3) != LOW)) { b[i] = 0; bad++; }
+		if (b[i] > 12) b[i] = 12;   // 최대 1.2m
+		if (b[i]) m_floorCells++;
+		h ^= b[i];
+		h *= 16777619u;
+	}
+	m_floor.swap(b);
+	m_floorHash = h;
+	m_floorLoaded = true;
+	if (bad) err = "ignored " + std::to_string(bad) + " cells that are not low cover";
+	return true;
+}
+
+bool ObstacleMap::CanEnter(int x, int z, float y, const uint8_t* destroyed, const HeightParams& hp, float tol) const
+{
+	uint8_t t = At(x, z);
+	if (t == EMPTY) return true;
+	if (t == WALL) return false;
+	if (t == DEST)
+	{
+		int id = CoverAt(x, z);
+		return destroyed && id >= 0 && destroyed[id];
+	}
+	float f = FloorAt(x, z);       // LOW
+	if (f <= 0) return false;      // 물·올라설 수 없는 낮은 엄폐물
+	return f <= y + hp.stepHeight + tol;
+}
+
+bool ObstacleMap::CircleBlockedAt(float x, float z, float r, float y, const uint8_t* destroyed, const HeightParams& hp, float tol) const
+{
+	if (!m_loaded) return false;
+	int x0 = (int)floorf(x - r), x1 = (int)floorf(x + r);
+	int z0 = (int)floorf(z - r), z1 = (int)floorf(z + r);
+	for (int cz = z0; cz <= z1; cz++)
+		for (int cx = x0; cx <= x1; cx++)
+		{
+			if (CanEnter(cx, cz, y, destroyed, hp, tol)) continue;
+			float nx = x < cx ? (float)cx : (x > cx + 1 ? (float)cx + 1 : x);
+			float nz = z < cz ? (float)cz : (z > cz + 1 ? (float)cz + 1 : z);
+			float dx = x - nx, dz = z - nz;
+			if (dx * dx + dz * dz < r * r) return true;
+		}
+	return false;
+}
+
+float ObstacleMap::FootFloor(float x, float z, float r) const
+{
+	if (!m_floorLoaded) return 0;
+	float best = 0;
+	int x0 = (int)floorf(x - r), x1 = (int)floorf(x + r);
+	int z0 = (int)floorf(z - r), z1 = (int)floorf(z + r);
+	for (int cz = z0; cz <= z1; cz++)
+		for (int cx = x0; cx <= x1; cx++)
+		{
+			float f = FloorAt(cx, cz);
+			if (f <= best) continue;
+			float nx = x < cx ? (float)cx : (x > cx + 1 ? (float)cx + 1 : x);
+			float nz = z < cz ? (float)cz : (z > cz + 1 ? (float)cz + 1 : z);
+			float dx = x - nx, dz = z - nz;
+			if (dx * dx + dz * dz < r * r) best = f;
+		}
+	return best;
+}
+
+bool ObstacleMap::StepMove(VState& s, float ax, float az, float bx, float bz, float dt, float r,
+                           const uint8_t* destroyed, const HeightParams& hp, float tol, float* outX, float* outZ) const
+{
+	float dx = bx - ax, dz = bz - az;
+	float len = sqrtf(dx * dx + dz * dz);
+	if (dt < 0) dt = 0;
+	int n = (int)ceilf(len / 0.25f);
+	int nt = (int)ceilf(dt / 0.05f);
+	if (nt > n) n = nt;
+	if (n < 1) n = 1;
+	if (n > 4000) n = 4000;
+	const float sdt = dt / (float)n;
+	float px = ax, pz = az;
+	bool ok = true;
+	for (int i = 1; i <= n; i++)
+	{
+		float t = (float)i / (float)n;
+		float nx = ax + dx * t, nz = az + dz * t;
+		if (s.air) { s.y += s.vy * sdt - 0.5f * hp.gravity * sdt * sdt; s.vy -= hp.gravity * sdt; }   // 정확한 포물선 (조각 크기와 무관)
+		if (!CanEnter((int)floorf(nx), (int)floorf(nz), s.y, destroyed, hp, tol)) { ok = false; break; }
+		float f = FootFloor(nx, nz, r);
+		if (f > s.y + hp.stepHeight + tol) { ok = false; break; }   // 원이 발보다 높은 칸에 걸침
+		px = nx; pz = nz;
+		if (s.y < f)
+		{
+			s.y = f;                                    // 착지 또는 계단 오르기
+			if (s.vy <= 0) { s.vy = 0; s.air = false; }
+		}
+		else if (!s.air && s.y > f + 0.01f) { s.air = true; s.vy = 0; }   // 발밑이 꺼짐 → 떨어지기 시작
+	}
+	if (ok && CircleBlockedAt(px, pz, r, s.y, destroyed, hp, tol)) ok = false;
+	if (outX) *outX = px;
+	if (outZ) *outZ = pz;
+	return ok;
+}
+
+void ObstacleMap::LobLanding(float ax, float az, float bx, float bz, float& lx, float& lz) const
+{
+	float dx = bx - ax, dz = bz - az;
+	float len = sqrtf(dx * dx + dz * dz);
+	int n = (int)ceilf(len / 0.25f);
+	if (n > 4000) n = 4000;
+	lx = ax; lz = az;
+	for (int i = 1; i <= n; i++)
+	{
+		float t = (float)i / (float)n;
+		float px = ax + dx * t, pz = az + dz * t;
+		if (At((int)floorf(px), (int)floorf(pz)) == WALL) break;
+		lx = px; lz = pz;
+	}
+}
+
+float ObstacleMap::BulletDistance(float ax, float az, float dx, float dz, float maxDist, const uint8_t* destroyed) const
+{
+	if (!m_loaded) return maxDist;
+	for (float d = 0.1f; d < maxDist; d += 0.1f)
+	{
+		int cx = (int)floorf(ax + dx * d), cz = (int)floorf(az + dz * d);
+		uint8_t t = At(cx, cz);
+		if (t == WALL) return d;
+		if (t == DEST)
+		{
+			int id = CoverAt(cx, cz);
+			if (!(destroyed && id >= 0 && destroyed[id])) return d;
+		}
+	}
+	return maxDist;
+}
+
 bool ObstacleMap::FindFree(float& x, float& z, float r, float maxDist) const
 {
 	if (!CircleBlocked(x, z, r)) return true;

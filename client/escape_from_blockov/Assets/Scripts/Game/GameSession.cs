@@ -26,6 +26,10 @@ namespace Blockov.Game
         /// <summary>v10 들고 있을 때 이동속도 배율 / 예열(ms, 기관총)</summary>
         public float MoveMult = 1f;
         public ushort SpinUpMs;
+        /// <summary>v13 (game-spec 25장): 0 직사 / 1 유탄(짧게 = 직사 후 폭발, 길게 = 곡사) / 2 투척(수류탄). 폭발 반경(m)</summary>
+        public byte Kind;
+        public float BlastRadius;
+        public bool Explosive => Kind != 0;
         public string Name;
     }
 
@@ -80,6 +84,9 @@ namespace Blockov.Game
         public static byte WeaponId;
         /// <summary>서버가 읽은 엄폐물 맵의 해시 (클라 ObstacleMap.Hash와 달라야 할 이유가 없음)</summary>
         public static uint MapHash;
+        public static uint FloorHash;          // v13 서버 바닥 높이 해시 (클라 ObstacleMap.FloorHash와 비교)
+        // v13 높이·점프 (game-spec 24장). 서버 game_config.txt jump_velocity/gravity/step_height/jump_cooldown_ms와 같게
+        public const float JumpVelocity = 9.5f, Gravity = 30f, StepHeight = 0.4f, JumpCooldown = 0.6f;
         /// <summary>Shift 달리기 속도 배율 (서버 설정 sprint_multiplier)</summary>
         public static float SprintMultiplier = 1.2f;
         /// <summary>서버 전체 접속 인원 (SC_PLAYER_COUNT, 입장·퇴장 시 서버가 방송)</summary>
@@ -116,6 +123,7 @@ namespace Blockov.Game
             MapHash = r.ReadUInt32();
             SprintMultiplier = r.ReadFloat();
             MyTeam = r.Remaining >= 1 ? r.ReadByte() : (byte)0;     // v8
+            FloorHash = r.Remaining >= 4 ? r.ReadUInt32() : 0u;      // v13
 
             var net = NetworkManager.Instance;
             net.Clock.InitFromServerTime(serverTime, net.LocalTimeMsExact);
@@ -131,6 +139,7 @@ namespace Blockov.Game
             SpecialWeaponId = 0;
             SpecialDurability = 0;
             Bandages = 0;
+            Grenades = 0;
             WarSession.Reset();
         }
 
@@ -156,7 +165,8 @@ namespace Blockov.Game
                     Durability = r.ReadUInt16(),
                     Slot = r.ReadByte(),
                 };
-                r.Skip(2);
+                d.Kind = r.ReadByte();           // v13: 예약 2B → kind, 폭발 반경(0.1m) (25장)
+                d.BlastRadius = r.ReadByte() * 0.1f;
                 d.MoveMult = r.ReadFloat();      // v10 (42B)
                 d.SpinUpMs = r.ReadUInt16();
                 if (!(d.MoveMult > 0.05f && d.MoveMult < 5f)) d.MoveMult = 1f;
@@ -209,6 +219,8 @@ namespace Blockov.Game
                 case 3: return "저격총";
                 case 4: return "기관총";
                 case 5: return "소총";
+                case 6: return "유탄발사기";
+                case 7: return "수류탄";
                 default: return id == 0 ? "없음" : $"무기 {id}";
             }
         }
@@ -218,6 +230,20 @@ namespace Blockov.Game
         ////////////////////////////////////////////////////////////////
         public const byte SlotSpecial = 1, SlotPistol = 2, SlotBandage = 3;
         public const int MaxBandages = 5;
+        // v13 곡사·투척 (game-spec 25장)
+        public static byte Grenades;
+        public const int MaxGrenades = 3;
+        public const float LobMinDist = 4f, LobCycleSeconds = 1.2f, LobHoldSeconds = 0.2f, ThrowCooldown = 0.8f;
+        public const float GrenadeFuseSeconds = 1.2f;     // weapons.txt 수류탄 fuseMs (내 화면 연출용, 다른 사람 것은 SC_LOB.FuseMs)
+        /// <summary>투척 무기 정의 (kind 2, 수류탄). 없으면 null</summary>
+        public static WeaponDef ThrowWeapon { get { foreach (var w in Weapons.Values) if (w.Kind == 2) return w; return null; } }
+        /// <summary>곡사·투척 비행 시간 (서버 LobFlightMs와 같음): 0.6초 + 0.8초 × 거리/사거리</summary>
+        public static int LobFlightMs(float dist, float range)
+        {
+            float k = range > 0.01f ? dist / range : 0f;
+            k = k < 0 ? 0 : (k > 1 ? 1 : k);
+            return 600 + (int)(800f * k);
+        }
         public const float BandageSeconds = 3f;       // v10 서버 bandage_ms
         public const int BandageHeal = 30;            // 서버 bandage_heal (22.3)
         public const float BandageMoveMult = 0.5f;     // 붕대 사용 중 걷기 속도 배율 (21.4)
@@ -276,6 +302,7 @@ namespace Blockov.Game
             }
             SpecialDurability = r.ReadUInt16();
             Bandages = r.ReadByte();
+            Grenades = r.Remaining >= 1 ? r.ReadByte() : (byte)0;     // v13 (25장)
             if (Equipped == SlotSpecial && SpecialWeaponId == 0) Equipped = SlotPistol;
             WeaponId = Equipped == SlotSpecial ? SpecialWeaponId : PistolWeaponId;
         }

@@ -36,6 +36,22 @@ struct GameConfig
 
 	std::string weaponsFile = "weapons.txt";
 	std::string obstacleMapFile = "../../map/obstacles.bmp";
+	std::string floorMapFile;          // v13 바닥 높이 (비우면 obstacle_map과 같은 폴더의 floor.raw)
+	// v13 높이·점프 (game-spec 24장). 클라 GameSession 상수와 같게 유지
+	float jumpVelocity = 9.5f;         // 최고 높이 v²/2g = 1.5m, 체공 2v/g = 0.63초
+	float gravity = 30.0f;
+	float stepHeight = 0.4f;
+	int jumpCooldownMs = 600;
+	float heightTolerance = 0.3f;
+	// v13 곡사·폭발 (game-spec 25장)
+	int maxGrenades = 3;
+	int respawnGrenades = 1;           // 부활(입장)할 때 수류탄 수. 본진 진열대에서 이만큼 채운다
+	float knockbackMax = 6.0f;         // 폭발 중심에서 밀려나는 최대 거리 (반경 끝에서 0)
+	int knockbackMs = 300;
+	float blastMinMult = 0.3f;         // 반경 끝 피해 배율
+	float selfBlastMult = 0.5f;        // 내 폭발에 내가 맞을 때
+	float lobMinDist = 4.0f;           // 곡사 최소 거리 (클라 진동 범위)
+	int throwCooldownMs = 800;
 	float sprintMultiplier = 1.2f;     // Shift 달리기 속도 배율 (클라에 SC_ENTER_GAME으로 전달)
 
 	// v6 아이템·구르기·에어드랍·가방 (game-spec 6)
@@ -177,6 +193,20 @@ private:
 		else if (k == "default_weapon_id") defaultWeaponId = n;
 		else if (k == "weapons_file") weaponsFile = v;
 		else if (k == "obstacle_map") obstacleMapFile = v;
+		else if (k == "floor_map") floorMapFile = v;
+		else if (k == "jump_velocity") jumpVelocity = fl;
+		else if (k == "gravity") gravity = fl;
+		else if (k == "step_height") stepHeight = fl;
+		else if (k == "jump_cooldown_ms") jumpCooldownMs = n;
+		else if (k == "height_tolerance") heightTolerance = fl;
+		else if (k == "max_grenades") maxGrenades = n;
+		else if (k == "respawn_grenades") respawnGrenades = n;
+		else if (k == "knockback_max") knockbackMax = fl;
+		else if (k == "knockback_ms") knockbackMs = n;
+		else if (k == "blast_min_mult") blastMinMult = fl;
+		else if (k == "self_blast_mult") selfBlastMult = fl;
+		else if (k == "lob_min_dist") lobMinDist = fl;
+		else if (k == "throw_cooldown_ms") throwCooldownMs = n;
 		else if (k == "sprint_multiplier") sprintMultiplier = fl;
 		else if (k == "airdrop_interval_ms") airdropIntervalMs = n;
 		else if (k == "airdrop_notice_ms") airdropNoticeMs = n;

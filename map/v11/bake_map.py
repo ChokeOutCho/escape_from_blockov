@@ -6,6 +6,7 @@
   obstacles.bmp   충돌 판정 (서버·DummyClient). 색 규칙은 COLL_COLORS
   ground.png      바닥 재질 인덱스 (Unity 임포터용, 값 = GROUND 인덱스)
   height.png      화면용 높이 (0=지면, 255=plateau_height). 서버는 쓰지 않음
+  floor.raw       바닥 높이 (올라설 수 있는 낮은 엄폐물 윗면, u8 0.1m, 아래 줄부터). floor_map.py
   objects.json    배치 오브젝트 목록 (type/x/z/rot/w/d/variant). Unity는 type → 프리팹 대응표로 생성
   points.json     거점 목록
   preview.png     확인용 미리보기 (위: 화면 근사, 아래: 충돌 판정)
@@ -787,6 +788,9 @@ def bake(src, out_dir):
     with open(os.path.join(out_dir, "objects.json"), "w", encoding="utf-8") as fp:
         json.dump({"map": meta["name"], "width": W, "height": H, "ground_materials": GROUND,
                    "plateau_height": meta["plateau_height"], "objects": objects}, fp, ensure_ascii=False, indent=0)
+    # 바닥 높이 (올라설 수 있는 낮은 엄폐물 윗면, br-mode-design 1.3.1)
+    import floor_map
+    floor_map.write_floor(out_dir)
     # 거점 연결표 (영토 인접, point_links): 오른쪽 절반은 좌우 복제
     MIRROR_ID = {"A": "B", "N1": "N3", "M1": "M3", "S1": "S5", "S2": "S4"}
     ids = [p_["id"] for p_ in pts_out]

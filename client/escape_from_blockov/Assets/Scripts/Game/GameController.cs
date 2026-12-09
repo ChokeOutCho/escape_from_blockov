@@ -235,6 +235,10 @@ namespace Blockov.Game
                     if (Local != null) Local.OnInventory();
                     break;
                 case PacketType.SC_ROLL: OnRoll(r); break;
+                case PacketType.SC_JUMP: OnJump(r); break;
+                case PacketType.SC_LOB: OnLob(r); break;
+                case PacketType.SC_EXPLOSION: OnExplosion(r); break;
+                case PacketType.SC_KNOCKBACK: OnKnockback(r); break;
                 case PacketType.SC_HP: OnHp(r); break;
                 case PacketType.SC_CONTAINER_CREATE: if (Containers != null) Containers.OnCreate(r); break;
                 case PacketType.SC_CONTAINER_DELETE: if (Containers != null) Containers.OnDelete(r); break;
@@ -261,6 +265,7 @@ namespace Blockov.Game
                 ushort hp = r.ReadUInt16(), maxHp = r.ReadUInt16();
                 byte weapon = r.ReadByte();
                 byte flags = r.ReadByte();
+                float y = r.ReadByte() * 0.1f;      // v13 발 높이
                 if (id == GameSession.MyPlayerId) continue;
                 if ((flags & NetConst.CreateFlagSpawn) != 0) SpawnEffect.Play(new Vector2(x, z));   // 방금 스폰한 플레이어
 
@@ -269,7 +274,7 @@ namespace Blockov.Game
                     var go = new GameObject();
                     rc = go.AddComponent<RemoteCharacter>();
                     rc.Init(id, name, false, GameSession.CharacterRadius);
-                    rc.SetPosition(x, z);
+                    rc.SetPosition(x, z, y);
                     rc.SetAim(aim);
                     _remotes[id] = rc;
                 }
@@ -281,7 +286,7 @@ namespace Blockov.Game
                 if ((flags & NetConst.CreateFlagDowned) != 0) { if (!rc.IsDowned) rc.SetDowned(GameSession.DownedHpMax * 0.5f, DownedDecay); }
                 else if (rc.IsDowned) rc.StandUp(hp);
                 // 생성 시점의 상태를 렌더 시각에 두어 곧바로 보이게 한다 (이후 SC_MOVE는 보낸 클라 시각이라 now보다 이전일 수 있음)
-                rc.AddSnapshot(now - ServerClock.InterpDelayMs, x, z, vx, vz, aim);
+                rc.AddSnapshot(now - ServerClock.InterpDelayMs, x, z, vx, vz, aim, y);
             }
         }
 
@@ -304,6 +309,7 @@ namespace Blockov.Game
             uint id = r.ReadUInt32();
             float x = r.ReadFloat(), z = r.ReadFloat(), vx = r.ReadFloat(), vz = r.ReadFloat(), aim = r.ReadFloat();
             uint t = r.ReadUInt32();
+            float y = r.Remaining >= 1 ? r.ReadByte() * 0.1f : 0f;     // v13 발 높이 (서버 계산)
             if (_remotes.TryGetValue(id, out var rc) && rc != null)
             {
                 // v12 (23장): 받은 시각이 아니라 보낸 클라가 찍은 시각(서버 검증)으로 보간 → 서버 틱·네트워크·프레임 흔들림 제거
@@ -311,8 +317,63 @@ namespace Blockov.Game
                 double now = net.EstServerNow;
                 double st = ServerTimeNear(t, now);
                 net.Clock.ObserveRemoteLag(now - st);
-                rc.AddSnapshot(st, x, z, vx, vz, aim);
+                rc.AddSnapshot(st, x, z, vx, vz, aim, y);
             }
+        }
+
+        /// <summary>v13 SC_LOB (game-spec 25장): 다른 사람의 유탄 곡사·수류탄 (내 것은 보낼 때 바로 그린다)</summary>
+        void OnLob(PacketReader r)
+        {
+            r.ReadUInt32();                         // shooter
+            byte weapon = r.ReadByte();
+            float ox = r.ReadFloat(), oz = r.ReadFloat(), oy = r.ReadByte() * 0.1f;
+            float tx = r.ReadFloat(), tz = r.ReadFloat(), ty = r.ReadByte() * 0.1f;
+            r.ReadUInt32();                         // start (서버 시각)
+            float flight = r.ReadUInt16() / 1000f, fuse = r.ReadUInt16() / 1000f;
+            bool grenade = GameSession.Weapons.TryGetValue(weapon, out var w) && w.Kind == 2;
+            Explosives.SpawnLob(new Vector3(ox, oy + 1.3f, oz), new Vector3(tx, ty + 0.15f, tz), flight, fuse, grenade);
+            SoundManager.PlayAt(grenade ? SoundManager.Step : SoundManager.Shotgun, new Vector2(ox, oz));
+        }
+
+        /// <summary>v13 SC_EXPLOSION (25.3): 폭발 연출·소리. 피해·넉백은 SC_DAMAGE·SC_KNOCKBACK</summary>
+        void OnExplosion(PacketReader r)
+        {
+            r.ReadUInt32();
+            r.ReadByte();
+            float x = r.ReadFloat(), z = r.ReadFloat(), y = r.ReadByte() * 0.1f;
+            float radius = r.ReadByte() * 0.1f;
+            Explosives.SpawnExplosion(new Vector3(x, y, z), radius);
+            SoundManager.PlayAt(SoundManager.CoverBreak, new Vector2(x, z));
+        }
+
+        /// <summary>v13 SC_KNOCKBACK (25.4): 본인이면 도착점까지 미끄러지고, 원격이면 구르기처럼 시작·도착 스냅샷</summary>
+        void OnKnockback(PacketReader r)
+        {
+            uint id = r.ReadUInt32();
+            float sx = r.ReadFloat(), sz = r.ReadFloat(), ex = r.ReadFloat(), ez = r.ReadFloat();
+            uint t = r.ReadUInt32();
+            float dur = r.ReadUInt16() / 1000f;
+            float ey = r.ReadByte() * 0.1f;
+            if (id == GameSession.MyPlayerId)
+            {
+                if (Local != null && !LocalDead) Local.StartKnockback(new Vector2(sx, sz), new Vector2(ex, ez), dur);
+                return;
+            }
+            if (!_remotes.TryGetValue(id, out var rc) || rc == null) return;
+            double st = ServerTimeNear(t, NetworkManager.Instance.EstServerNow);
+            float aim = rc.AimAngle;
+            rc.AddSnapshot(st, sx, sz, 0, 0, aim);
+            rc.AddSnapshot(st + dur * 1000.0, ex, ez, 0, 0, aim, ey);
+        }
+
+        /// <summary>v13 SC_JUMP (game-spec 24장): 보간 시각이 시작 시각에 닿으면 포물선 연출</summary>
+        void OnJump(PacketReader r)
+        {
+            uint id = r.ReadUInt32();
+            uint t = r.ReadUInt32();
+            float y = r.ReadByte() * 0.1f;
+            if (!_remotes.TryGetValue(id, out var rc) || rc == null) return;
+            rc.AddJump(ServerTimeNear(t, NetworkManager.Instance.EstServerNow), y);
         }
 
         /// <summary>UINT32 서버 시각 → now 근처의 double 시각 (wrap 처리)</summary>
@@ -394,9 +455,10 @@ namespace Blockov.Game
             }
 
             var dir = new Vector2(dx, dz);
+            float sy = src != null ? src.transform.position.y : 0f;     // v13 쏜 사람 발 높이 (연출)
             SoundManager.PlayAt(SoundManager.FireClip(w), new Vector2(ox, oz));
             for (byte i = 0; i < w.Pellets; i++)
-                _observerShots.Add(Projectile.Spawn(shooter, seq, i, false, new Vector2(ox, oz), GameSession.PelletDir(dir, seed, i, w.SpreadDeg), w));
+                _observerShots.Add(Projectile.Spawn(shooter, seq, i, false, new Vector2(ox, oz), GameSession.PelletDir(dir, seed, i, w.SpreadDeg), w, sy));
         }
 
         // 원격 구르기: 시작 → 도착(0.25초) 스냅샷 (game-spec 4.2)

@@ -25,7 +25,7 @@ namespace Blockov.Game
         readonly HashSet<uint> _hit = new HashSet<uint>();
 
         public static Projectile Spawn(uint shooterId, uint shotSeq, byte pellet, bool isLocal,
-                                       Vector2 origin, Vector2 dir, WeaponDef w)
+                                       Vector2 origin, Vector2 dir, WeaponDef w, float shooterY = 0f)
         {
             // v10 (20.10): 구체 대신 짧고 약간 두꺼운 궤적 (진행 방향으로 늘린 상자, 꼬리가 탄 위치를 따라온다)
             var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -54,6 +54,7 @@ namespace Blockov.Game
             p._renderer.SetPropertyBlock(mpb);
             p._width = Mathf.Clamp(w.ProjectileRadius * 0.6f, 0.1f, 0.18f);
             p._origin = origin;
+            p._y = 1.3f + shooterY;      // v13: 쏜 사람 발 높이 (낮은 구조물 위, 연출만 — 판정은 2D)
             p.Place();
             return p;
         }
@@ -61,13 +62,14 @@ namespace Blockov.Game
         const float TracerLength = 1.6f;
         Renderer _renderer;
         float _width = 0.12f;
+        float _y = 1.3f;
         Vector2 _origin;
         void Place()
         {
             float len = Mathf.Clamp(_traveled + 0.3f, 0.3f, TracerLength);
             var tail = _pos - _dir * len;
             var mid = (_pos + tail) * 0.5f;
-            transform.position = new Vector3(mid.x, 1.3f, mid.y);
+            transform.position = new Vector3(mid.x, _y, mid.y);
             transform.rotation = Quaternion.LookRotation(new Vector3(_dir.x, 0, _dir.y), Vector3.up);
             transform.localScale = new Vector3(_width, _width * 0.8f, len);
             if (_renderer != null && !IsLocal) _renderer.enabled = FogOfWar.Visible(_pos);     // 시야 밖 탄은 숨김

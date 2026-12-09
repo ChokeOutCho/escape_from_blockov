@@ -388,7 +388,7 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 			w.intervalMs = r.U16(); w.radius = r.F();
 			w.magazine = r.U16(); w.reloadMs = r.U16();
 			w.spreadDeg = r.F(); w.pellets = r.U8(); r.U8();    // spread, pellets, pierce
-			r.F(); w.durability = r.U16(); w.slot = r.U8(); r.Skip(2);   // jitterDeg, durability, slot, reserved (36B)
+			r.F(); w.durability = r.U16(); w.slot = r.U8(); w.kind = r.U8(); r.U8();   // jitterDeg, durability, slot, v13 kind·폭발 반경 (36B)
 			w.moveMult = r.F(); w.spinUpMs = r.U16();                    // v10 (42B)
 			if (!(w.moveMult > 0.05f && w.moveMult < 5.0f)) w.moveMult = 1.0f;
 			if (w.pellets < 1) w.pellets = 1;
@@ -494,6 +494,7 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 			p.x = r.F(); p.z = r.F(); p.vx = r.F(); p.vz = r.F();
 			r.F(); r.U16(); r.U16(); r.U8();           // aim, hp, maxHp, weapon
 			uint8_t flags = r.U8();
+			r.U8();                                     // v13 발 높이 (더미는 쓰지 않음)
 			p.team = (flags & CREATE_FLAG_TEAM_R) ? 1 : 0;
 			p.downed = (flags & CREATE_FLAG_DOWNED) != 0;
 			p.t = now;
@@ -536,6 +537,27 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		RemotePlayer& p = it->second;
 		p.x = r.F(); p.z = r.F(); p.vx = r.F(); p.vz = r.F();
 		p.t = now;
+		return;
+	}
+	case PT_SC_KNOCKBACK:
+	{
+		// v13 폭발 넉백 (25.4): 서버가 정한 도착점으로. 원격이면 구르기처럼 도착점으로 옮기고 그 대상의 미보고 명중은 버린다
+		uint32_t id = r.U32();
+		r.F(); r.F();
+		float ex = r.F(), ez = r.F();
+		if (!r.Ok()) return;
+		if (id == m_myId)
+		{
+			m_x = ex; m_z = ez; m_vx = m_vz = 0;
+			m_rolling = false;
+			m_nextTurn = now;
+			m_forceMove = true;
+			return;
+		}
+		auto it = m_remotes.find(id);
+		if (it == m_remotes.end()) return;
+		it->second.x = ex; it->second.z = ez; it->second.vx = it->second.vz = 0; it->second.t = now + 300;
+		m_hits.erase(std::remove_if(m_hits.begin(), m_hits.end(), [id](const PendingHit& h) { return h.targetId == id; }), m_hits.end());
 		return;
 	}
 	case PT_SC_POSITION_CORRECT:
@@ -1730,7 +1752,7 @@ void Dummy::RackTick(uint32_t now)
 	if (MapConst::RegionOfPos(m_x, m_z) != War::BasePoint(m_team)) return;
 	uint8_t ids[8];
 	int n = 0;
-	for (int i = 0; i < m_defCount && n < 8; i++) if (m_defs[i].slot == 1) ids[n++] = m_defs[i].id;
+	for (int i = 0; i < m_defCount && n < 8; i++) if (m_defs[i].slot == 1 && m_defs[i].kind == 0) ids[n++] = m_defs[i].id;     // v13: 유탄발사기는 고르지 않는다 (아군 폭발 피해)
 	if (n == 0) return;
 	PacketWriter w(PT_CS_TAKE_RACK);
 	w.W8(ids[RandInt(0, n - 1)]);

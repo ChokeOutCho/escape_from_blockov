@@ -10,7 +10,7 @@ const T = {
   CS_PARTY_REPLY: 3016, CS_PARTY_LEAVE: 3017, CS_PARTY_KICK: 3018,
   CS_REVIVE: 3019, CS_TEAM_COUNT_REQ: 3020, CS_LOBBY_CREATE: 3021, CS_LOBBY_JOIN: 3022, CS_LOBBY_KICK: 3023, CS_LOBBY_BOT: 3024,
   CS_LOBBY_START: 3025, CS_LOBBY_LEAVE: 3026,
-  SC_ENTER_GAME: 3100, SC_WEAPON_DEFS: 3101, SC_CREATE: 3102, SC_DELETE: 3103, SC_MOVE: 3104, SC_CORRECT: 3105,
+  SC_ENTER_GAME: 3100, SC_WEAPON_DEFS: 3101, SC_CREATE: 3102, SC_DELETE: 3103, SC_MOVE: 3104, SC_CORRECT: 3105, SC_JUMP: 3147, CS_JUMP: 3030, CS_LOB: 3031, SC_LOB: 3148, SC_EXPLOSION: 3149, SC_KNOCKBACK: 3150, CS_RELOAD: 3027,
   SC_FIRE: 3106, SC_DAMAGE: 3107, SC_DIE: 3108, SC_SCORE: 3110, SC_RANK: 3111, SC_KICK: 3112, SC_PONG: 3113,
   SC_PLAYER_COUNT: 3114, SC_INVENTORY: 3115, SC_ROLL: 3116, SC_HP: 3117, SC_C_CREATE: 3118, SC_C_DELETE: 3119, SC_AIRDROP: 3121,
   SC_COVER_STATE: 3123, SC_FORECAST: 3124,
@@ -42,11 +42,16 @@ function parse(p) {
   const t = p.readUInt16LE(0); const m = { type: t, name: NAMES[t] || t, len: p.length };
   switch (t) {
     case T.SC_ENTER_GAME: Object.assign(m, { result: p[2], id: p.readUInt32LE(3), x: p.readFloatLE(8), z: p.readFloatLE(12), hp: p.readUInt16LE(16),
-      server: p.readUInt32LE(29), team: p.length >= 66 ? p[65] : -1 }); break;
-    case T.SC_CREATE: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 54;
+      server: p.readUInt32LE(29), team: p.length >= 66 ? p[65] : -1, floorHash: p.length >= 70 ? p.readUInt32LE(66) : null }); break;
+    case T.SC_CREATE: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 55;
       m.list.push({ id: p.readUInt32LE(o), x: p.readFloatLE(o + 28), z: p.readFloatLE(o + 32), hp: p.readUInt16LE(o + 48), flags: p[o + 53] }); } break;
     case T.SC_DELETE: m.ids = []; for (let i = 0; i < p[2]; i++) m.ids.push(p.readUInt32LE(3 + i * 4)); break;
-    case T.SC_MOVE: Object.assign(m, { id: p.readUInt32LE(2), x: p.readFloatLE(6), z: p.readFloatLE(10), t: p.length >= 30 ? p.readUInt32LE(26) : null }); break;   // v12 TimeMs
+    case T.SC_MOVE: Object.assign(m, { id: p.readUInt32LE(2), x: p.readFloatLE(6), z: p.readFloatLE(10), t: p.length >= 30 ? p.readUInt32LE(26) : null, y: p.length >= 31 ? p[30] / 10 : null }); break;   // v12 TimeMs, v13 Y
+    case T.SC_JUMP: Object.assign(m, { id: p.readUInt32LE(2), t: p.readUInt32LE(6), y: p[10] / 10 }); break;   // v13
+    case T.SC_INVENTORY: Object.assign(m, { equipped: p[2], special: p[3], dur: p.readUInt16LE(4), bandages: p[6], grenades: p.length >= 8 ? p[7] : null }); break;
+    case T.SC_LOB: Object.assign(m, { shooter: p.readUInt32LE(2), weapon: p[6], ox: p.readFloatLE(7), oz: p.readFloatLE(11), oy: p[15] / 10, tx: p.readFloatLE(16), tz: p.readFloatLE(20), ty: p[24] / 10, start: p.readUInt32LE(25), flight: p.readUInt16LE(29), fuse: p.readUInt16LE(31) }); break;
+    case T.SC_EXPLOSION: Object.assign(m, { shooter: p.readUInt32LE(2), weapon: p[6], x: p.readFloatLE(7), z: p.readFloatLE(11), y: p[15] / 10, radius: p[16] / 10 }); break;
+    case T.SC_KNOCKBACK: Object.assign(m, { id: p.readUInt32LE(2), sx: p.readFloatLE(6), sz: p.readFloatLE(10), ex: p.readFloatLE(14), ez: p.readFloatLE(18), t: p.readUInt32LE(22), dur: p.readUInt16LE(26), y: p[28] / 10 }); break;
     case T.SC_ROLL: Object.assign(m, { id: p.readUInt32LE(2), sx: p.readFloatLE(6), sz: p.readFloatLE(10), ex: p.readFloatLE(14), ez: p.readFloatLE(18), t: p.length >= 26 ? p.readUInt32LE(22) : null }); break;
     case T.SC_CORRECT: Object.assign(m, { x: p.readFloatLE(2), z: p.readFloatLE(6), seq: p.readUInt16LE(10) }); break;
     case T.SC_FIRE: Object.assign(m, { shooter: p.readUInt32LE(2), seq: p.readUInt32LE(6) }); break;
@@ -119,7 +124,7 @@ class Bot {
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
   last(type, pred = () => true) { for (let i = this.all.length - 1; i >= 0; i--) if (this.all[i].type === type && pred(this.all[i])) return this.all[i]; return null; }
   // v8 입장: team 0 L / 1 R, mode 0 혼자 / 1 생성 / 2 참가, code 6자, token 16자
-  enterPacket(name, team = 0, mode = 0, code = '', token = '', version = 12) {
+  enterPacket(name, team = 0, mode = 0, code = '', token = '', version = 13) {
     return new W(T.CS_ENTER_GAME).u32(version).name(name).u8(team).u8(mode).ascii(code, 6).ascii(token, 16);
   }
   async enter(name, team = 0, mode = 0, code = '', token = '') {
@@ -148,8 +153,8 @@ class Bot {
   }
   capture(regionNo, begin = 1) { this.send(new W(T.CS_CAPTURE).u8(begin).u8(regionNo)); }
   // v9 로비 (입장 전)
-  lobbyCreate(name, version = 12) { this.send(new W(T.CS_LOBBY_CREATE).u32(version).name(name)); }
-  lobbyJoin(name, code, version = 12) { this.send(new W(T.CS_LOBBY_JOIN).u32(version).name(name).ascii(code, 6)); }
+  lobbyCreate(name, version = 13) { this.send(new W(T.CS_LOBBY_CREATE).u32(version).name(name)); }
+  lobbyJoin(name, code, version = 13) { this.send(new W(T.CS_LOBBY_JOIN).u32(version).name(name).ascii(code, 6)); }
   // 입장 시퀀스 뒤 위치·id 채우기 (로비 시작으로 들어간 경우)
   async adopt(me) {
     this.me = me; this.x = me.x; this.z = me.z; this.id = me.id; this.team = me.team;

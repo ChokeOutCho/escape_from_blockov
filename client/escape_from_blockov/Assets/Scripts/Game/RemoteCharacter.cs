@@ -18,6 +18,7 @@ namespace Blockov.Game
             public Vector2 Pos;
             public Vector2 Vel;
             public float Aim;
+            public float Y;         // v13 발 높이
         }
 
         const int MaxSnapshots = 32;
@@ -31,14 +32,23 @@ namespace Blockov.Game
 
         readonly List<Snapshot> _snaps = new List<Snapshot>(MaxSnapshots);
 
-        public void AddSnapshot(double serverTime, float x, float z, float vx, float vz, float aim)
+        // v13 점프 연출 (game-spec 24장): SC_MOVE.Y(10Hz) 보간 위에 SC_JUMP 시작 시각부터 포물선을 겹친다 (더 높은 쪽)
+        double _jumpT = double.NaN;
+        float _jumpY;
+        public void AddJump(double serverTime, float startY) { _jumpT = serverTime; _jumpY = startY; }
+
+        public void AddSnapshot(double serverTime, float x, float z, float vx, float vz, float aim) => AddSnapshot(serverTime, x, z, vx, vz, aim, LastY);
+
+        float LastY => _snaps.Count > 0 ? _snaps[_snaps.Count - 1].Y : 0f;
+
+        public void AddSnapshot(double serverTime, float x, float z, float vx, float vz, float aim, float y)
         {
             bool smooth = _hasRenderTime && _snaps.Count > 0;
             Vector2 before = smooth ? Sample(_lastRenderTime, out _) : Vector2.zero;
             // 순서 보장 (같은 시각이면 최신으로 교체)
             if (_snaps.Count > 0 && serverTime <= _snaps[_snaps.Count - 1].T)
                 serverTime = _snaps[_snaps.Count - 1].T + 0.001;
-            _snaps.Add(new Snapshot { T = serverTime, Pos = new Vector2(x, z), Vel = new Vector2(vx, vz), Aim = aim });
+            _snaps.Add(new Snapshot { T = serverTime, Pos = new Vector2(x, z), Vel = new Vector2(vx, vz), Aim = aim, Y = y });
             if (_snaps.Count > MaxSnapshots) _snaps.RemoveAt(0);
 
             if (smooth)
@@ -46,6 +56,38 @@ namespace Blockov.Game
                 _err += before - Sample(_lastRenderTime, out _);
                 if (_err.sqrMagnitude > ErrorSnapDist * ErrorSnapDist) _err = Vector2.zero;
             }
+        }
+
+        /// <summary>렌더 시각의 발 높이: 스냅샷 Y 보간, 점프 중이면 포물선과 비교해 높은 쪽</summary>
+        public float SampleY(double renderTime)
+        {
+            int n = _snaps.Count;
+            float y = 0f;
+            if (n > 0)
+            {
+                if (renderTime <= _snaps[0].T) y = _snaps[0].Y;
+                else if (renderTime >= _snaps[n - 1].T) y = _snaps[n - 1].Y;
+                else
+                    for (int i = n - 2; i >= 0; i--)
+                        if (renderTime >= _snaps[i].T)
+                        {
+                            var a = _snaps[i]; var b = _snaps[i + 1];
+                            y = Mathf.Lerp(a.Y, b.Y, (float)((renderTime - a.T) / (b.T - a.T)));
+                            break;
+                        }
+            }
+            if (!double.IsNaN(_jumpT))
+            {
+                float t = (float)((renderTime - _jumpT) / 1000.0);
+                float air = 2f * GameSession.JumpVelocity / GameSession.Gravity + 0.3f;
+                if (t >= 0f && t <= air)
+                {
+                    float arc = _jumpY + GameSession.JumpVelocity * t - 0.5f * GameSession.Gravity * t * t;
+                    if (arc > y) y = arc;
+                }
+                else if (t > air) _jumpT = double.NaN;
+            }
+            return y;
         }
 
         /// <summary>렌더 시각의 위치 (보간/외삽)</summary>
@@ -96,7 +138,7 @@ namespace Blockov.Game
                 p += _err;
             }
             else _err = Vector2.zero;
-            SetPosition(p.x, p.y);
+            SetPosition(p.x, p.y, SampleY(renderTime));
             SetAim(aim);
 
             // 오래된 스냅샷 정리 (렌더 시각보다 1초 이상 이전, 보간용으로 최소 2개 유지)

@@ -100,6 +100,26 @@ int main()
 			       obstacles.DestCells(), (int)obstacles.Covers().size(), obstacles.Hash());
 		else
 			printf("[warn] obstacle map %s not loaded: %s → 엄폐물 없이 실행\n", cfg.obstacleMapFile.c_str(), err.c_str());
+		// v13 바닥 높이 (game-spec 24장): 비우면 obstacle_map과 같은 폴더의 floor.raw
+		if (cfg.floorMapFile.empty())
+		{
+			size_t slash = cfg.obstacleMapFile.find_last_of("/\\");
+			cfg.floorMapFile = (slash == std::string::npos ? std::string() : cfg.obstacleMapFile.substr(0, slash + 1)) + "floor.raw";
+		}
+		{
+			std::string ferr;
+			if (obstacles.LoadFloor(cfg.floorMapFile.c_str(), ferr))
+			{
+				printf("floor map %s: %d cells, hash 0x%08X%s%s\n", cfg.floorMapFile.c_str(), obstacles.FloorCells(), obstacles.FloorHash(),
+				       ferr.empty() ? "" : " - ", ferr.c_str());
+				if (!ferr.empty()) GameLog("floor map: %s", ferr.c_str());
+			}
+			else
+			{
+				printf("[warn] floor map %s not loaded: %s → 올라설 수 있는 칸 없이 실행\n", cfg.floorMapFile.c_str(), ferr.c_str());
+				GameLog("floor map %s not loaded: %s", cfg.floorMapFile.c_str(), ferr.c_str());
+			}
+		}
 		// 진영전 깃발·부활 거점 (18.7)
 		std::vector<std::string> warn;
 		obstacles.FinalizeWarPoints(warn);
@@ -188,9 +208,10 @@ int main()
 		     sys.GetTotalSendKBps(), sys.GetTotalRecvKBps());
 #endif
 		Line("");
-		Line(" [Map]       %s: %s  wall %d  low %d  cover %d  flag %d  spawn %d  hash 0x%08X", cfg.obstacleMapFile.c_str(),
+		Line(" [Map]       %s: %s  wall %d  low %d  cover %d  flag %d  spawn %d  hash 0x%08X  floor %d 0x%08X", cfg.obstacleMapFile.c_str(),
 		     obstacles.Loaded() ? "loaded" : "NOT LOADED", obstacles.WallCells(), obstacles.LowCells(), (int)obstacles.Covers().size(),
-		     (int)obstacles.Flags().size(), (int)obstacles.SpawnPoints().size(), obstacles.Hash());
+		     (int)obstacles.Flags().size(), (int)obstacles.SpawnPoints().size(), obstacles.Hash(),
+		     obstacles.FloorCells(), obstacles.FloorHash());
 		Line("------------------------------- log -----------------------------------");
 		{
 			auto logs = GameLogBuffer::Instance().Tail(10);

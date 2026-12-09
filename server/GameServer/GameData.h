@@ -29,18 +29,38 @@ struct WeaponDef
 	uint8_t slot = 2;           // 1 특수 총, 2 기본 총
 	float moveMult = 1.0f;      // v10: 들고 있을 때 이동속도 배율 (weapons.txt 퍼센트 열, 예 -15 → 0.85)
 	uint16_t spinUpMs = 0;      // v10: 예열 시간 (기관총). 0 = 없음
+	// v13 곡사·폭발 (game-spec 25장): kind 0 직사 / 1 유탄(짧게 = 직사 후 폭발, 길게 = 곡사) / 2 투척(수류탄)
+	uint8_t kind = 0;
+	float blastRadius = 0;      // 폭발 반경 (m). damage = 폭발 중심 피해
+	uint16_t fuseMs = 0;        // 착탄 뒤 폭발까지 (수류탄)
+	bool Explosive() const { return kind != 0; }
 };
+const uint8_t WEAPON_KIND_DIRECT = 0, WEAPON_KIND_LAUNCHER = 1, WEAPON_KIND_THROW = 2;
+// 곡사·투척 비행 시간 (클라 GameSession.LobFlightMs와 같음): 0.6초 + 0.8초 × 거리/사거리
+inline uint16_t LobFlightMs(float dist, float range)
+{
+	float k = range > 0.01f ? dist / range : 0.0f;
+	k = k < 0 ? 0 : (k > 1 ? 1 : k);
+	return (uint16_t)(600 + (int)(800.0f * k));
+}
+const uint8_t SLOT_THROW = 5;     // weapons.txt slot 5 = 투척 (장착 무기가 아님, 수류탄 개수로 쓴다)
 
 class WeaponTable
 {
 public:
 	// 형식(공백 구분, # 주석):
-	// id name damage range speed intervalMs radius magazine reloadMs spreadDeg pellets pierce [jitterDeg durability slot [movePct spinUpMs]]
+	// id name damage range speed intervalMs radius magazine reloadMs spreadDeg pellets pierce [jitterDeg durability slot [movePct spinUpMs [kind blastRadius fuseMs]]]
 	// (v6 열 3개는 생략 가능: 0 0 2, v10 열 2개: 0 0). durability는 v10부터 쓰지 않음(탄창)
 	// maxRange: 시야 보장 거리(섹터 크기 × 시야 반경). 넘으면 잘라낸다 (game-spec 3.1)
 	bool Load(const char* path, float maxRange);
 	const WeaponDef* Find(uint8_t id) const;
 	const std::vector<WeaponDef>& All() const { return m_defs; }
+	// 투척 무기 (slot 5, 수류탄). 없으면 nullptr
+	const WeaponDef* Throwable() const
+	{
+		for (const auto& d : m_defs) if (d.kind == WEAPON_KIND_THROW) return &d;
+		return nullptr;
+	}
 	// 특수 총(slot 1) 목록 (에어드랍 내용물 선택용)
 	std::vector<const WeaponDef*> Specials() const
 	{

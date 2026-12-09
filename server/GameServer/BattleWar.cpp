@@ -668,6 +668,7 @@ void BattleContent::ChooseSpawnFor(GamePlayer* p, uint32_t now, bool forceBase, 
 void BattleContent::ResetForRespawn(GamePlayer* p, uint32_t now)
 {
 	p->state = PlayerState::Alive;
+	p->y = 0; p->vy = 0; p->air = false; p->vClock = 0; p->lastJumpAt = 0;     // v13
 	p->maxHp = (uint16_t)m_cfg.maxHp;
 	p->hp = p->maxHp;
 	p->weaponId = (uint8_t)m_cfg.defaultWeaponId;
@@ -680,6 +681,8 @@ void BattleContent::ResetForRespawn(GamePlayer* p, uint32_t now)
 	p->inBaseCol = false;
 	p->nextHealAt = 0;
 	p->bandages = (uint8_t)std::clamp(m_cfg.startBandages, 0, std::max(0, m_cfg.maxBandages));
+	p->grenades = m_weapons.Throwable() ? (uint8_t)std::clamp(m_cfg.respawnGrenades, 0, std::max(0, m_cfg.maxGrenades)) : 0;     // v13 (25Àå)
+	p->lastThrowAt = 0;
 	p->rolling = p->rollCheckPending = false;
 	p->rollUntil = now;
 	p->stamina = m_cfg.staminaMax;

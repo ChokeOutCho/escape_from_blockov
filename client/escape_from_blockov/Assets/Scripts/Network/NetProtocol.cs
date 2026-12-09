@@ -11,7 +11,7 @@ namespace Blockov.Net
         public const int HeaderSize = 5;
         public const int MaxPayload = 512;    // 서버 PAYLOAD_LEN_DEFAULT
 
-        public const uint ProtocolVersion = 12;  // v12: 이동·구르기에 보낸 클라의 서버 시각 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·빈사·로비 (game-spec 19장)
+        public const uint ProtocolVersion = 13;  // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS 발 높이, SC_ENTER_GAME 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·빈사·로비 (game-spec 19장)
         public const int NameLength = 12;     // WCHAR Name[12]
         public const int MaxHitItems = 29;    // CS_HIT_REPORT (3 + 17n <= 512)
         public const uint HitTargetCover = 0x80000000u;   // CS_HIT_REPORT TargetID = 0x80000000 | CoverId
@@ -63,13 +63,16 @@ namespace Blockov.Net
         CS_RELOAD = 3027,           // BYTE WeaponId
         CS_SPIN = 3028,             // BYTE On (기관총 예열)
         CS_TAKE_RACK = 3029,        // BYTE WeaponId (본진 진열대)
+        // v13 (game-spec 24장)
+        CS_JUMP = 3030,             // float StartX, StartZ, UINT32 SendTimeMs
+        CS_LOB = 3031,              // v13 곡사·투척 (25장): UINT32 ShotSeq, BYTE WeaponId, float OX, OZ, TX, TZ, UINT32 SendTimeMs
 
         // S -> C
         SC_ENTER_GAME = 3100,
         SC_WEAPON_DEFS = 3101,
         SC_CREATE_CHARACTERS = 3102,
         SC_DELETE_CHARACTERS = 3103,
-        SC_MOVE = 3104,             // UINT32 PlayerId, float X, Z, VX, VZ, Aim, UINT32 TimeMs (v12: 보낸 클라 시각, 서버 검증)
+        SC_MOVE = 3104,             // UINT32 PlayerId, float X, Z, VX, VZ, Aim, UINT32 TimeMs (v12: 보낸 클라 시각, 서버 검증), BYTE Y (v13 발 높이 0.1m)
         SC_POSITION_CORRECT = 3105,
         SC_FIRE = 3106,
         SC_DAMAGE = 3107,
@@ -115,6 +118,10 @@ namespace Blockov.Net
         SC_SPIN = 3144,             // UINT32 PlayerId, BYTE On
         SC_MILITIA = 3145,          // UINT32 PlayerId, UINT32 StartMs (0 = 끝)
         SC_WAR_STATS = 3146,        // 결과창 통계 (진영 킬·점령, 진영별 피해량 상위 5, 내 기록)
+        SC_JUMP = 3147,             // v13: UINT32 PlayerId, UINT32 StartTimeMs, BYTE StartY (0.1m)
+        SC_LOB = 3148,              // v13 (25장): UINT32 Shooter, BYTE Weapon, float OX, OZ, BYTE OY, float TX, TZ, BYTE TY, UINT32 StartMs, WORD FlightMs, WORD FuseMs
+        SC_EXPLOSION = 3149,        // v13: UINT32 Shooter, BYTE Weapon, float X, Z, BYTE Y, BYTE Radius(0.1m)
+        SC_KNOCKBACK = 3150,        // v13: UINT32 PlayerId, float SX, SZ, EX, EZ, UINT32 StartTimeMs, WORD DurMs, BYTE EndY
     }
 
     /// <summary>v9 SC_LOBBY_RESULT.Code</summary>

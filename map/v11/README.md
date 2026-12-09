@@ -24,6 +24,7 @@ reference/layout_island.png ──(trace_reference.py)──▶ island_v11.json 
 | `objects.json` | 배치 오브젝트 (type·x·z·rot·w·d·solid·variant·hp). Unity는 type → 프리팹 대응표로 만든다 |
 | `ground.png` | 바닥 재질 번호 (값 = `ASSETS.md`의 바닥 재질 표) |
 | `height.png` | 화면용 높이 (0 = 지면, 255 = `plateau_height` 5m). 서버는 쓰지 않음 (높이 규칙 없음) |
+| `floor.raw` | **바닥 높이**(판정): 올라설 수 있는 낮은 엄폐물(모래주머니 1.0 · 바리케이드 1.1 · 차량·자재 1.2m) 칸의 윗면 높이, u8 0.1m 단위, 960×480 아래 줄부터. 서버·더미·클라가 점프·올라서기에 쓴다(`floor_map.py`, 굽기 끝에 자동. 따로 실행: `python floor_map.py out`) |
 | `ground.raw`, `height.raw` | 위 두 그림과 같은 값의 원시 바이트(960×480, z = 0 줄부터). Unity 임포터가 읽는다 |
 | `ASSETS.md`, `asset_types.json` | **에셋 목록**: 종류별 개수·기준 크기·높이·맞춤 규칙·회전·판정. 에셋 제작 기준서 |
 | `preview.png`, `compare.png`, `audit.png` | 미리보기 (위 화면 근사 / 아래 충돌), 배치도 비교, 검수 표시 |

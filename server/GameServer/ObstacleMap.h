@@ -159,6 +159,40 @@ public:
 	const std::vector<WarPoint>& Flags() const { return m_flags; }
 	const std::vector<WarPoint>& SpawnPoints() const { return m_spawns; }
 
+	// ---- 높이 필드 (game-spec 24장, 설계 br-mode-design 1.3) ----
+	//  floor.raw (map/v11/floor_map.py): 칸마다 올라설 수 있는 낮은 엄폐물 윗면 높이 (u8, 0.1m, z=0 줄부터).
+	//  LOW 칸 중 floor > 0만 올라설 수 있다(모래주머니·바리케이드·차량·자재). floor 0인 LOW = 물(들어갈 수 없음).
+	//  파괴 가능 엄폐물은 올라설 수 없다(2D 탄 판정). 사격·명중은 높이를 쓰지 않는다.
+	//  서버·DummyClient·클라(C# HeightField)가 같은 공식을 쓴다 (test/height_vectors.json)
+	struct HeightParams { float jumpVelocity = 9.5f, gravity = 30.0f, stepHeight = 0.4f; };
+	struct VState { float y = 0, vy = 0; bool air = false; };
+	bool LoadFloor(const char* path, std::string& err);
+	bool FloorLoaded() const { return m_floorLoaded; }
+	uint32_t FloorHash() const { return m_floorHash; }
+	int FloorCells() const { return m_floorCells; }
+	// 칸 윗면 높이(m). 올라설 수 있는 LOW 칸이 아니면 0
+	float FloorAt(int x, int z) const
+	{
+		if (!m_floorLoaded || x < 0 || z < 0 || x >= MapConst::WorldCellsX || z >= MapConst::WorldCellsY) return 0;
+		return m_floor[(size_t)z * MapConst::WorldCellsX + x] * 0.1f;
+	}
+	// 발 높이 y로 칸에 들어갈 수 있는가: 빈 칸 o, 벽·멀쩡한 파괴 가능·물 x, 올라설 수 있는 칸은 윗면 <= y + stepHeight + tol
+	bool CanEnter(int x, int z, float y, const uint8_t* destroyed, const HeightParams& hp, float tol = 0) const;
+	// 원(x,z,r)이 높이 y에서 막히는가 (CircleBlocked의 높이 판)
+	bool CircleBlockedAt(float x, float z, float r, float y, const uint8_t* destroyed, const HeightParams& hp, float tol = 0) const;
+	// 발밑 바닥 = 원(x,z,r)과 겹치는 칸 윗면 높이의 최댓값 (r은 이동 판정과 같은 characterRadius - 0.1)
+	float FootFloor(float x, float z, float r) const;
+	// 수평 이동 a→b(dt초)와 수직 상태(중력·착지·떨어짐)를 함께 진행한다. 0.25m·0.05초 단위 조각.
+	//  조각마다 중심 칸을 CanEnter로 검사, 끝에서 원(r)을 검사. 막히면 false (상태·out은 막히기 직전 조각까지)
+	bool StepMove(VState& s, float ax, float az, float bx, float bz, float dt, float r,
+	              const uint8_t* destroyed, const HeightParams& hp, float tol = 0, float* outX = nullptr, float* outZ = nullptr) const;
+
+	// ---- 곡사·폭발 (game-spec 25장, 클라 ObstacleMap.LobLanding과 같은 규칙) ----
+	// 곡사 착탄: a→b 직선을 0.25m 간격으로 따라가다 WALL 칸에 닿으면 그 앞 지점. 낮은 엄폐물·파괴 가능·물은 넘어간다
+	void LobLanding(float ax, float az, float bx, float bz, float& lx, float& lz) const;
+	// 직사 탄이 처음 막히는 거리 (WALL 또는 멀쩡한 DEST, 0.1m 단위). 막히지 않으면 maxDist
+	float BulletDistance(float ax, float az, float dx, float dz, float maxDist, const uint8_t* destroyed) const;
+
 	uint32_t Hash() const { return m_hash; }
 	int WallCells() const { return m_wall; }
 	int LowCells() const { return m_low; }
@@ -180,5 +214,9 @@ private:
 	int m_flagOf[MapConst::Regions] = {};
 	std::vector<WarPoint> m_spawns;
 	uint32_t m_hash = 0;
+	std::vector<uint8_t> m_floor;           // 윗면 높이 (0.1m), 올라설 수 있는 LOW 칸만
+	bool m_floorLoaded = false;
+	uint32_t m_floorHash = 0;
+	int m_floorCells = 0;
 	int m_wall = 0, m_low = 0, m_dest = 0, m_imgW = 0, m_imgH = 0;
 };

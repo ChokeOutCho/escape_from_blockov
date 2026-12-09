@@ -57,6 +57,7 @@ struct WeaponInfo
 	uint8_t slot = 2;
 	uint16_t magazine = 0, reloadMs = 0, spinUpMs = 0;     // v10 탄창·재장전·예열
 	float moveMult = 1.0f;                                  // v10 들고 있을 때 이동속도 배율
+	uint8_t kind = 0;                                       // v13 0 직사 / 1 유탄 / 2 투척 (더미는 직사 무기만 쓴다)
 };
 
 struct AirdropInfo

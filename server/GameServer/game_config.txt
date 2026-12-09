@@ -83,6 +83,20 @@
     "rack_range": 12.0,
     "party_spawn_radius": 3.0,
 
+    "jump_velocity": 9.5,
+    "gravity": 30.0,
+    "step_height": 0.4,
+    "jump_cooldown_ms": 600,
+    "height_tolerance": 0.3,
+    "max_grenades": 3,
+    "respawn_grenades": 1,
+    "knockback_max": 6.0,
+    "knockback_ms": 300,
+    "blast_min_mult": 0.3,
+    "self_blast_mult": 0.5,
+    "lob_min_dist": 4.0,
+    "throw_cooldown_ms": 800,
+
     "test_mode": false,
     "test_spawn_sector_x": 0,
     "test_spawn_sector_y": 0

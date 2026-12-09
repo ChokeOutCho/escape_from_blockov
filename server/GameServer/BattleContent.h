@@ -68,6 +68,33 @@ private:
 	void HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now);
 	void HandleHitReport(GamePlayer* p, PayloadReader& r, int count, uint32_t now);
 	void HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now);
+	// v13 높이·점프 (game-spec 24장)
+	void HandleJump(GamePlayer* p, PayloadReader& r, uint32_t now);
+	// v13 곡사·폭발 (game-spec 25장)
+	struct PendingBlast
+	{
+		uint32_t at;                // 폭발 시각 (서버)
+		float x, z, y;              // 폭발 지점 (y = 높이)
+		uint32_t shooterId;
+		uint8_t shooterTeam;
+		uint8_t weaponId;
+		uint32_t shotSeq;
+		bool direct;                // 유탄 직사: 명중 보고가 오면 그 지점에서 먼저 터진다
+		bool done;
+		int ignoreCover;            // 직사로 맞은 파괴 가능 엄폐물 (시야 판정에서 제외)
+	};
+	std::vector<PendingBlast> m_blasts;
+	void HandleLob(GamePlayer* p, PayloadReader& r, uint32_t now);
+	void UpdateBlasts(uint32_t now);
+	void Explode(const PendingBlast& b, uint32_t now);
+	void DirectBlast(GamePlayer* p, uint32_t shotSeq, float hx, float hz, float hy, int coverId, uint32_t now);
+	void ApplyBlastDamage(uint32_t shooterId, GamePlayer* credit, GamePlayer* victim, uint32_t shotSeq, uint16_t damage, uint32_t now);
+	void Knockback(GamePlayer* p, float dirX, float dirZ, float dist, uint32_t now);
+	uint32_t ClientTimeOf(uint32_t sendTime, uint32_t now, GamePlayer* p);    // 클라 송신 시각 축으로 (쓰레기 값이면 now - 마지막 지연)
+	float VerticalDt(const GamePlayer* p, uint32_t t) const;                  // vClock → t 경과 (0~0.25초)
+	void AdvanceVertical(GamePlayer* p, uint32_t t);                          // 제자리에서 수직 상태를 t까지 진행
+	void SendCorrect(GamePlayer* p, uint16_t seq);
+	static uint8_t EncodeY(float y) { int v = (int)lroundf(y * 10.0f); return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v)); }
 	void HandleSwitch(GamePlayer* p, uint8_t slot, uint32_t now);
 	void HandleBandage(GamePlayer* p, uint32_t now);
 	void HandleOpen(GamePlayer* p, uint32_t id, uint32_t now);
@@ -232,6 +259,7 @@ private:
 	const GameConfig& m_cfg;
 	const WeaponTable& m_weapons;
 	const ObstacleMap& m_obstacles;
+	ObstacleMap::HeightParams m_hp;     // v13 (game-spec 24장), OnBegin에서 설정값으로
 
 	std::atomic<int> m_reserved{ 0 };
 	std::atomic<unsigned long long> m_dummyCtl{ 0 };

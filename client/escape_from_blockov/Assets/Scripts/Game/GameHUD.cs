@@ -82,6 +82,19 @@ namespace Blockov.Game
         void DrawCrosshair(Camera cam)
         {
             var mouse = MouseScreen();
+            // 숄더뷰 (24.1): 조준점 화면 가운데 고정. 저격총 조준경은 둘레를 어둡게
+            if (CameraRig.Shoulder) mouse = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
+            if (CameraRig.Scope)
+            {
+                float rr = Screen.height * 0.46f, cx0 = Screen.width * 0.5f, cy0 = Screen.height * 0.5f;
+                var dark = new Color(0, 0, 0, 0.82f);
+                UiKit.Rect(new Rect(0, 0, cx0 - rr, Screen.height), dark);
+                UiKit.Rect(new Rect(cx0 + rr, 0, Screen.width - cx0 - rr, Screen.height), dark);
+                UiKit.Rect(new Rect(cx0 - rr, 0, rr * 2, cy0 - rr), dark);
+                UiKit.Rect(new Rect(cx0 - rr, cy0 + rr, rr * 2, Screen.height - cy0 - rr), dark);
+                UiKit.Rect(new Rect(cx0 - rr, cy0 - 0.5f, rr * 2, 1f), new Color(0, 0, 0, 0.7f));
+                UiKit.Rect(new Rect(cx0 - 0.5f, cy0 - rr, 1f, rr * 2), new Color(0, 0, 0, 0.7f));
+            }
             bool show = mouse != null && cam != null && !TouchControls.Active && !_gc.ShowMinimap && !_gc.LocalDead && !_gc.Disconnected
                         && WarSession.WarStateValue != 1 && !GameHUD.IsPointerOverUi(mouse.Value) && !PartyManager.IsPointerOverUi(mouse.Value);
             if (Event.current.type == EventType.Repaint) Cursor.visible = !show;
@@ -695,8 +708,16 @@ namespace Blockov.Game
 
         void DrawMapWarning()
         {
-            if (ObstacleMap.Hash == GameSession.MapHash) return;
+            bool floorOk = GameSession.FloorHash == 0 || ObstacleMap.FloorHash == GameSession.FloorHash;     // v13 바닥 높이 (24장)
+            if (ObstacleMap.Hash == GameSession.MapHash && floorOk) return;
             var style = UiKit.Sized(UiKit.LabelCenter, 16);
+            if (ObstacleMap.Hash == GameSession.MapHash)
+            {
+                UiKit.ShadowLabel(new Rect(0, UiKit.Px(106), Screen.width, UiKit.Px(24)),
+                    $"바닥 높이 데이터가 서버와 다릅니다 (서버 0x{GameSession.FloorHash:X8} / 클라 0x{ObstacleMap.FloorHash:X8}) — Blockov/Map v11/Apply to TestArena로 다시 적용하세요",
+                    style, new Color(1f, 0.45f, 0.4f));
+                return;
+            }
             UiKit.ShadowLabel(new Rect(0, UiKit.Px(106), Screen.width, UiKit.Px(24)),
                 $"맵 데이터가 서버와 다릅니다 (서버 0x{GameSession.MapHash:X8} / 클라 0x{ObstacleMap.Hash:X8}) — Blockov/Map 도구로 BMP를 다시 가져오세요",
                 style, new Color(1f, 0.45f, 0.4f));
@@ -751,6 +772,19 @@ namespace Blockov.Game
                 UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(36), r.width, UiKit.Px(20)), detail, sub, new Color(0.85f, 0.85f, 0.85f));
             }
 
+            // v13 수류탄 (25장): 슬롯 바 오른쪽 작은 칸 [5] 수류탄 xN, 든 상태면 강조
+            if (GameSession.ThrowWeapon != null)
+            {
+                bool gm = _gc.Local != null && _gc.Local.GrenadeMode;
+                var gr = new Rect(x0 + total + gap, y, UiKit.Px(96), sh);
+                UiKit.Panel(gr, gm ? 0.72f : 0.5f);
+                if (gm) Border(gr, UiKit.Px(2), new Color(1f, 0.55f, 0.3f));
+                GUI.Label(new Rect(gr.x + UiKit.Px(6), gr.y + UiKit.Px(2), UiKit.Px(20), UiKit.Px(18)), "<color=#bbbbbb>5</color>", small);
+                UiKit.ShadowLabel(new Rect(gr.x, gr.y + UiKit.Px(8), gr.width, UiKit.Px(26)), $"수류탄 x{GameSession.Grenades}", UiKit.Sized(UiKit.LabelCenter, 15),
+                                  GameSession.Grenades == 0 ? new Color(0.6f, 0.6f, 0.6f) : Color.white);
+                UiKit.ShadowLabel(new Rect(gr.x, gr.y + UiKit.Px(36), gr.width, UiKit.Px(20)), gm ? "좌클릭 투척" : "5 들기", sub, new Color(0.85f, 0.85f, 0.85f));
+            }
+
             // 붕대 사용 게이지 (슬롯 바 위)
             if (bandage >= 0)
             {
@@ -786,14 +820,15 @@ namespace Blockov.Game
         ////////////////////////////////////////////////////////////////
         void DrawControls()
         {
-            bool W = false, A = false, S = false, D = false, shift = false, space = false, k1 = false, k2 = false, k3 = false, f = false, m = false;
-            bool lmb = false, moved = false, wheel = false;
+            bool W = false, A = false, S = false, D = false, reload = false, shift = false, space = false, k1 = false, k2 = false, k3 = false, k5 = false, f = false, m = false, e = false;
+            bool lmb = false, rmb = false, moved = false, wheel = false;
 #if ENABLE_INPUT_SYSTEM
             var kb = UnityEngine.InputSystem.Keyboard.current;
             if (kb != null)
             {
                 W = kb.wKey.isPressed; A = kb.aKey.isPressed; S = kb.sKey.isPressed; D = kb.dKey.isPressed;
-                shift = kb.rKey.isPressed; space = kb.spaceKey.isPressed;
+                reload = kb.rKey.isPressed; shift = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed; space = kb.spaceKey.isPressed;
+                e = kb.eKey.isPressed; k5 = kb.digit5Key.isPressed;
                 k1 = kb.digit1Key.isPressed; k2 = kb.digit2Key.isPressed; k3 = kb.digit3Key.isPressed;
                 f = kb.fKey.isPressed; m = kb.mKey.isPressed;
             }
@@ -801,6 +836,7 @@ namespace Blockov.Game
             if (mouse != null)
             {
                 lmb = mouse.leftButton.isPressed;
+                rmb = mouse.rightButton.isPressed;
                 moved = mouse.delta.ReadValue().sqrMagnitude > 0.5f;
                 wheel = Mathf.Abs(mouse.scroll.ReadValue().y) > 0.01f;
             }
@@ -819,27 +855,36 @@ namespace Blockov.Game
             Key(new Rect(x + (k + g) * 2, y + k + g, k, k), "D", D);
             Caption(new Rect(x, y + k * 2 + g * 2, k * 3 + g * 2, UiKit.Px(14)), "이동", cap);
 
-            // R / Space (v10: 달리기 없음)
+            // R / Shift / Space (v13: Shift 구르기, Space 점프, 24.1)
             float row3 = y + k * 2 + g * 2 + UiKit.Px(18);
-            Key(new Rect(x, row3, UiKit.Px(64), k), "R", shift);
-            Caption(new Rect(x, row3 + k + 1, UiKit.Px(64), UiKit.Px(14)), "재장전", cap);
-            var spaceR = new Rect(x + UiKit.Px(64) + g, row3, UiKit.Px(120), k);
+            Key(new Rect(x, row3, UiKit.Px(44), k), "R", reload);
+            Caption(new Rect(x, row3 + k + 1, UiKit.Px(44), UiKit.Px(14)), "재장전", cap);
+            var shiftR = new Rect(x + UiKit.Px(44) + g, row3, UiKit.Px(64), k);
             bool canRoll = _gc.Local == null || _gc.Local.CanRoll;
+            Key(shiftR, "Shift", shift);
+            if (!canRoll) UiKit.Rect(shiftR, new Color(0, 0, 0, 0.45f));
+            Caption(new Rect(shiftR.x - UiKit.Px(8), row3 + k + 1, shiftR.width + UiKit.Px(16), UiKit.Px(14)), "구르기 (1칸)", cap);
+            var spaceR = new Rect(shiftR.xMax + g, row3, UiKit.Px(84), k);
+            bool canJump = _gc.Local == null || _gc.Local.CanJump;
             Key(spaceR, "Space", space);
-            if (!canRoll) UiKit.Rect(spaceR, new Color(0, 0, 0, 0.45f));
-            Caption(new Rect(spaceR.x, row3 + k + 1, spaceR.width, UiKit.Px(14)), "구르기 (게이지 1칸)", cap);
+            if (!canJump) UiKit.Rect(spaceR, new Color(0, 0, 0, 0.45f));
+            Caption(new Rect(spaceR.x, row3 + k + 1, spaceR.width, UiKit.Px(14)), "점프", cap);
 
             // 1 2 3 / F / M
             float x2 = x + (k + g) * 3 + UiKit.Px(14);
             Key(new Rect(x2, y, k, k), "1", k1);
             Key(new Rect(x2 + k + g, y, k, k), "2", k2);
             Key(new Rect(x2 + (k + g) * 2, y, k, k), "3", k3);
+            Key(new Rect(x2 + (k + g) * 3, y, k, k), "5", k5);      // v13 수류탄
+            Caption(new Rect(x2 + (k + g) * 3 - UiKit.Px(8), y + k + 1, k + UiKit.Px(16), UiKit.Px(14)), "수류탄", cap);
             Caption(new Rect(x2, y + k + 1, k * 3 + g * 2, UiKit.Px(14)), "특수무기·권총·붕대", cap);
             float y2 = y + k + g + UiKit.Px(14);
             Key(new Rect(x2, y2, k, k), "F", f);
             Caption(new Rect(x2 - UiKit.Px(10), y2 + k + 1, k + UiKit.Px(20), UiKit.Px(14)), "살리기·무기", cap);
             Key(new Rect(x2 + (k + g), y2, k, k), "M", m);
             Caption(new Rect(x2 + (k + g) - UiKit.Px(14), y2 + k + 1, k + UiKit.Px(28), UiKit.Px(14)), "지도", cap);
+            Key(new Rect(x2 + (k + g) * 2, y2, k, k), "E", e);
+            Caption(new Rect(x2 + (k + g) * 2 - UiKit.Px(14), y2 + k + 1, k + UiKit.Px(28), UiKit.Px(14)), CameraRig.Shoulder ? "쿼터뷰" : (CameraRig.IsScopeWeapon(GameSession.MyWeapon) ? "조준경" : "숄더뷰"), cap);
             // 카메라 줌 [ ]은 디버그용이라 표시하지 않는다 (3.2)
 
             // 마우스 그림
@@ -860,7 +905,7 @@ namespace Blockov.Game
             var lab = UiKit.Sized(UiKit.Label, 12);
             float lx = mx + mw + UiKit.Px(8);
             GUI.Label(new Rect(lx, my, UiKit.Px(90), UiKit.Px(18)), "<color=#f08060>좌클릭</color> 사격", lab);
-            GUI.Label(new Rect(lx, my + UiKit.Px(20), UiKit.Px(90), UiKit.Px(18)), "<color=#66ccff>휠</color> 지도 줌", lab);
+            GUI.Label(new Rect(lx, my + UiKit.Px(20), UiKit.Px(90), UiKit.Px(18)), CameraRig.Shoulder ? "마우스로 시점" : $"<color=#{(rmb ? "ffffff" : "aaaaaa")}>우클릭 끌기</color> 회전", lab);
             GUI.Label(new Rect(lx, my + UiKit.Px(40), UiKit.Px(90), UiKit.Px(18)), "움직여 조준", lab);
             GUI.Label(new Rect(lx, my + UiKit.Px(60), UiKit.Px(90), UiKit.Px(18)), "<color=#bbbbbb>원 안</color> 점령", lab);
         }

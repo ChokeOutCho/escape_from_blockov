@@ -40,7 +40,7 @@ function parse(p) {
     case T.SC_WEAPON_DEFS: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 42;
       m.list.push({ id: p[o], damage: p.readUInt16LE(o + 1), range: p.readFloatLE(o + 3), speed: p.readFloatLE(o + 7), interval: p.readUInt16LE(o + 11),
         spread: p.readFloatLE(o + 21), pellets: p[o + 25], pierce: p[o + 26], jitter: p.readFloatLE(o + 27), durability: p.readUInt16LE(o + 31), slot: p[o + 33] }); } break;
-    case T.SC_CREATE: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 54; m.list.push({ id: p.readUInt32LE(o), x: p.readFloatLE(o + 28), z: p.readFloatLE(o + 32) }); } break;
+    case T.SC_CREATE: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 55; m.list.push({ id: p.readUInt32LE(o), x: p.readFloatLE(o + 28), z: p.readFloatLE(o + 32) }); } break;
     case T.SC_CORRECT: Object.assign(m, { x: p.readFloatLE(2), z: p.readFloatLE(6), seq: p.readUInt16LE(10) }); break;
     case T.SC_FIRE: Object.assign(m, { shooter: p.readUInt32LE(2), seq: p.readUInt32LE(6), weapon: p[10], seed: p[27] }); break;
     case T.SC_DAMAGE: Object.assign(m, { attacker: p.readUInt32LE(2), victim: p.readUInt32LE(6), seq: p.readUInt32LE(10), dmg: p.readUInt16LE(14), hp: p.readUInt16LE(16) }); break;
@@ -89,7 +89,7 @@ class Bot {
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
   async enter(name, team = nextTeam()) {
     this.team = team;
-    this.send(new W(T.CS_ENTER_GAME).u32(12).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0));
+    this.send(new W(T.CS_ENTER_GAME).u32(13).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0));
     this.me = await this.wait(T.SC_ENTER_GAME);
     this.x = this.me.x; this.z = this.me.z; this.id = this.me.id;
     const sent = this.now(); this.send(new W(T.CS_PING).u32(sent));

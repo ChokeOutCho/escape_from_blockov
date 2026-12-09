@@ -7,14 +7,14 @@ function pk(type, fill) { const b = Buffer.alloc(128); b.writeUInt16LE(type, 0);
 const s = net.connect(PORT, HOST);
 let buf = Buffer.alloc(0), me = null, x = 0, z = 0, cx = 0, cz = 0, t0 = Date.now(), offset = 0, others = new Map(), seq = 0, mseq = 0, dead = false;
 const now = () => Date.now() - t0;
-s.on('connect', () => s.write(pk(3000, (b, o) => { b.writeUInt32LE(12, o); o += 4; for (let i = 0; i < 12; i++) { b.writeUInt16LE(i < NAME.length ? NAME.charCodeAt(i) : 0, o); o += 2; } b[o] = TEAM; return o + 24; })));
+s.on('connect', () => s.write(pk(3000, (b, o) => { b.writeUInt32LE(13, o); o += 4; for (let i = 0; i < 12; i++) { b.writeUInt16LE(i < NAME.length ? NAME.charCodeAt(i) : 0, o); o += 2; } b[o] = TEAM; return o + 24; })));
 s.on('data', d => {
   buf = Buffer.concat([buf, d]);
   while (buf.length >= 5) {
     const l = buf.readUInt16LE(1); if (buf.length < 5 + l) break; const p = buf.subarray(5, 5 + l); buf = buf.subarray(5 + l);
     const t = p.readUInt16LE(0);
     if (t === 3100 && p[2] === 0) { me = p.readUInt32LE(3); cx = x = p.readFloatLE(8); cz = z = p.readFloatLE(12); offset = p.readUInt32LE(29) - now(); console.log(`[${NAME}] entered id ${me} at ${x.toFixed(1)},${z.toFixed(1)}`); }
-    if (t === 3102) for (let i = 0; i < p[2]; i++) { const o = 3 + i * 54; others.set(p.readUInt32LE(o), { x: p.readFloatLE(o + 28), z: p.readFloatLE(o + 32) }); console.log(`[${NAME}] sees ${p.readUInt32LE(o)}`); }
+    if (t === 3102) for (let i = 0; i < p[2]; i++) { const o = 3 + i * 55; others.set(p.readUInt32LE(o), { x: p.readFloatLE(o + 28), z: p.readFloatLE(o + 32) }); console.log(`[${NAME}] sees ${p.readUInt32LE(o)}`); }
     if (t === 3103) for (let i = 0; i < p[2]; i++) others.delete(p.readUInt32LE(3 + i * 4));
     if (t === 3104) { const id = p.readUInt32LE(2); if (others.has(id)) others.set(id, { x: p.readFloatLE(6), z: p.readFloatLE(10) }); }
     if (t === 3107) console.log(`[${NAME}] damage ${p.readUInt32LE(2)} -> ${p.readUInt32LE(6)} hp ${p.readUInt16LE(16)}`);

@@ -152,6 +152,15 @@ namespace Blockov.Game
             transform.position = new Vector3(x, 0, z);
         }
 
+        /// <summary>v13 착지 먼지 (점프 후 땅·윗면에 닿을 때)</summary>
+        public void PlayLand() => DustPuff.Spawn(transform.position, 0.9f);
+
+        /// <summary>v13 (game-spec 24장): 발 높이 y 포함 (낮은 구조물 위·점프)</summary>
+        public void SetPosition(float x, float z, float y)
+        {
+            transform.position = new Vector3(x, y, z);
+        }
+
         /// <summary>구르기 연출 (game-spec 4.2): delay초 뒤부터 0.25초 동안 dir 방향 앞구르기 + 먼지 잔상</summary>
         public void PlayRoll(Vector2 dir, float delay = 0f)
         {

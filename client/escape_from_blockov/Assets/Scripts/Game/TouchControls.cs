@@ -25,12 +25,12 @@ namespace Blockov.Game
         public bool InteractHeld { get; private set; }
         public bool InteractPressed { get; private set; }
 
-        bool _roll, _map;
+        bool _roll, _map, _jump;
         int _slot;
         bool _enabled;
 
-        enum Btn { None = -1, Roll, Interact, Slot1, Slot2, Slot3, Map, Count }
-        static readonly string[] BtnLabel = { "구르기", "F", "1", "2", "3", "지도" };
+        enum Btn { None = -1, Roll, Interact, Slot1, Slot2, Slot3, Map, Jump, Count }
+        static readonly string[] BtnLabel = { "구르기", "F", "1", "2", "3", "지도", "점프" };
         readonly Rect[] _btn = new Rect[(int)Btn.Count];
         readonly bool[] _btnHeld = new bool[(int)Btn.Count];
 
@@ -41,6 +41,7 @@ namespace Blockov.Game
         float StickRadius => UiKit.Px(110);
 
         public bool ConsumeRoll() { bool v = _roll; _roll = false; return v; }
+        public bool ConsumeJump() { bool v = _jump; _jump = false; return v; }      // v13 (24.2)
         public bool ConsumeMap() { bool v = _map; _map = false; return v; }
         public int ConsumeSlot() { int v = _slot; _slot = 0; return v; }
 
@@ -65,9 +66,10 @@ namespace Blockov.Game
         {
             float b = UiKit.Px(84), g = UiKit.Px(14);
             float right = Screen.width - UiKit.Px(24), bottom = Screen.height - UiKit.Px(28);
-            // 오른쪽 아래에서 위로 두 줄: [구르기][F] / [1][2][3] / [지도]
+            // 오른쪽 아래에서 위로 두 줄: [점프][구르기][F] / [1][2][3] / [지도]
             _btn[(int)Btn.Roll] = new Rect(right - b, bottom - b, b, b);
             _btn[(int)Btn.Interact] = new Rect(right - b * 2 - g, bottom - b, b, b);
+            _btn[(int)Btn.Jump] = new Rect(right - b * 3 - g * 2, bottom - b, b, b);
             float sb = UiKit.Px(64);
             float sy = bottom - b - g - sb;
             _btn[(int)Btn.Slot3] = new Rect(right - sb, sy, sb, sb);
@@ -153,6 +155,7 @@ namespace Blockov.Game
             switch (b)
             {
                 case Btn.Roll: _roll = true; break;
+                case Btn.Jump: _jump = true; break;
                 case Btn.Interact: InteractPressed = true; break;
                 case Btn.Slot1: _slot = 1; break;
                 case Btn.Slot2: _slot = 2; break;
