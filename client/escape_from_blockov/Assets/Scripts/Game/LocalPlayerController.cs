@@ -262,7 +262,8 @@ namespace Blockov.Game
             Vector3 ground = default;
             Vector3 aimPoint = default;     // v13: 수류탄 투척 지점 (쿼터뷰 = 커서 지면, 숄더뷰 = 가운데 레이가 닿은 곳)
             bool hasAimPoint = false;
-            bool hasGround = !touch && !shoulder && Rig != null && Rig.MouseGround(mouseScreen, out ground);
+            // 쿼터뷰: 가상 커서 레이가 처음 닿는 곳(적 몸통·윗면·벽, 없으면 지면). 숄더뷰와 같은 레이캐스트 → E 전환 때 같은 지점을 조준
+            bool hasGround = !touch && !shoulder && Rig != null && Rig.ScreenAimPoint(mouseScreen, out ground);
             if (shoulder)
             {
                 // 숄더뷰·조준경 (24.1): 조준점은 화면 가운데 고정. 가운데 레이가 처음 닿는 곳을 향해 수평 방향으로 쏜다

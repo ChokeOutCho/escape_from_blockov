@@ -115,7 +115,7 @@ namespace Blockov.Game
             {
                 SetShoulder(!_wantShoulder);
                 // 쿼터뷰 → 숄더뷰: 마우스가 가리키던 방향(캐릭터 조준 방향)을 바로 바라본다
-                if (_wantShoulder) FaceAim();
+                if (_wantShoulder) FaceAim();     // 쿼터뷰 가상 커서가 가리키던 지점을 숄더뷰 화면 가운데로
             }
 #endif
             UpdatePointerLock();
@@ -159,12 +159,58 @@ namespace Blockov.Game
 
         static bool WebTextInputFocused() => GUIUtility.keyboardControl != 0;
 
-        /// <summary>캐릭터 조준 방향(쿼터뷰에서 마우스가 가리키던 쪽)으로 숄더뷰 Yaw를 맞춘다 (aim: X-Z 각도, 0 = +X)</summary>
-        static void FaceAim()
+        /// <summary>
+        /// 쿼터뷰 → 숄더뷰: 쿼터뷰 화면에서 가상 커서 레이가 처음 닿은 지점(바닥·윗면·벽·적 몸통, ScreenAimPoint)을
+        /// 숄더뷰(또는 조준경) 화면 가운데가 가리키도록 Yaw·Pitch를 정한다. 지점이 캐릭터에 너무 가까우면 조준 방향만 맞춘다
+        /// </summary>
+        void FaceAim()
         {
             var local = GameController.Instance != null ? GameController.Instance.LocalView : null;
             if (local != null) Yaw = Mathf.Repeat(90f - local.AimAngle, 360f);
             ViewPitch = 6f;
+            if (Target == null || Shoulder || TouchControls.Active) return;
+            ScreenAimPoint(VirtualCursor.Position, out var p);
+            var t = Target.position;
+            if ((new Vector2(p.x - t.x, p.z - t.z)).sqrMagnitude < 2.5f * 2.5f) return;
+            AimShoulderAt(p, IsScopeWeapon(GameSession.MyWeapon));
+        }
+
+        /// <summary>숄더뷰·조준경 카메라 위치 (UpdateShoulder와 같은 식, 스프링 암 포함)</summary>
+        Vector3 ShoulderCamPos(float yaw, float pitch, bool scope)
+        {
+            float yr = yaw * Mathf.Deg2Rad;
+            if (scope) return Target.position + Vector3.up * 1.6f + new Vector3(Mathf.Sin(yr), 0, Mathf.Cos(yr)) * 0.55f;
+            var rot = Quaternion.Euler(pitch, yaw, 0);
+            Vector3 pivot = Target.position + Vector3.up * ShoulderHeight;
+            Vector3 want = pivot + rot * new Vector3(ShoulderSide, 0, -ShoulderDistance);
+            // 스프링 암: 캐릭터 → 카메라 사이에 벽(총알이 막히는 칸)이 있으면 그 앞으로 당긴다 (여유 0.3m)
+            Vector2 a = new Vector2(pivot.x, pivot.z), b = new Vector2(want.x, want.z);
+            float t = ObstacleMap.RaycastBullet(a, b);
+            if (t <= 1f)
+            {
+                float len = Vector2.Distance(a, b);
+                float k = len > 0.01f ? Mathf.Max(0f, t * len - 0.3f) / len : 0f;
+                want = Vector3.Lerp(pivot, want, k);
+            }
+            return want;
+        }
+
+        /// <summary>숄더뷰 화면 가운데(카메라 정면)가 지점 p를 지나도록 Yaw·Pitch를 구한다 (카메라 위치가 각도에 따라 바뀌므로 몇 번 반복)</summary>
+        void AimShoulderAt(Vector3 p, bool scope)
+        {
+            float yaw = Yaw, pitch = ViewPitch;
+            Vector3 c = scope ? Target.position + Vector3.up * 1.6f : Target.position + Vector3.up * ShoulderHeight;
+            for (int i = 0; i < 6; i++)
+            {
+                Vector3 d = p - c;
+                float h = new Vector2(d.x, d.z).magnitude;
+                if (h < 0.05f) break;
+                yaw = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
+                pitch = Mathf.Clamp(-Mathf.Atan2(d.y, h) * Mathf.Rad2Deg, -35f, 35f);
+                c = ShoulderCamPos(yaw, pitch, scope);
+            }
+            Yaw = Mathf.Repeat(yaw, 360f);
+            ViewPitch = pitch;
         }
 
         void EnterShoulder()
@@ -192,6 +238,10 @@ namespace Blockov.Game
 
         void ExitShoulder()
         {
+            // 숄더뷰 화면 가운데 레이가 닿은 지점 (원근 카메라가 아직 숄더뷰 상태일 때)
+            bool hadTarget = Target != null && !_cam.orthographic;
+            Vector3 aimP = default;
+            if (hadTarget) ScreenAimPoint(new Vector2(Screen.width * 0.5f, Screen.height * 0.5f), out aimP);
             Shoulder = false;
             Scope = false;
             _cam.orthographic = true;
@@ -206,12 +256,21 @@ namespace Blockov.Game
             if (Target != null)
             {
                 SnapTo(Target.position);
-                // 에임 방향 유지: 숄더뷰에서 보던 방향의 땅 지점에 가상 커서를 놓는다 (캐릭터 조준 = 캐릭터 → 커서 지면)
-                float yr = Yaw * Mathf.Deg2Rad;
-                float d = Mathf.Clamp(Zoom * 0.45f, 4f, 12f);
-                var p = Target.position;
-                var sp = _cam.WorldToScreenPoint(new Vector3(p.x + Mathf.Sin(yr) * d, 0f, p.z + Mathf.Cos(yr) * d));
-                VirtualCursor.SetPosition(new Vector2(sp.x, sp.y));
+                // 같은 지점 조준: 숄더뷰 조준점을 쿼터뷰 화면에 투영해 가상 커서를 놓는다.
+                // 화면 밖이면(멀리 하늘·45m) 캐릭터 → 지점 방향을 유지한 채 화면 가장자리(여유 12px)로
+                if (hadTarget)
+                {
+                    Vector3 cs = _cam.WorldToScreenPoint(Target.position);
+                    Vector3 ps = _cam.WorldToScreenPoint(aimP);
+                    Vector2 c2 = new Vector2(cs.x, cs.y), v = new Vector2(ps.x, ps.y) - c2;
+                    float m = 12f;
+                    float k = 1f;
+                    if (v.x > 0.01f) k = Mathf.Min(k, (Screen.width - m - c2.x) / v.x);
+                    if (v.x < -0.01f) k = Mathf.Min(k, (m - c2.x) / v.x);
+                    if (v.y > 0.01f) k = Mathf.Min(k, (Screen.height - m - c2.y) / v.y);
+                    if (v.y < -0.01f) k = Mathf.Min(k, (m - c2.y) / v.y);
+                    VirtualCursor.SetPosition(c2 + v * Mathf.Max(0f, k));
+                }
             }
         }
 
@@ -297,28 +356,8 @@ namespace Blockov.Game
             _fov = Mathf.Lerp(_fov, targetFov, 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime));
             _cam.fieldOfView = _fov;
 
-            var rot = Quaternion.Euler(ViewPitch, Yaw, 0);
-            if (Scope)
-            {
-                // 1인칭 조준경: 눈 높이(1.6m), 몸 앞 0.55m
-                float yr = Yaw * Mathf.Deg2Rad;
-                Vector3 eye = Target.position + Vector3.up * 1.6f + new Vector3(Mathf.Sin(yr), 0, Mathf.Cos(yr)) * 0.55f;
-                transform.SetPositionAndRotation(eye, rot);
-                _focus = Target.position;
-                return;
-            }
-            Vector3 pivot = Target.position + Vector3.up * ShoulderHeight;
-            Vector3 want = pivot + rot * new Vector3(ShoulderSide, 0, -ShoulderDistance);
-            // 스프링 암: 캐릭터 → 카메라 사이에 벽(총알이 막히는 칸)이 있으면 그 앞으로 당긴다 (여유 0.3m)
-            Vector2 a = new Vector2(pivot.x, pivot.z), b = new Vector2(want.x, want.z);
-            float t = ObstacleMap.RaycastBullet(a, b);
-            if (t <= 1f)
-            {
-                float len = Vector2.Distance(a, b);
-                float k = len > 0.01f ? Mathf.Max(0f, t * len - 0.3f) / len : 0f;
-                want = Vector3.Lerp(pivot, want, k);
-            }
-            transform.SetPositionAndRotation(want, rot);
+            // 1인칭 조준경: 눈 높이(1.6m)·몸 앞 0.55m, 숄더뷰: 오른쪽 어깨 뒤 + 스프링 암 (ShoulderCamPos)
+            transform.SetPositionAndRotation(ShoulderCamPos(Yaw, ViewPitch, Scope), Quaternion.Euler(ViewPitch, Yaw, 0));
             _focus = Target.position;
         }
 
@@ -326,13 +365,28 @@ namespace Blockov.Game
         /// 숄더뷰 조준점 (game-spec 24.1): screenPos를 지나는 카메라 레이를 0.25m 간격으로 따라가며
         /// 처음 닿는 곳(바닥·윗면, 벽·멀쩡한 파괴 가능 엄폐물(높이 3m까지), 적 캐릭터 몸통)을 돌려준다. 없으면 레이 위 45m.
         /// </summary>
-        public bool ShoulderAimPoint(Vector2 screenPos, out Vector3 point)
+        public bool ShoulderAimPoint(Vector2 screenPos, out Vector3 point) => ScreenAimPoint(screenPos, out point);
+
+        /// <summary>
+        /// 화면 레이캐스트 (숄더뷰·쿼터뷰 공통): screenPos 레이가 처음 닿는 바닥·윗면·벽(3m까지)·적 몸통.
+        /// 쿼터뷰(정사영)는 높이 4m 평면 ~ 지면 사이만 0.25m 간격으로 보고, 닿는 게 없으면 지면 점(true).
+        /// 숄더뷰는 카메라 앞 1~60m, 없으면 레이 위 45m(false)
+        /// </summary>
+        public bool ScreenAimPoint(Vector2 screenPos, out Vector3 point)
         {
             var ray = _cam.ScreenPointToRay(screenPos);
             var gc = GameController.Instance;
-            const float step = 0.25f, maxDist = 60f;
+            const float step = 0.25f;
+            float t0 = 1f, t1 = 60f;
+            bool ortho = _cam.orthographic;
+            if (ortho)
+            {
+                if (ray.direction.y > -1e-4f) { point = ray.origin; return false; }
+                t0 = Mathf.Max(0f, (4f - ray.origin.y) / ray.direction.y);
+                t1 = (0f - ray.origin.y) / ray.direction.y;
+            }
             Vector3 self = Target != null ? Target.position : Vector3.zero;
-            for (float d = 1f; d <= maxDist; d += step)
+            for (float d = t0; d <= t1; d += step)
             {
                 var q = ray.GetPoint(d);
                 if ((new Vector2(q.x - self.x, q.z - self.z)).sqrMagnitude < 0.36f) continue;    // 내 몸
@@ -348,6 +402,7 @@ namespace Blockov.Game
                         if (dx * dx + dz * dz < 0.36f && q.y >= p.y && q.y <= p.y + 2f) { point = q; return true; }
                     }
             }
+            if (ortho) { point = ray.GetPoint(t1); point.y = 0f; return true; }
             point = ray.GetPoint(45f);
             return false;
         }
