@@ -44,9 +44,10 @@ namespace
 }
 
 std::atomic<int> BattleContent::s_online{ 0 };
+std::atomic<unsigned long long> BattleContent::s_dummyHub{ 0 };
 
-BattleContent::BattleContent(int roomNo, const GameConfig& cfg, const WeaponTable& weapons, const ObstacleMap& obstacles)
-	: NetLib_Content(cfg.battleTickMs), m_roomNo(roomNo), m_cfg(cfg), m_weapons(weapons), m_obstacles(obstacles),
+BattleContent::BattleContent(int roomNo, const GameConfig& cfg, const WeaponTable& weapons, const ObstacleMap& obstacles, bool battleRoyale)
+	: NetLib_Content(cfg.battleTickMs), m_br(battleRoyale), m_roomNo(roomNo), m_cfg(cfg), m_weapons(weapons), m_obstacles(obstacles),
 	  m_rng((unsigned)(roomNo * 7919 + timeGetTime())),
 	  m_bagCells(MapConst::SectorCells)
 {
@@ -65,6 +66,15 @@ BattleContent::~BattleContent()
 BattleContent::ReserveResult BattleContent::TryReserve(uint8_t team, bool isDummy)
 {
 	team = team ? 1 : 0;
+	if (m_br)
+	{
+		// v14 생존전 (26.1): 대기실일 때만, 정원 br_capacity. 진영 한도 없음 (예약 수는 Unreserve와 맞추려고 진영 0에 센다)
+		if (m_brPhaseShared.load() != BR_PHASE_LOBBY) return RESERVE_MATCH_RUNNING;
+		if (m_reserved.fetch_add(1) >= m_cfg.brCapacity) { m_reserved.fetch_sub(1); return RESERVE_ROOM_FULL; }
+		m_teamReserved[team].fetch_add(1);
+		if (!isDummy) m_teamHumanReserved[team].fetch_add(1);
+		return RESERVE_OK;
+	}
 	int prev = m_reserved.fetch_add(1);
 	if (prev >= m_cfg.roomCapacity)
 	{
@@ -110,6 +120,7 @@ void BattleContent::OnBegin()
 	ResetTerritory(m_lastUpdateTime);
 	// 빈사 지속(downed_hp / 감소량)은 부활 타이머보다 길 수 없다 (19.15)
 	m_downedDecay = std::max(0.01f, m_cfg.downedDecayPerSec);
+	if (m_br) BrBegin();
 	if (m_cfg.respawnMs > 0 && m_cfg.downedHp / m_downedDecay * 1000.0f > (float)m_cfg.respawnMs)
 		m_downedDecay = m_cfg.downedHp * 1000.0f / (float)m_cfg.respawnMs;
 	GameLog("[room %d] begin (tick %dms, capacity %d, team %d/%d human/%d hard)", m_roomNo, m_cfg.battleTickMs, m_cfg.roomCapacity,
@@ -164,7 +175,8 @@ void BattleContent::OnEnter(unsigned long long sessionHandle, void* completionKe
 	p->captureRegion = -1;
 	p->spawnPointId = SPAWN_POINT_BASE;
 	uint8_t spawnId = SPAWN_POINT_BASE;
-	ChooseSpawnFor(p, now, true, p->x, p->z, spawnId);    // 입장 = 본진 거점 (18.4)
+	ChooseSpawnFor(p, now, true, p->x, p->z, spawnId);    // 입장 = 본진 거점 (18.4), 생존전은 대기실
+	if (m_br) BrLoadout(p, now);
 	p->vx = p->vz = 0;
 	p->aim = 0;
 	p->RecordHistory(now);
@@ -175,7 +187,16 @@ void BattleContent::OnEnter(unsigned long long sessionHandle, void* completionKe
 	m_teamCount[p->team]++;
 	if (p->isDummy && m_dummyCtl.load() == 0) m_dummyCtl.store(sessionHandle);
 	s_online.fetch_add(1);
-	m_sectors.Add(p, MapConst::ToSectorX(p->x), MapConst::ToSectorZ(p->z));
+	// v14 생존전: 판이 이미 시작됐으면(예약 직후 시작된 경우) 관전자로
+	const bool brLate = m_br && m_brPhase != BR_PHASE_LOBBY;
+	if (brLate)
+	{
+		p->state = PlayerState::Dead;
+		p->brStage = BR_STAGE_OUT;
+		p->deathSx = MapConst::ToSectorX(p->x); p->deathSy = MapConst::ToSectorZ(p->z);
+		m_sectors.AddObserver(p, p->deathSx, p->deathSy);
+	}
+	else m_sectors.Add(p, MapConst::ToSectorX(p->x), MapConst::ToSectorZ(p->z));
 
 	// 파티 (18.9): EntryContent가 디렉터리 자리를 예약해 두었으면 확정
 	if (p->pendingPartyId)
@@ -187,9 +208,11 @@ void BattleContent::OnEnter(unsigned long long sessionHandle, void* completionKe
 	}
 
 	SendEnterSequence(p);
+	if (m_br) BrOnEnter(p, now);
+	if (brLate) return;
 
 	// 빈 방에 첫 플레이어 → 에어드랍 즉시 1회차(예고 없음) + 주기 타이머 시작 (6.4)
-	if (m_players.size() == 1 && m_cfg.airdropIntervalMs > 0)
+	if (!m_br && m_players.size() == 1 && m_cfg.airdropIntervalMs > 0)
 	{
 		m_airdropActive = true;
 		m_forecastActive = false;
@@ -223,6 +246,7 @@ void BattleContent::SendEnterSequence(GamePlayer* p)
 	WF(pkt, m_cfg.sprintMultiplier);
 	W8(pkt, p->team);       // v8
 	W32(pkt, m_obstacles.FloorHash());     // v13 바닥 높이 해시 (클라 floor 데이터 확인용)
+	W8(pkt, m_br ? GAME_MODE_BR : GAME_MODE_WAR);     // v14
 	SendTo(p, pkt);
 
 	// 1-1) PT_SC_PLAYER_COUNT (현재 서버 전체 인원, 이후 변경은 UpdateOnlineCount가 방송)
@@ -231,7 +255,7 @@ void BattleContent::SendEnterSequence(GamePlayer* p)
 	W32(cnt, (uint32_t)s_online.load());
 	SendTo(p, cnt);
 	std::vector<unsigned long long> self{ p->sessionHandle };
-	SendTeamCount(self);     // v8
+	if (!m_br) SendTeamCount(self);     // v8 (생존전 방은 진영 정보를 보내지 않는다)
 
 	// 2) PT_SC_WEAPON_DEFS (16개 단위)
 	const auto& defs = m_weapons.All();
@@ -257,10 +281,11 @@ void BattleContent::SendEnterSequence(GamePlayer* p)
 	// 2-1) PT_SC_INVENTORY
 	SendInventory(p);
 
-	// 2-2) v8: PT_SC_TERRITORY, PT_SC_WAR_POINTS(깃발·부활 거점), PT_SC_CAPTURE_STATE(기본값이 아닌 구역)
-	SendTerritory(self);
-	SendWarPoints(p);
+	// 2-2) v8: PT_SC_TERRITORY, PT_SC_WAR_POINTS(깃발·부활 거점), PT_SC_CAPTURE_STATE(기본값이 아닌 구역). v14 생존전 방은 없음
+	if (!m_br)
 	{
+		SendTerritory(self);
+		SendWarPoints(p);
 		std::vector<int> regs;
 		for (int r = 0; r < War::REGIONS; r++)
 		{
@@ -368,7 +393,8 @@ void BattleContent::OnRecv(unsigned long long sessionHandle, char* payload, int 
 		p->spawnPointId = (id < m_obstacles.SpawnPoints().size()) ? id : SPAWN_POINT_BASE;
 		return;
 	}
-	case PT_CS_SPECTATE: HandleSpectate(p, r.U32()); return;
+	case PT_CS_SPECTATE: if (p->brStage != BR_STAGE_PLANE) HandleSpectate(p, r.U32()); return;
+	case PT_CS_BR_DROP: HandleBrDrop(p, now); return;     // v14 (26.2)
 	// v9 (19.12): 게임 안 파티 만들기·초대·추방은 없다 (파티는 타이틀 로비에서만). 나가기만 받는다
 	case PT_CS_PARTY_CREATE:
 	case PT_CS_PARTY_INVITE:
@@ -381,7 +407,7 @@ void BattleContent::OnRecv(unsigned long long sessionHandle, char* payload, int 
 	// 이하 게임 입력: 사망 중이면 위반으로 세지 않고 무시 (죽는 순간 오던 이동·사격 등, 18.12)
 	if (p->IsDead()) return;
 	// 빈사 (19.15): 기어가기(이동)만. 그 밖의 입력은 위반으로 세지 않고 무시
-	if (p->IsDowned())
+	if (p->IsDowned() || p->Falling())     // v14: 낙하 중도 이동만 (26.2)
 	{
 		if (type == PT_CS_MOVE) HandleMove(p, r, now);
 		return;
@@ -479,6 +505,7 @@ int BattleContent::ExpectedLen(uint16_t type)
 	case PT_CS_TAKE_RACK: return LEN_CS_TAKE_RACK;
 	case PT_CS_JUMP: return LEN_CS_JUMP;
 	case PT_CS_LOB: return LEN_CS_LOB;
+	case PT_CS_BR_DROP: return LEN_CS_BR_DROP;
 	default: return -2;
 	}
 }
@@ -488,6 +515,7 @@ void BattleContent::HandleMove(GamePlayer* p, PayloadReader& r, uint32_t now)
 	float px = r.F(), pz = r.F(), vx = r.F(), vz = r.F(), aim = r.F();
 	uint16_t seq = r.U16();
 	uint32_t sendTime = r.U32();
+	if (p->Falling()) { HandleFallMove(p, px, pz, vx, vz, aim, seq, sendTime, now); return; }     // v14 (26.2)
 
 	// 구르는 동안의 이동은 무시 (4.2). 구르기 끝 무렵(100ms 이내)에 도착한 이동은 도착 편차로 보고 받는다
 	if (p->rolling)
@@ -732,7 +760,7 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 
 void BattleContent::HandleHitReport(GamePlayer* p, PayloadReader& r, int count, uint32_t now)
 {
-	if (InWarResult()) return;      // 결과 표시 중 피해 없음 (18.5)
+	if (InWarResult() || BrNoCombat()) return;      // 결과 표시 중 피해 없음 (18.5), 생존전 대기실·결과 (26.1)
 	for (int i = 0; i < count; i++)
 	{
 		uint32_t shotSeq = r.U32();
@@ -803,7 +831,7 @@ int BattleContent::ValidateHit(GamePlayer* shooter, uint32_t shotSeq, uint8_t pe
 	GamePlayer* t = FindById(targetId);
 	if (t == shooter) return VIOL_HIT_SELF;
 	if (t == nullptr || !t->InWorld()) return HIT_IGNORE;      // 빈사도 맞는다 (19.17-4)
-	if (t->team == shooter->team) return HIT_IGNORE;      // 아군 사격 없음 (18.10)
+	if (Allies(t, shooter) || t->Falling()) return HIT_IGNORE;      // 아군 사격 없음 (18.10), 낙하 중은 맞지 않음 (26.2)
 	if (!SectorMap::IsNear(shooter->sectorX, shooter->sectorY, t->sectorX, t->sectorY, m_cfg.viewSectorRadius)) return HIT_IGNORE;
 
 	// 5. 보고 시한 (지연·패킷 뭉침으로 늦을 수 있음 → 세지 않음)
@@ -883,6 +911,7 @@ int BattleContent::ValidateCoverHit(GamePlayer* shooter, uint32_t shotSeq, uint8
 ////////////////////////////////////////////////////////////////////////
 void BattleContent::DamageCover(int coverId, uint16_t damage, uint32_t now)
 {
+	if (BrNoCombat()) return;
 	const ObstacleMap::Cover& c = m_obstacles.Covers()[coverId];
 	uint8_t hp = m_coverHp[coverId];
 	hp = (hp > damage) ? (uint8_t)(hp - damage) : 0;
@@ -971,6 +1000,8 @@ void BattleContent::SendCoverStates(const std::vector<unsigned long long>& hs, c
 ////////////////////////////////////////////////////////////////////////
 void BattleContent::ApplyDamage(GamePlayer* shooter, GamePlayer* victim, uint32_t shotSeq, uint16_t damage, uint32_t now)
 {
+	if (BrNoCombat() || victim->Falling()) return;
+	if (shooter && shooter != victim) { victim->lastAttackerId = shooter->playerId; victim->lastAttackedAt = now; }     // 자기장 사망 처치자 (26.3)
 	// 빈사면 빈사 체력이 줄고 (SC_DAMAGE.VictimHP = 빈사 체력), 아니면 체력
 	if (victim->IsDowned()) victim->downedHp = std::max(0.0f, victim->downedHp - (float)damage);
 	else
@@ -1005,6 +1036,7 @@ void BattleContent::ApplyDamage(GamePlayer* shooter, GamePlayer* victim, uint32_
 // 빈사 진입 (19.15): 체력 0 → 즉시 사망이 아니라 빈사. 부활 타이머는 지금부터 돈다
 void BattleContent::Down(GamePlayer* victim, GamePlayer* attacker, uint32_t now)
 {
+	if (m_br) { Kill(victim, attacker, now); return; }     // v14 생존전 솔로: 빈사 없이 탈락 (26.5)
 	victim->state = PlayerState::Downed;
 	victim->downedHp = m_cfg.downedHp;
 	victim->downedBy = attacker ? attacker->playerId : 0;
@@ -1057,7 +1089,7 @@ void BattleContent::HandleRevive(GamePlayer* p, uint32_t targetId, uint8_t begin
 		return;
 	}
 	GamePlayer* t = FindById(targetId);
-	if (!t || t == p || !t->IsDowned() || t->team != p->team || t->disconnecting) return;
+	if (!t || t == p || !t->IsDowned() || !Allies(t, p) || t->disconnecting) return;
 	float dx = t->x - p->x, dz = t->z - p->z;
 	float range = m_cfg.reviveRange + 0.5f;      // 지연 여유
 	if (dx * dx + dz * dz > range * range) return;
@@ -1130,7 +1162,8 @@ void BattleContent::Kill(GamePlayer* victim, GamePlayer* killer, uint32_t now)
 	victim->spectateTarget = 0;
 	m_sectors.AddObserver(victim, dsx, dsy);
 	// 부활 타이머는 빈사가 된 순간부터 (19.15). 빈사 없이 죽었으면 지금부터
-	if (!wasDowned || victim->respawnAt == 0) victim->respawnAt = now + (uint32_t)std::max(0, m_cfg.respawnMs);
+	if (m_br) victim->respawnAt = 0;     // v14 생존전: 부활 없음
+	else if (!wasDowned || victim->respawnAt == 0) victim->respawnAt = now + (uint32_t)std::max(0, m_cfg.respawnMs);
 
 	// 3. 킬러 점수 (18.6)
 	if (killer)
@@ -1147,6 +1180,7 @@ void BattleContent::Kill(GamePlayer* victim, GamePlayer* killer, uint32_t now)
 	WName(res, killer ? killer->name : emptyName, NAME_LEN);
 	W32(res, victim->respawnAt);
 	SendTo(victim, res);
+	if (m_br) BrEliminate(victim, killer, now);     // v14 순위·결과 (26.6)
 
 	// 5. 관전 (v9, 18.4): 살아있는 파티원이 없으면 교전 중인 무작위 플레이어를 자동으로 관전
 	if (!HasAlivePartyMember(victim, 0))
@@ -1296,12 +1330,20 @@ void BattleContent::OnUpdate(float deltaTime)
 		if (p->IsDead())
 		{
 			// 부활 (18.4). 전쟁 결과 중에는 초기화 때 한꺼번에 부활
-			if (!p->disconnecting && !InWarResult() && TimeDiff(now, p->respawnAt) >= 0) Respawn(p, now, false);
+			if (!m_br && !p->disconnecting && !InWarResult() && TimeDiff(now, p->respawnAt) >= 0) Respawn(p, now, false);
 			continue;
 		}
 		// v13 (24.3): 공중인데 이동이 오지 않으면(제자리 점프·떨어짐) 수직 상태를 서버가 진행
 		if (p->air && !p->rolling && TimeDiff(now, p->lastMoveRecvAt) > 60)
 			AdvanceVertical(p, now - (uint32_t)p->lastLagMs);
+		if (p->Falling())
+		{
+			// v14 낙하 (26.2): 수평 이동 예산 = 낙하 속도, 끝나면 착지
+			p->moveBudget = std::min(p->moveBudget + m_cfg.brFallSpeed * dt * 1.2f, m_cfg.brFallSpeed);
+			if (TimeDiff(now, p->fallUntil) >= 0) BrLand(p, now);
+			else if (NeedHistoryRefill(p, now)) p->RecordHistory(now);
+			continue;
+		}
 		if (p->IsDowned())
 		{
 			// 빈사 (19.15): 기어가기 예산, 빈사 체력 감소, 아군 부활 진행
@@ -1349,7 +1391,7 @@ void BattleContent::OnUpdate(float deltaTime)
 		// 이동 예산 (11.1). 지친 상태면 걷기 속도 기준
 		const float maxSpeed = m_cfg.moveSpeed * m_cfg.sprintMultiplier * AllowedSpeedMult(p, now);   // v10: 무기 배율 × 민병대
 		FinishReloadIfDone(p, now);
-		if (!InWarResult()) UpdateZoneEffects(p, now);
+		if (!m_br && !InWarResult()) UpdateZoneEffects(p, now);
 		const float refill = p->exhausted ? m_cfg.moveSpeed : maxSpeed;
 		p->moveBudget = std::min(p->moveBudget + refill * dt * 1.2f, maxSpeed * 1.0f);
 
@@ -1403,13 +1445,14 @@ void BattleContent::OnUpdate(float deltaTime)
 		else i++;
 	}
 
-	UpdateWar(dt, now);
+	if (m_br) UpdateBR(dt, now);
+	else UpdateWar(dt, now);
 	UpdateParties(now);
 	UpdateContainers(now);
 	UpdateCovers(now);
 	UpdateRanking(false);
 	UpdateOnlineCount(now);
-	UpdateTeamCount(now);
+	if (!m_br) UpdateTeamCount(now);
 }
 
 // 서버 전체 접속 인원이 바뀌었으면 방 전체에 방송 (최소 간격 ONLINE_BROADCAST_MIN_MS로 병합)
@@ -1482,6 +1525,7 @@ void BattleContent::OnRelease(unsigned long long sessionHandle, SESSION_LEAVE_CO
 	GamePlayer* p = it->second;
 
 	uint32_t now = GetServerTimeMs();
+	if (m_br) BrOnLeave(p, now);     // v14: 판 중 퇴장 = 탈락
 	ReleaseCapture(p);
 	CancelRevivingBy(p, now);
 	if (p->reviverId) { GamePlayer* rv = FindById(p->reviverId); if (rv) rv->revivingTarget = 0; p->reviverId = 0; }
@@ -2273,14 +2317,14 @@ void BattleContent::Explode(const PendingBlast& b, uint32_t now)
 		W8(pkt, (uint8_t)std::min(255.0f, R * 10.0f + 0.5f));
 		Multicast(hs, pkt);
 	}
-	if (InWarResult()) return;      // 결과 표시 중 피해 없음 (18.5)
+	if (InWarResult() || BrNoCombat()) return;      // 결과 표시 중 피해 없음 (18.5), 생존전 대기실·결과 (26.1)
 
 	struct Hit { GamePlayer* p; uint16_t dmg; float kx, kz, push; };
 	std::vector<Hit> hits;
 	for (auto& kv : m_players)
 	{
 		GamePlayer* v = kv.second;
-		if (!v->InWorld() || v->disconnecting) continue;
+		if (!v->InWorld() || v->disconnecting || v->Falling()) continue;
 		float dx = v->x - b.x, dz = v->z - b.z, dy = (v->y + 1.0f) - b.y;
 		float d = sqrtf(dx * dx + dz * dz + dy * dy);
 		if (d > R) continue;
@@ -2298,7 +2342,7 @@ void BattleContent::Explode(const PendingBlast& b, uint32_t now)
 	for (auto& h : hits)
 	{
 		// 아군(같은 진영·자기 자신)도 피해를 입지만 처치·빈사 공로는 없다 (25.3)
-		bool friendly = h.p->team == b.shooterTeam;
+		bool friendly = AlliedTeam(b.shooterTeam, b.shooterId, h.p);
 		ApplyBlastDamage(b.shooterId, friendly ? nullptr : shooter, h.p, b.shotSeq, h.dmg, now);
 		if (h.p->InWorld() && !h.p->disconnecting && h.push >= 1.0f) Knockback(h.p, h.kx, h.kz, h.push, now);
 	}
@@ -2316,6 +2360,7 @@ void BattleContent::Explode(const PendingBlast& b, uint32_t now)
 void BattleContent::ApplyBlastDamage(uint32_t shooterId, GamePlayer* credit, GamePlayer* victim, uint32_t shotSeq, uint16_t damage, uint32_t now)
 {
 	// ApplyDamage와 같다. 다만 사수가 나갔을 수 있고(id만), 아군 폭발이면 credit = nullptr (빈사·처치 공로 없음)
+	if (credit && credit != victim) { victim->lastAttackerId = credit->playerId; victim->lastAttackedAt = now; }
 	if (victim->IsDowned()) victim->downedHp = std::max(0.0f, victim->downedHp - (float)damage);
 	else
 	{
@@ -2493,7 +2538,7 @@ void BattleContent::WriteCreateEntry(Packet* pkt, GamePlayer* p, uint8_t flags) 
 	WF(pkt, p->x); WF(pkt, p->z); WF(pkt, p->vx); WF(pkt, p->vz); WF(pkt, p->aim);
 	W16(pkt, p->hp); W16(pkt, p->maxHp);
 	W8(pkt, p->weaponId);
-	W8(pkt, (uint8_t)(flags | (p->team ? CREATE_FLAG_TEAM_R : 0) | (p->IsDowned() ? CREATE_FLAG_DOWNED : 0)));     // bit0 스폰, bit1 진영 R, bit2 빈사 (v9)
+	W8(pkt, (uint8_t)(flags | (p->team ? CREATE_FLAG_TEAM_R : 0) | (p->IsDowned() ? CREATE_FLAG_DOWNED : 0) | (p->Falling() ? CREATE_FLAG_FALLING : 0)));     // bit0 스폰, bit1 진영 R, bit2 빈사 (v9), bit3 낙하 (v14)
 	W8(pkt, EncodeY(p->y));     // v13 발 높이
 }
 
@@ -2656,7 +2701,7 @@ void BattleContent::HandleSpin(GamePlayer* p, uint8_t on, uint32_t now)
 void BattleContent::HandleTakeRack(GamePlayer* p, uint8_t weaponId, uint32_t now)
 {
 	const WeaponDef* w = m_weapons.Find(weaponId);
-	if (!w || w->slot != SLOT_SPECIAL || InWarResult()) { SendInventory(p); return; }
+	if (!w || w->slot != SLOT_SPECIAL || InWarResult() || m_br) { SendInventory(p); return; }     // 생존전에는 진열대 없음
 	// v10.1: 같은 무기를 다시 집으면 탄창·붕대만 채운다 (붕대도 보급, 20.3)
 	bool near_ = false;
 	const float lim = m_cfg.rackRange + 0.5f;

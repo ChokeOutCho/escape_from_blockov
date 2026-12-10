@@ -107,6 +107,11 @@ public:
 	int Group() const { return m_group; }
 	void SetGroup(int g) { m_group = g; }
 	bool InCombat() const { return m_targetId != 0; }
+	// v14 생존전 (26장, main 조절기가 lock 보유 상태에서): 허브 = 입장하지 않고 요청만 받는 연결, BR = 생존전 방으로 입장
+	void SetHub(bool on) { m_hub = on; }
+	bool IsHub() const { return m_hub; }
+	void SetBr(bool on) { m_brMode = on; }
+	bool BrMode() const { return m_brMode; }
 	std::string DebugState() const;     // 진단용 한 줄 (위치·목표·점령 상태)
 
 	// 대시보드용 (lock 없이 읽는 대략값)
@@ -156,6 +161,10 @@ private:
 	std::string Name() const;            // 로그용 (UTF-8)
 	std::u16string Name16() const;       // 프로토콜용
 	bool LootTick(uint32_t now, float dt);
+	// v14 생존전
+	bool ZoneTick(uint32_t now, float dt);          // 다음 자기장 원 밖이면 안으로
+	void BrRelease(uint32_t now, const char* why);  // 생존전 더미를 대기 상태로 돌린다
+	bool Enemy(uint8_t team) const { return m_brMode || team != m_team; }     // 생존전 솔로: 모두 적
 	// v8 진영전
 	bool CaptureTick(uint32_t now, float dt);
 	void PickObjective(uint32_t now);
@@ -305,6 +314,15 @@ private:
 	float m_hitLookAim = 0;
 	uint32_t m_hitLookUntil = 0;        // 대상 없이 맞으면 공격 방향을 돌아본다
 	bool m_followBack = false;          // 파티장에게서 너무 멀어져 돌아가는 중
+
+	// v14 생존전 (26장)
+	bool m_hub = false;
+	bool m_brMode = false;
+	bool m_brPlane = false;             // 비행기 안 (서버가 자동으로 떨어뜨린다)
+	bool m_brFalling = false;           // 낙하 중 (SC_BR_LAND까지 움직이지 않는다)
+	uint32_t m_brLeaveAt = 0;           // 결과를 받았다 → 이 시각에 나간다
+	bool m_zoneActive = false;
+	float m_zoneNX = 0, m_zoneNZ = 0, m_zoneNR = 0;
 
 	std::mt19937 m_rng;
 };

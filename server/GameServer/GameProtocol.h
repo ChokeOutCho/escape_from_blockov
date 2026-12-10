@@ -8,14 +8,14 @@
 ////////////////////////////////////////////////////////////////////////
 #include <cstdint>
 
-const uint32_t GAME_PROTOCOL_VERSION = 13;  // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS에 발 높이, SC_ENTER_GAME에 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 추정값 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (패킷 형식은 v10과 같음, game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·무작위 관전·모두 갖기 (game-spec 18장)
+const uint32_t GAME_PROTOCOL_VERSION = 14;  // v14: 생존전(배틀로얄) 뼈대 - 모드 선택·대기실·비행기·낙하·자기장·탈락 결과 (CS_ENTER_GAME +Mode·Squad, SC_ENTER_GAME +Mode, game-spec 26장).   // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS에 발 높이, SC_ENTER_GAME에 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 추정값 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (패킷 형식은 v10과 같음, game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·무작위 관전·모두 갖기 (game-spec 18장)
 const int NAME_LEN = 12;                // WCHAR Name[12] (UTF-16LE, 24B)
 
 // 접두사 PT_: windows.h의 SC_MOVE/SC_CLOSE 등(WM_SYSCOMMAND) 매크로와 충돌을 피하기 위함
 enum en_GAME_PACKET_TYPE : uint16_t
 {
 	// C -> S
-	PT_CS_ENTER_GAME = 3000,   // UINT32 ProtocolVersion, WCHAR Name[12], BYTE Team, BYTE PartyMode, char PartyCode[6], BYTE DummyToken[16] (54B)
+	PT_CS_ENTER_GAME = 3000,   // UINT32 ProtocolVersion, WCHAR Name[12], BYTE Team, BYTE PartyMode, char PartyCode[6], BYTE DummyToken[16], BYTE Mode(v14 0 진영전 1 생존전), BYTE Squad(v14 0 솔로) (56B)
 	PT_CS_MOVE = 3001,         // float PosX,PosZ,VelX,VelZ,AimAngle, UINT16 MoveSeq, UINT32 SendTimeMs   (28B)  v12: SendTimeMs = 보낸 순간의 EstServerNow
 	PT_CS_FIRE = 3002,         // UINT32 ShotSeq, BYTE WeaponID, float OX,OZ,DX,DZ, UINT32 ViewTimeMs, BYTE SpreadSeed, BYTE _r (29B)
 	PT_CS_HIT_REPORT = 3003,   // BYTE Count, {UINT32 ShotSeq, BYTE Pellet, UINT32 TargetID(또는 0x80000000|CoverId), float HX,HZ}[n] (3+17n)
@@ -51,6 +51,9 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	// v13 높이 필드·점프 (game-spec 24장)
 	PT_CS_JUMP = 3030,         // float StartX,StartZ, UINT32 SendTimeMs                                   (14B)
 	PT_CS_LOB = 3031,          // 곡사·투척 (game-spec 25장): UINT32 ShotSeq, BYTE WeaponId, float OX,OZ, float TX,TZ, UINT32 SendTimeMs (27B)
+	// v14 생존전 (game-spec 26장)
+	PT_CS_BR_DROP = 3032,      // 비행기에서 뛰어내리기 (F)                                                 (2B)
+	PT_CS_DUMMY_HUB = 3033,    // 입장 전: BYTE DummyToken[16] → 더미 프로세스의 요청 창구로 등록 (생존전 빈자리 채우기) (18B)
 
 	// S -> C
 	PT_SC_ENTER_GAME = 3100,
@@ -106,11 +109,19 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	PT_SC_EXPLOSION = 3149,     // v13 (25장): UINT32 ShooterId, BYTE WeaponId, float X,Z, BYTE Y, BYTE Radius(0.1m) (폭발 지점 3x3)  (17B)
 	PT_SC_KNOCKBACK = 3150,     // v13 (25장): UINT32 PlayerId, float SX,SZ,EX,EZ, UINT32 StartTimeMs, WORD DurMs, BYTE EndY (3x3, 본인 포함) (29B)
 	PT_SC_JUMP = 3147,          // v13: UINT32 PlayerId, UINT32 StartTimeMs, BYTE StartY(0.1m) (3x3, 본인 제외)   (11B)
+	// v14 생존전 (game-spec 26장)
+	PT_SC_BR_STATE = 3152,      // BYTE Phase(0 대기실 1 비행기 2 진행 3 결과), UINT32 PhaseEndMs, BYTE Alive, BYTE Total, BYTE Humans, UINT32 MatchId (방 전체) (14B)
+	PT_SC_BR_START = 3153,      // UINT32 MatchId, UINT32 StartMs, float AX,AZ,BX,BZ, float Speed, WORD FallMs, BYTE Total (방 전체) (33B)
+	PT_SC_BR_DROP = 3154,       // UINT32 PlayerId, float X,Z, UINT32 LandAtMs (3x3, 본인 포함) (18B)
+	PT_SC_BR_LAND = 3155,       // UINT32 PlayerId, float X,Z, BYTE Y (3x3, 본인 포함. 착지 위치 보정 겸) (15B)
+	PT_SC_ZONE = 3156,          // BYTE Stage(255 없음), float CX,CZ,CR, float NX,NZ,NR, UINT32 ShrinkStartMs, UINT32 ShrinkEndMs, WORD DpsX10 (방 전체) (37B)
+	PT_SC_BR_RESULT = 3157,     // BYTE Rank, BYTE Total, WORD Kills, UINT32 Damage, UINT32 SurviveMs, UINT32 KillerId, WCHAR KillerName[12] (본인) (42B)
+	PT_SC_BR_FILL_REQUEST = 3158, // 더미 허브에게: BYTE Room, BYTE Count → 그 생존전 방으로 더미 접속 (4B)
 	PT_SC_WAR_STATS = 3146,     // UINT32 Kills[2], UINT32 Captures[2], BYTE N[2], {WCHAR Name[12], WORD Kills, WORD Caps, UINT32 Damage}[N0+N1], WORD MyKills, WORD MyCaps, UINT32 MyDamage (최대 352B)
 };
 
 // 고정 길이 페이로드 크기 (Type 포함). 수신 검증에 사용
-const int LEN_CS_ENTER_GAME = 54;      // v8
+const int LEN_CS_ENTER_GAME = 56;      // v14 (v8 54B + Mode, Squad)
 const int LEN_CS_MOVE = 28;            // v12
 const int LEN_CS_FIRE = 29;
 const int LEN_CS_HIT_REPORT_HEAD = 3;
@@ -144,6 +155,12 @@ const int LEN_CS_SPIN = 3;
 const int LEN_CS_TAKE_RACK = 3;
 const int LEN_CS_JUMP = 14;            // v13
 const int LEN_CS_LOB = 27;             // v13 (25장)
+const int LEN_CS_BR_DROP = 2;          // v14 (26장)
+const int LEN_CS_DUMMY_HUB = 18;       // v14
+// v14 생존전 (26장)
+const uint8_t GAME_MODE_WAR = 0, GAME_MODE_BR = 1;
+const uint8_t BR_PHASE_LOBBY = 0, BR_PHASE_PLANE = 1, BR_PHASE_RUNNING = 2, BR_PHASE_END = 3;
+const uint8_t ZONE_STAGE_NONE = 255;
 const int WAR_STATS_TOP = 5;            // 진영당 피해량 상위 5명
 const int LOBBY_SLOTS = 4;
 enum en_LOBBY_RESULT : uint8_t
@@ -173,7 +190,8 @@ const uint32_t HIT_TARGET_COVER = 0x80000000u;      // CS_HIT_REPORT TargetID 최
 const uint8_t CREATE_FLAG_SPAWN = 0x01;             // SC_CREATE_CHARACTERS Flags: 방금 스폰
 const uint8_t CREATE_FLAG_TEAM_R = 0x02;            // SC_CREATE_CHARACTERS Flags: 진영 (0 L, 1 R) (v8)
 const uint8_t CREATE_FLAG_DOWNED = 0x04;            // v9: 빈사 상태
-const int LEN_SC_ENTER_GAME = 70;      // v13 (v8 Team + UINT32 FloorHash)
+const uint8_t CREATE_FLAG_FALLING = 0x08;           // v14: 낙하 중 (착지는 SC_BR_LAND)
+const int LEN_SC_ENTER_GAME = 71;      // v14 (v13 70B + BYTE Mode)
 const int MAX_CAPTURE_STATE_PER_PACKET = 42;        // 3 + 12*42 = 507
 const int MAX_WAR_POINTS_PER_PACKET = 56;           // 5 + 9*56 = 509
 const uint32_t SPECTATE_NEXT = 0xFFFFFFFFu;         // v9 CS_SPECTATE: 다음 교전 중 플레이어
@@ -190,6 +208,7 @@ enum en_ENTER_RESULT : uint8_t
 	ENTER_PARTY_NOT_FOUND = 5,
 	ENTER_PARTY_FULL = 6,
 	ENTER_BAD_TOKEN = 7,
+	ENTER_MATCH_RUNNING = 8,    // v14: 생존전 판이 진행 중이고 대기실이 열린 방이 없다
 };
 
 enum en_KICK_REASON : uint8_t

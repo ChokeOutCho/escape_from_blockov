@@ -37,6 +37,8 @@
 
     "fill_max": 185,
     "party_ratio": 0.6,
+    "br_hub": true,
+    "br_max": 200,
     "follow_range": 60,
     "revive_search_range": 40,
     "quit_on_death_chance": 0.02,

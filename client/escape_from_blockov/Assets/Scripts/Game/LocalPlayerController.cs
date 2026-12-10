@@ -90,6 +90,8 @@ namespace Blockov.Game
         public bool CanJump => !_vs.Air && !IsDowned && !IsRolling && !IsKnockedBack && Time.time - _lastJumpTime >= GameSession.JumpCooldown;
         /// <summary>v9 빈사 중 (GameController가 SC_PLAYER_DOWN·SC_REVIVE로 바꾼다)</summary>
         public bool IsDowned { get; set; }
+        /// <summary>v14 생존전 낙하 중 (game-spec 26.2): 수평 이동만 (낙하 속도, 벽 판정 없음). 사격·점프·구르기·무기 없음</summary>
+        public bool Falling { get; set; }
         /// <summary>붕대 사용 진행률 (사용 중이 아니면 -1)</summary>
         public float BandageProgress => _usingBandage ? Mathf.Clamp01((Time.time - _bandageStart) / GameSession.BandageSeconds) : -1f;
         /// <summary>마지막 발사 시각 (Time.time) — 사격하면 깃발 점령 참여가 풀린다 (18.3)</summary>
@@ -231,7 +233,7 @@ namespace Blockov.Game
                 touchAim = tc.Aim;
                 fireHeld = tc.Fire && !(GameController.Instance != null && GameController.Instance.ShowMinimap);
             }
-            if (IsDowned) { sprint = false; rollPressed = false; slotPressed = 0; fireHeld = false; reloadPressed = false; jumpPressed = false; adsHeld = false; }
+            if (IsDowned || Falling) { sprint = false; rollPressed = false; slotPressed = 0; fireHeld = false; reloadPressed = false; jumpPressed = false; adsHeld = false; }
             // 저격총 조준경 (케로로팡팡): 저격총을 들고 E(숄더뷰 상태) → 1인칭 조준경, 매우 느리게 이동. 조준경 없이 쏘면 크게 빗나간다 (CameraRig.Scope)
             bool scopeHeld = CameraRig.Scope;
             // 숄더뷰에서 마우스 잠금이 풀린 동안의 클릭은 다시 잠그는 데만 쓴다 (사격 안 함)
@@ -309,6 +311,15 @@ namespace Blockov.Game
                 ObstacleMap.Settle(ref _vs, ObstacleMap.FootFloor(_pos.x, _pos.y, GameSession.CharacterRadius - 0.1f));
                 if (k >= 1f) { _kbDur = 0f; _forceSend = true; }
             }
+            else if (Falling)
+            {
+                // v14 낙하 (26.2): 벽·높이 판정 없이 수평으로만, 맵 안
+                _vel = HasMoveInput ? input.normalized * GameSession.BrFallSpeed : Vector2.zero;
+                _pos += _vel * dt;
+                _pos.x = Mathf.Clamp(_pos.x, 2f, ObstacleMap.SizeX - 2f);
+                _pos.y = Mathf.Clamp(_pos.y, 2f, ObstacleMap.SizeZ - 2f);
+                _vs = new ObstacleMap.VState { Y = 0f, Vy = 0f, Air = false };
+            }
             else if (IsRolling)
             {
                 float k = Mathf.Clamp01((Time.time - _rollStart) / GameSession.RollSeconds);
@@ -352,7 +363,7 @@ namespace Blockov.Game
             bool spinReady = fw == null || fw.SpinUpMs == 0 || (_spinning && Time.time - _spinStart >= fw.SpinUpMs / 1000f);
             bool firePressed = fireHeld && !_fireHeldPrev;
             _fireHeldPrev = fireHeld;
-            bool actBlocked = IsRolling || IsKnockedBack || IsDowned || !InputEnabled;
+            bool actBlocked = IsRolling || IsKnockedBack || IsDowned || Falling || !InputEnabled;
             if (_grenadeMode)
             {
                 // v13 수류탄 (25.2): 커서(숄더뷰는 가운데) 지점으로 투척. 예고선 표시
@@ -392,7 +403,7 @@ namespace Blockov.Game
             else
             {
                 if (_lobHoldStart >= 0f) { _lobHoldStart = -1f; _preview.Hide(); }
-                if (fireHeld && !IsRolling && !IsKnockedBack && !IsDowned && Time.time >= _nextFireTime && spinReady && !GameSession.Reloading && CurrentAmmo() > 0) Fire(aimDir);
+                if (fireHeld && !IsRolling && !IsKnockedBack && !IsDowned && !Falling && Time.time >= _nextFireTime && spinReady && !GameSession.Reloading && CurrentAmmo() > 0) Fire(aimDir);
                 else if (fireHeld && !GameSession.Reloading && CurrentAmmo() == 0 && fw != null && fw.MagazineSize > 0) StartReload();
             }
             if (!_grenadeMode && _lobHoldStart < 0f) _preview.Hide();

@@ -25,7 +25,16 @@ namespace Blockov.Game
             return s_lootRect.Contains(new Vector2(screenPos.x, Screen.height - screenPos.y));
         }
 
-        void Awake() => _gc = GetComponent<GameController>();
+        static GameHUD s_instance;
+        void Awake() { _gc = GetComponent<GameController>(); s_instance = this; }
+
+        /// <summary>화면 밖 지점 방향 세모 (v14 생존전 안전지대 등에서 사용)</summary>
+        public static void DrawOffscreenArrow(Camera cam, Vector2 world, Color color, string label, Vector2 me)
+        {
+            if (s_instance == null || cam == null || (s_instance._gc != null && s_instance._gc.ShowMinimap)) return;
+            if (s_triFill == null) { s_triFill = Triangle(true); s_triOutline = Triangle(false); }
+            s_instance.ColoredArrow(cam, world, color, true, label, me);
+        }
 
         void OnGUI()
         {
@@ -33,8 +42,10 @@ namespace Blockov.Game
             UiKit.Begin();
             var cam = _gc.Rig != null ? _gc.Rig.GetComponent<Camera>() : Camera.main;
 
+            bool br = _gc.Br != null;                       // v14 생존전 방 (26장)
+            bool inPlane = br && BrSession.InPlane;
             DrawCoverBars(cam);
-            DrawNameplates(cam);
+            if (!inPlane) DrawNameplates(cam);
             DrawDamageNumbers(cam);
             DrawForecastLabels(cam);
             DrawAirdropArrows(cam);
@@ -42,25 +53,26 @@ namespace Blockov.Game
             DrawTop3();
             DrawStatus();
             DrawHitMarker();
-            DrawWarBar();
+            if (!br) DrawWarBar();
             DrawAirdropNotice();
             DrawMapWarning();
-            if (!_gc.LocalDead)
+            if (!_gc.LocalDead && !inPlane)
             {
                 DrawSlotBar();
                 if (!TouchControls.Active) DrawControls();
                 DrawReloadBar();
                 DrawInteraction(cam);
                 DrawRevivePrompt(cam);
-                DrawZonePrompt(cam);
+                if (!br) DrawZonePrompt(cam);
                 DrawLoot();
                 if (_gc.LocalDowned) DrawDownedPanel();
             }
             else s_lootVisible = false;
             if (_gc.ShowMinimap) DrawMinimap(cam);
             if (_gc.Party != null) _gc.Party.OnHudGUI();
-            if (_gc.LocalDead) DrawRespawnPanel();
-            DrawWarResult();
+            if (_gc.LocalDead && !br) DrawRespawnPanel();
+            if (br) _gc.Br.OnHudGUI(cam);
+            else DrawWarResult();
             DrawCrosshair(cam);
         }
 
@@ -451,7 +463,8 @@ namespace Blockov.Game
             UiKit.Panel(r);
             var style = UiKit.Sized(UiKit.Label, 18);
             GUI.Label(new Rect(r.x + UiKit.Px(12), r.y + UiKit.Px(8), w, UiKit.Px(26)),
-                $"<b>{GameSession.MyName}</b>  <color=#{ColorUtility.ToHtmlStringRGB(GameSession.TeamColor(GameSession.MyTeam))}>{GameSession.TeamName(GameSession.MyTeam)}</color>  <color=#999999>#{GameSession.MyPlayerId}</color>", style);
+                GameSession.IsBR ? $"<b>{GameSession.MyName}</b>  <color=#9ec5ff>생존전</color>  <color=#999999>#{GameSession.MyPlayerId}</color>"
+                : $"<b>{GameSession.MyName}</b>  <color=#{ColorUtility.ToHtmlStringRGB(GameSession.TeamColor(GameSession.MyTeam))}>{GameSession.TeamName(GameSession.MyTeam)}</color>  <color=#999999>#{GameSession.MyPlayerId}</color>", style);
             var v = _gc.LocalView;
             float t = v.MaxHp > 0 ? (float)GameSession.Hp / v.MaxHp : 0;
             var bar = new Rect(r.x + UiKit.Px(12), r.y + UiKit.Px(40), w - UiKit.Px(24), UiKit.Px(20));
@@ -1109,10 +1122,11 @@ namespace Blockov.Game
             var frame = new Rect(r.x - band - 6, r.y - band - UiKit.Px(36), r.width + band * 2 + 12, r.height + band * 2 + UiKit.Px(42));
             UiKit.Rect(frame, new Color(0, 0, 0, 0.8f));
             bool dead = _gc.LocalDead;
-            string help = dead ? "초록 거점에 마우스를 올리고 클릭해 부활 위치 지정 · 회색은 지금 사용 불가"
+            string help = _gc.Br != null ? "휠 줌 · 드래그 · 파란 원 = 지금 자기장 · 흰 원 = 다음 안전지대 · 노란 점선 = 비행 경로"
+                        : dead ? "초록 거점에 마우스를 올리고 클릭해 부활 위치 지정 · 회색은 지금 사용 불가"
                                : "휠 줌 · 드래그 · 원 안에 서 있으면 점령 · 초록 부활 거점 · 연두 파티원 · 주황 에어드랍";
             GUI.Label(new Rect(r.x - band, r.y - band - UiKit.Px(34), r.width + band * 2 - UiKit.Px(50), UiKit.Px(28)),
-                $"<b>{(dead ? "부활 위치 지정" : "전체 맵")}</b>  <color=#aaaaaa>({help} · x{_mapZoom:0.0})</color>", UiKit.Sized(UiKit.Label, 16));
+                $"<b>{(dead && _gc.Br == null ? "부활 위치 지정" : "전체 맵")}</b>  <color=#aaaaaa>({help} · x{_mapZoom:0.0})</color>", UiKit.Sized(UiKit.Label, 16));
             if (GUI.Button(new Rect(frame.xMax - UiKit.Px(40), frame.y + UiKit.Px(6), UiKit.Px(32), UiKit.Px(28)), "X", UiKit.Sized(UiKit.Button, 16)))
                 _gc.ShowMinimap = false;
 
@@ -1126,6 +1140,7 @@ namespace Blockov.Game
             GUI.BeginClip(r);
             Vector2 L(Vector2 p) => new Vector2(p.x - r.x, p.y - r.y);
             DrawWarOverlay(vw, vh, minX, minZ, r);
+            if (_gc.Br != null) _gc.Br.DrawMapOverlay(p => L(ToScreen(p)), r.width / vw);     // v14 자기장·비행 경로
 
             // v11 거점 이름 (22.2): 깃발 아래 큰 글자. 영토 색·경계는 DrawWarOverlay
             float regPx = 120f / vw * r.width;

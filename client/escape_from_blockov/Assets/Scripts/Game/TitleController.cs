@@ -93,7 +93,7 @@ namespace Blockov.Game
             {
                 if (kb.enterKey.wasPressedThisFrame)
                 {
-                    if (_screen == Screen_.Main) GoSolo();
+                    if (_screen == Screen_.Main) StartBr();      // v14: Enter = 생존전
                     else if (_screen == Screen_.SoloTeam) StartSolo();
                 }
                 if (kb.escapeKey.wasPressedThisFrame) Back();
@@ -137,8 +137,21 @@ namespace Blockov.Game
             try { PlayerPrefs.SetInt(PrefTeam, _team); PlayerPrefs.Save(); } catch { }
             GameSession.RequestedTeam = _team;
             GameSession.RequestedPartyMode = PartyMode.Solo;
+            GameSession.RequestedMode = NetConst.ModeWar;
             GameSession.TitleMessage = null;
-            net.EnterGame(CleanName(), _team);
+            net.EnterGame(CleanName(), _team, NetConst.ModeWar);
+        }
+
+        /// <summary>v14 생존전 솔로 입장 (game-spec 26.1): 대기실이 열린 생존전 방으로 바로</summary>
+        void StartBr()
+        {
+            var net = NetworkManager.Instance;
+            if (!Connected || _loading) return;
+            GameSession.RequestedTeam = 0;
+            GameSession.RequestedPartyMode = PartyMode.Solo;
+            GameSession.RequestedMode = NetConst.ModeBr;
+            GameSession.TitleMessage = null;
+            net.EnterGame(CleanName(), 0, NetConst.ModeBr);
         }
 
         void CreateLobby()
@@ -247,6 +260,7 @@ namespace Blockov.Game
                     EnterResult.VersionMismatch => "클라이언트 버전이 서버와 다릅니다. 페이지를 새로고침해 주세요.",
                     EnterResult.InvalidName => "사용할 수 없는 이름입니다.",
                     EnterResult.TeamLocked => $"{team}이 가득 찼습니다. 잠시 후 다시 시도하거나 {other}으로 입장하세요.",
+                    EnterResult.MatchRunning => "생존전 판이 모두 진행 중입니다. 잠시 후 다시 시도해 주세요.",
                     _ => "입장 실패: " + result,
                 });
                 if (result == EnterResult.TeamLocked) RequestCounts();
@@ -290,7 +304,7 @@ namespace Blockov.Game
             if (_compact) titleStyle.fontSize = Mathf.RoundToInt(titleStyle.fontSize * 0.7f);
             UiKit.ShadowLabel(new Rect(0, y, w, UiKit.Px(_compact ? 56 : 80)), "ESCAPE FROM BLOCKOV", titleStyle, new Color(0.95f, 0.8f, 0.3f));
             y += UiKit.Px(_compact ? 58 : 84);
-            GUI.Label(new Rect(0, y, w, UiKit.Px(30)), "2.5D 100 대 100 진영전 · 깃발 영역을 점령해 상대 본진 옆까지 밀어내세요", UiKit.Sized(UiKit.LabelCenter, 18));
+            GUI.Label(new Rect(0, y, w, UiKit.Px(30)), "2.5D 50인 생존전 · 비행기에서 뛰어내려 줄어드는 자기장 속 최후의 1인이 되세요", UiKit.Sized(UiKit.LabelCenter, 18));
             y += UiKit.Px(_compact ? 36 : 50);
 
             float fw = Mathf.Min(UiKit.Px(460), w - 40);
@@ -372,9 +386,9 @@ namespace Blockov.Game
         ////////////////////////////////////////////////////////////////
         static readonly string[,] Controls =
         {
-            { "WASD", "이동" }, { "R", "재장전 (탄을 다 쓰면 자동)" }, { "Space", "구르기 (게이지 2칸, 한 칸 3초)" }, { "마우스 / 좌클릭", "조준 / 사격" },
-            { "1 · 2", "특수 무기 · 권총" }, { "3", "붕대 (3초)" }, { "F", "빈사 아군 살리기 (누르고 있기) · 본진 진열대 무기 들기" },
-            { "M", "전체 지도" }, { "← →", "사망 중 관전 대상 바꾸기" },
+            { "WASD", "이동" }, { "마우스 / 좌클릭", "조준 / 사격 (유탄: 길게 누르면 곡사)" }, { "Space · Shift", "점프 · 구르기" }, { "E", "시점 전환 (쿼터뷰 ↔ 숄더뷰 · 저격총 조준경)" },
+            { "R", "재장전" }, { "1 · 2 · 3 · 5", "특수 무기 · 권총 · 붕대 · 수류탄" }, { "F", "비행기에서 뛰어내리기 · 살리기 · 무기 들기" },
+            { "M", "전체 지도 (자기장·비행 경로)" }, { "← →", "사망 중 관전 대상 바꾸기" },
         };
 
         bool _compact;
@@ -387,7 +401,7 @@ namespace Blockov.Game
                 // 짧은 화면: 조작법 한 줄 (터치면 트윈 스틱 설명)
                 string tip = Application.isMobilePlatform
                     ? "<b>조작</b>  왼쪽 화면 끌기 이동(끝까지 = 달리기) · 오른쪽 화면 끌기 조준·사격 · 오른쪽 버튼 구르기·F·무기·붕대·지도"
-                    : "<b>조작</b>  WASD 이동 · Shift 달리기 · Space 구르기 · 좌클릭 사격 · 1·2 무기 · 3 붕대 · F 열기·살리기 · M 지도";
+                    : "<b>조작</b>  WASD 이동 · Space 점프 · Shift 구르기 · E 시점 · 좌클릭 사격 · 1·2 무기 · 3 붕대 · 5 수류탄 · F 뛰어내리기 · M 지도";
                 GUI.Label(new Rect(x - UiKit.Px(120), y, fw + UiKit.Px(240), UiKit.Px(48)), tip, new GUIStyle(UiKit.Sized(UiKit.LabelCenter, 15)) { wordWrap = true });
                 y += UiKit.Px(56);
                 DrawNameAndButtons(x, y, fw);
@@ -398,7 +412,7 @@ namespace Blockov.Game
             int n = Controls.GetLength(0);
             var box = new Rect(x, y, fw, rowH * n + UiKit.Px(48));
             UiKit.Panel(box, 0.35f);
-            GUI.Label(new Rect(x + UiKit.Px(12), y + UiKit.Px(6), fw, UiKit.Px(26)), "<b>조작법</b>  <color=#999999>깃발 둘레 원 안에 서 있으면 점령</color>", UiKit.Sized(UiKit.Label, 17));
+            GUI.Label(new Rect(x + UiKit.Px(12), y + UiKit.Px(6), fw, UiKit.Px(26)), "<b>조작법</b>  <color=#999999>자기장 밖에 있으면 체력이 줄어듭니다</color>", UiKit.Sized(UiKit.Label, 17));
             var keyStyle = UiKit.Sized(UiKit.Label, 15);
             for (int i = 0; i < n; i++)
             {
@@ -432,8 +446,11 @@ namespace Blockov.Game
             float half = (fw - UiKit.Px(10)) / 2;
             bool ok = Connected;
             GUI.enabled = GUI.enabled && ok;
-            if (TipButton(new Rect(x, y, half, UiKit.Px(56)), "솔로", "혼자 들어갑니다. 다음 화면에서 진영을 고릅니다.", UiKit.Button)) GoSolo();
-            if (TipButton(new Rect(x + half + UiKit.Px(10), y, half, UiKit.Px(56)), "파티", "최대 4명. 파티를 만들어 코드를 나눠 주거나, 받은 코드로 참가합니다. 빈 칸에는 봇을 넣을 수 있습니다.", UiKit.Button))
+            // v14 (26.1): 생존전이 기본. 진영전·파티(진영전)는 아래 줄
+            if (TipButton(new Rect(x, y, fw, UiKit.Px(60)), "생존전 시작", "50인 생존전(솔로). 대기실에서 기다리다 비행기에서 뛰어내립니다. 빈자리는 봇이 채웁니다.", UiKit.Button)) StartBr();
+            y += UiKit.Px(70);
+            if (TipButton(new Rect(x, y, half, UiKit.Px(50)), "진영전", "100 대 100 진영전(솔로). 다음 화면에서 진영을 고릅니다.", UiKit.Sized(UiKit.Button, 20))) GoSolo();
+            if (TipButton(new Rect(x + half + UiKit.Px(10), y, half, UiKit.Px(50)), "진영전 파티", "최대 4명. 파티를 만들어 코드를 나눠 주거나, 받은 코드로 참가합니다. 빈 칸에는 봇을 넣을 수 있습니다.", UiKit.Sized(UiKit.Button, 20)))
                 _screen = Screen_.PartyMenu;
             GUI.enabled = true;
         }

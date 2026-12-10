@@ -1,0 +1,184 @@
+{
+ "regions": [
+  {
+   "id": "west_media",
+   "label": "서부 미디어단지",
+   "x": 142.0,
+   "z": 789.0,
+   "tier": "high",
+   "r": 40,
+   "landmass": "north"
+  },
+  {
+   "id": "ridge_village",
+   "label": "북악 언덕마을",
+   "x": 283.0,
+   "z": 705.0,
+   "tier": "high",
+   "r": 40,
+   "landmass": "north"
+  },
+  {
+   "id": "old_market",
+   "label": "북문시장",
+   "x": 550.0,
+   "z": 787.0,
+   "tier": "high",
+   "r": 40,
+   "landmass": "north"
+  },
+  {
+   "id": "east_forest",
+   "label": "동부 수변숲",
+   "x": 827.0,
+   "z": 708.0,
+   "tier": "high",
+   "r": 40,
+   "landmass": "north"
+  },
+  {
+   "id": "river_island",
+   "label": "한강섬",
+   "x": 283.0,
+   "z": 478.0,
+   "tier": "high",
+   "r": 40,
+   "landmass": "island"
+  },
+  {
+   "id": "south_rail",
+   "label": "남부 철도차량기지",
+   "x": 187.0,
+   "z": 282.0,
+   "tier": "high",
+   "r": 40,
+   "landmass": "south"
+  },
+  {
+   "id": "tower_plaza",
+   "label": "롯데월드타워 광장",
+   "x": 500.0,
+   "z": 500.0,
+   "tier": "high",
+   "r": 40,
+   "landmass": "south"
+  },
+  {
+   "id": "east_stadium",
+   "label": "동부 경기장",
+   "x": 847.0,
+   "z": 352.0,
+   "tier": "high",
+   "r": 40,
+   "landmass": "south"
+  },
+  {
+   "id": "west_bank",
+   "label": "서쪽 강변길",
+   "x": 67.0,
+   "z": 642.0,
+   "tier": "mid",
+   "r": 25,
+   "landmass": "north"
+  },
+  {
+   "id": "hill_crossroads",
+   "label": "언덕 아래 삼거리",
+   "x": 198.0,
+   "z": 613.0,
+   "tier": "mid",
+   "r": 25,
+   "landmass": "north"
+  },
+  {
+   "id": "ridge_steps",
+   "label": "돌계단길",
+   "x": 392.0,
+   "z": 742.0,
+   "tier": "mid",
+   "r": 25,
+   "landmass": "north"
+  },
+  {
+   "id": "north_park",
+   "label": "북안 시민공원",
+   "x": 455.0,
+   "z": 643.0,
+   "tier": "mid",
+   "r": 25,
+   "landmass": "north"
+  },
+  {
+   "id": "east_walk",
+   "label": "동북 산책길",
+   "x": 655.0,
+   "z": 665.0,
+   "tier": "mid",
+   "r": 25,
+   "landmass": "north"
+  },
+  {
+   "id": "east_garden",
+   "label": "동쪽 정원",
+   "x": 892.0,
+   "z": 783.0,
+   "tier": "mid",
+   "r": 25,
+   "landmass": "north"
+  },
+  {
+   "id": "gangnam",
+   "label": "강남역 상권",
+   "x": 27.0,
+   "z": 385.0,
+   "tier": "mid",
+   "r": 25,
+   "landmass": "south"
+  },
+  {
+   "id": "west_offices",
+   "label": "서남 업무지구",
+   "x": 345.0,
+   "z": 247.0,
+   "tier": "mid",
+   "r": 25,
+   "landmass": "south"
+  },
+  {
+   "id": "lake_alley",
+   "label": "석촌호수 골목",
+   "x": 442.0,
+   "z": 373.0,
+   "tier": "mid",
+   "r": 25,
+   "landmass": "south"
+  },
+  {
+   "id": "south_blocks",
+   "label": "남쪽 주거블록",
+   "x": 648.0,
+   "z": 117.0,
+   "tier": "mid",
+   "r": 25,
+   "landmass": "south"
+  },
+  {
+   "id": "sports_park",
+   "label": "체육공원",
+   "x": 785.0,
+   "z": 172.0,
+   "tier": "mid",
+   "r": 25,
+   "landmass": "south"
+  },
+  {
+   "id": "east_offices",
+   "label": "동쪽 업무단지",
+   "x": 900.0,
+   "z": 243.0,
+   "tier": "mid",
+   "r": 25,
+   "landmass": "south"
+  }
+ ]
+}

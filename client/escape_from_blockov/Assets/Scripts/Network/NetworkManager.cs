@@ -145,7 +145,7 @@ namespace Blockov.Net
         }
 
         /// <summary>솔로 입장 (CS_ENTER_GAME, PartyMode Solo). 파티는 로비에서 파티장이 시작한다</summary>
-        public void EnterGame(string playerName, byte team)
+        public void EnterGame(string playerName, byte team, byte mode = NetConst.ModeWar)
         {
             if (_ws == null || CurrentState != State.Title) return;
             SetState(State.Entering);
@@ -156,6 +156,7 @@ namespace Blockov.Net
                 .WriteByte((byte)PartyMode.Solo);
             w.WriteFixedBytes(new byte[NetConst.PartyCodeLength], NetConst.PartyCodeLength);
             w.WriteFixedBytes(new byte[NetConst.DummyTokenLength], NetConst.DummyTokenLength);   // 사람은 0
+            w.WriteByte(mode).WriteByte(0);      // v14: Mode(0 진영전 1 생존전), Squad(0 솔로)
             _ws.Send(w.ToPacket());
         }
 

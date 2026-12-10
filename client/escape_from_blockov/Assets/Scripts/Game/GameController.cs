@@ -25,6 +25,8 @@ namespace Blockov.Game
         public CoverManager Covers { get; private set; }
         public TerritoryManager Territory { get; private set; }
         public PartyManager Party { get; private set; }
+        /// <summary>v14 생존전 방이면 연출·HUD (game-spec 26장), 진영전이면 null</summary>
+        public BrManager Br { get; private set; }
         /// <summary>v8 사망 중 관전 대상 (0 = 사망 지점, game-spec 18.4)</summary>
         public uint SpectateTarget { get; private set; }
         /// <summary>v8 고른 부활 거점 (255 = 본진 자동)</summary>
@@ -104,7 +106,8 @@ namespace Blockov.Game
             // v10 (game-spec 20장): 시야(안개), 본진 무기 진열대
             // 시야(안개) 끔 (2026-11-23): FogOfWar를 붙이지 않는다 → 모든 캐릭터·탄이 보인다. 되살리려면 이 줄 주석을 푼다
             // if (GetComponent<FogOfWar>() == null) gameObject.AddComponent<FogOfWar>();
-            if (GetComponent<WeaponRackManager>() == null) gameObject.AddComponent<WeaponRackManager>();
+            if (!GameSession.IsBR && GetComponent<WeaponRackManager>() == null) gameObject.AddComponent<WeaponRackManager>();
+            if (GameSession.IsBR) Br = gameObject.AddComponent<BrManager>();      // v14 생존전 (26장)
             GameSession.RefillAmmo();
             GameSession.MilitiaStart = -100f;
             GameSession.MilitiaStartMs = -1;
@@ -247,6 +250,13 @@ namespace Blockov.Game
                 case PacketType.SC_AIRDROP_FORECAST: if (Containers != null) Containers.OnForecast(r); break;
                 case PacketType.SC_COVER_HP: if (Covers != null) Covers.OnCoverHp(r); break;
                 case PacketType.SC_COVER_STATE: if (Covers != null) Covers.OnCoverState(r); break;
+                // v14 생존전 (26장)
+                case PacketType.SC_BR_STATE: if (Br != null) Br.OnState(r); break;
+                case PacketType.SC_BR_START: if (Br != null) Br.OnStart(r); break;
+                case PacketType.SC_BR_DROP: if (Br != null) Br.OnDrop(r); break;
+                case PacketType.SC_BR_LAND: if (Br != null) Br.OnLand(r); break;
+                case PacketType.SC_ZONE: if (Br != null) Br.OnZone(r); break;
+                case PacketType.SC_BR_RESULT: if (Br != null) Br.OnResult(r); break;
                 case PacketType.SC_KICK:
                     // NetworkManager가 사유를 LastError에 기록. 곧 서버가 끊는다.
                     break;
@@ -285,6 +295,7 @@ namespace Blockov.Game
                 rc.WeaponId = weapon;
                 if ((flags & NetConst.CreateFlagDowned) != 0) { if (!rc.IsDowned) rc.SetDowned(GameSession.DownedHpMax * 0.5f, DownedDecay); }
                 else if (rc.IsDowned) rc.StandUp(hp);
+                if (Br != null) Br.OnRemoteCreated(rc, id, (flags & NetConst.CreateFlagFalling) != 0);     // v14 낙하 중
                 // 생성 시점의 상태를 렌더 시각에 두어 곧바로 보이게 한다 (이후 SC_MOVE는 보낸 클라 시각이라 now보다 이전일 수 있음)
                 rc.AddSnapshot(now - ServerClock.InterpDelayMs, x, z, vx, vz, aim, y);
             }
@@ -559,7 +570,8 @@ namespace Blockov.Game
         {
             uint victim = r.ReadUInt32();
             uint killer = r.ReadUInt32();
-            Feed.Add(new KillFeed { Text = $"{NameOf(killer)}  ▶  {NameOf(victim)}", Time = Time.time });
+            string killerName = killer == 0 && GameSession.IsBR ? "<color=#9ec5ff>자기장</color>" : NameOf(killer);     // v14 자기장 사망
+            Feed.Add(new KillFeed { Text = $"{killerName}  ▶  {NameOf(victim)}", Time = Time.time });
             if (killer == GameSession.MyPlayerId && victim != GameSession.MyPlayerId) SoundManager.Play(SoundManager.Kill);
             if (Feed.Count > 5) Feed.RemoveAt(0);
 
@@ -616,7 +628,15 @@ namespace Blockov.Game
             if (LocalView != null) { LocalView.MilitiaStart = -100f; LocalView.SetSpinning(false); }
             if (Rig != null && LocalView != null) { Rig.Target = LocalView.transform; Rig.SnapTo(LocalView.transform.position); }
             ShowMinimap = false;
+            if (Br != null) Br.OnRespawned();       // v14 생존전: 대기실로
             SpawnEffect.Play(new Vector2(x, z));
+        }
+
+        /// <summary>v14 생존전 비행기 탑승: 보이던 원격 캐릭터를 모두 지운다 (서버도 시야를 비행기 아래로 옮긴다)</summary>
+        public void ClearRemotes()
+        {
+            foreach (var kv in _remotes) if (kv.Value != null) Destroy(kv.Value.gameObject);
+            _remotes.Clear();
         }
 
         public void SelectSpawn(int id)

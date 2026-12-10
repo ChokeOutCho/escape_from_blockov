@@ -1,0 +1,114 @@
+{
+ "low_block": {
+  "w": 4,
+  "d": 4,
+  "height": 1.2,
+  "solid": "low",
+  "note": "점프로 올라서는 낮은 블록",
+  "count": 69
+ },
+ "high_block": {
+  "w": 4,
+  "d": 4,
+  "height": 3.0,
+  "solid": "wall",
+  "note": "높은 블록",
+  "count": 53
+ },
+ "destructible_block": {
+  "w": 4,
+  "d": 4,
+  "height": 3.0,
+  "solid": "destructible",
+  "note": "부술 수 있는 높은 블록 (hp 80)",
+  "count": 24
+ },
+ "wall_panel": {
+  "w": 4,
+  "d": 1,
+  "height": 3.0,
+  "solid": "wall",
+  "note": "벽 (4 m 칸 가운데 두께 1 m)",
+  "count": 259
+ },
+ "roof_block": {
+  "w": 4,
+  "d": 4,
+  "height": 3.0,
+  "solid": "none",
+  "note": "지붕 (지상 3 m, 판정 없음, 실내에 들어가면 숨김)",
+  "count": 340
+ },
+ "tower_tier": {
+  "w": 12,
+  "d": 12,
+  "height": 3.0,
+  "solid": "wall/none",
+  "note": "롯데월드타워 단 (접지층만 판정)",
+  "count": 3
+ },
+ "car_parked": {
+  "w": 4,
+  "d": 6,
+  "height": 1.7,
+  "solid": "low",
+  "note": "주차 차량 (판정 높이 1.2 m)",
+  "count": 23
+ },
+ "barricade": {
+  "w": 4,
+  "d": 4,
+  "height": 1.2,
+  "solid": "low",
+  "note": "바리케이드",
+  "count": 30
+ },
+ "street_tree": {
+  "w": 4,
+  "d": 4,
+  "height": 5.0,
+  "solid": "wall",
+  "note": "가로수",
+  "count": 49
+ },
+ "tree_clump": {
+  "w": 6,
+  "d": 6,
+  "height": 6.0,
+  "solid": "wall",
+  "note": "자동 엄폐: 나무 군락",
+  "count": 200
+ },
+ "crate": {
+  "w": 4,
+  "d": 4,
+  "height": 1.2,
+  "solid": "destructible",
+  "note": "나무 상자 (hp 80): 자동 엄폐·다리 위",
+  "count": 83
+ },
+ "bus_wreck": {
+  "w": 4,
+  "d": 10,
+  "height": 3.0,
+  "solid": "wall",
+  "note": "버스 잔해: 다리 위 엄폐 (긴 쪽 = 다리 방향)",
+  "count": 10
+ },
+ "rock_large": {
+  "w": 6,
+  "d": 6,
+  "height": 3.0,
+  "solid": "wall",
+  "note": "자동 엄폐: 바위",
+  "count": 106
+ },
+ "bridge": {
+  "w": 25,
+  "d": 0,
+  "height": 0.6,
+  "solid": "none",
+  "note": "다리 폭 25 m, 배 노선 자리 15 m (길이 = d)",
+  "count": 5
+ }
+}

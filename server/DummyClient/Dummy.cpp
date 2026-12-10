@@ -10,11 +10,21 @@ namespace
 {
 	std::mutex g_botReqLock;
 	std::deque<BotRequest> g_botReqs;
+	std::deque<BrFillRequest> g_brReqs;     // v14 (g_botReqLock으로 보호)
 	struct ReviveClaim { int dummy; uint32_t at; };
 	std::mutex g_reviveLock;
 	std::unordered_map<uint32_t, ReviveClaim> g_reviveClaims;
 }
 void PushBotRequest(const BotRequest& r) { std::lock_guard<std::mutex> g(g_botReqLock); g_botReqs.push_back(r); }
+void PushBrFillRequest(const BrFillRequest& r) { std::lock_guard<std::mutex> g(g_botReqLock); g_brReqs.push_back(r); }
+bool PopBrFillRequest(BrFillRequest& out)
+{
+	std::lock_guard<std::mutex> g(g_botReqLock);
+	if (g_brReqs.empty()) return false;
+	out = g_brReqs.front();
+	g_brReqs.pop_front();
+	return true;
+}
 bool PopBotRequest(BotRequest& out)
 {
 	std::lock_guard<std::mutex> g(g_botReqLock);
@@ -103,6 +113,28 @@ void Dummy::Tick(uint32_t now)
 	// fill 모드: 조절기가 진영을 배정한 더미만, fixed 모드: 앞 번호부터 목표 인원까지 (game-spec 18.16)
 	bool wanted = g_cfg.fillMode ? (m_fillTeam >= 0) : (index < g_targetCount.load(std::memory_order_relaxed) && !m_retired);
 
+	// v14 허브 (26.1): 입장하지 않고 생존전 빈자리 요청만 받는다. 끊기면 다시 연결
+	if (m_hub)
+	{
+		if (net == NetState::Idle)
+		{
+			if (TimeDiff(now, m_reconnectAt) >= 0 && TakeConnectToken() && !g_net.Connect(this, now)) m_reconnectAt = now + 2000;
+		}
+		else if (net == NetState::Connected && TimeDiff(now, m_nextHeartbeat) >= 0)
+		{
+			PacketWriter w(PT_CS_HEARTBEAT);
+			Send(w);
+			m_nextHeartbeat = now + HEARTBEAT_MS;
+		}
+		return;
+	}
+	// v14 생존전 결과를 받은 더미는 잠시 뒤 나간다 (다음 판은 서버가 새로 요청)
+	if (m_brMode && m_brLeaveAt && net == NetState::Connected && TimeDiff(now, m_brLeaveAt) >= 0)
+	{
+		BrRelease(now, "br: match over");
+		return;
+	}
+
 	if (net == NetState::Idle)
 	{
 		if (wanted && TimeDiff(now, m_reconnectAt) >= 0 && TakeConnectToken())
@@ -179,6 +211,21 @@ void Dummy::OnConnected(uint32_t now)
 	if (g_cfg.fillMode && m_fillTeam >= 0) m_team = (uint8_t)m_fillTeam;
 	else if (g_cfg.fixedTeam >= 0) m_team = (uint8_t)g_cfg.fixedTeam;
 	else m_team = (uint8_t)((index + m_autoTeamFlip) & 1);
+	m_brPlane = m_brFalling = false;
+	m_brLeaveAt = 0;
+	m_zoneActive = false;
+	if (m_hub)
+	{
+		// v14 허브 등록 (CS_DUMMY_HUB): 입장 대기 Content에 남아 하트비트만 보낸다
+		game = GameState::None;
+		m_nextHeartbeat = now + HEARTBEAT_MS;
+		PacketWriter h(PT_CS_DUMMY_HUB);
+		for (int i = 0; i < DUMMY_TOKEN_LEN; i++) h.W8(i < (int)g_cfg.dummyToken.size() ? (uint8_t)g_cfg.dummyToken[i] : 0);
+		Send(h);
+		g_eventLog.Write("BR_HUB", "#%d hub connected", index + 1);
+		return;
+	}
+	if (m_brMode) { m_team = 0; m_partyMode = 0; }
 	PacketWriter w(PT_CS_ENTER_GAME);
 	w.W32(GAME_PROTOCOL_VERSION);
 	w.WName16(Name16());
@@ -186,6 +233,8 @@ void Dummy::OnConnected(uint32_t now)
 	w.W8(m_partyMode);          // v9: 더미끼리 파티(만들기·참가), 로비 봇은 코드 참가 (19.13, 19.17-6)
 	for (int i = 0; i < PARTY_CODE_LEN; i++) w.W8(m_partyMode == 2 ? (uint8_t)m_partyCode[i] : 0);
 	for (int i = 0; i < DUMMY_TOKEN_LEN; i++) w.W8(i < (int)g_cfg.dummyToken.size() ? (uint8_t)g_cfg.dummyToken[i] : 0);   // v8 더미 식별 (18.10)
+	w.W8(m_brMode ? GAME_MODE_BR : GAME_MODE_WAR);     // v14 모드
+	w.W8(0);                                           // v14 스쿼드 (5단계)
 	Send(w);
 }
 
@@ -290,6 +339,21 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 	PacketReader r(payload, len);
 	uint16_t type = r.U16();
 
+	if (m_hub)
+	{
+		// v14 허브: 생존전 빈자리 요청만 처리
+		if (type == PT_SC_BR_FILL_REQUEST)
+		{
+			BrFillRequest q{};
+			q.room = r.U8();
+			q.count = r.U8();
+			if (r.Ok() && q.count > 0) PushBrFillRequest(q);
+		}
+		else if (type == PT_SC_KICK) { lastKick = r.U8(); }
+		else if (type == PT_SC_ENTER_GAME && r.U8() != ENTER_OK) g_eventLog.Write("BR_HUB", "hub rejected (dummy_token?)");
+		return;
+	}
+
 	switch (type)
 	{
 	case PT_SC_ENTER_GAME:
@@ -297,6 +361,17 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		uint8_t result = r.U8();
 		if (result != ENTER_OK)
 		{
+			if (m_brMode)
+			{
+				// v14: 생존전 자리가 없거나(정원) 판이 시작됨 → 대기 더미로 (다음 요청을 기다린다)
+				g_stats.enterOther++;
+				m_fillTeam = -1;
+				m_brMode = false;
+				SetParty(0, nullptr, false);
+				m_reconnectAt = now + 1000;
+				g_net.Close(this, true, now, result == ENTER_MATCH_RUNNING ? "br: match running" : "br: room full");
+				return;
+			}
 			if (result == ENTER_SERVER_FULL) { g_stats.enterFull++; m_reconnectAt = now + 5000 + (uint32_t)RandInt(0, 2000); }
 			else if (result == ENTER_TEAM_LOCKED)
 			{
@@ -316,8 +391,8 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 			}
 			else g_stats.enterOther++;
 			static const char* names[] = { "OK", "enter rejected: SERVER_FULL", "enter rejected: VERSION_MISMATCH", "enter rejected: INVALID_NAME",
-				"enter rejected: TEAM_LOCKED", "enter rejected: PARTY_NOT_FOUND", "enter rejected: PARTY_FULL", "enter rejected: BAD_TOKEN (dummy_token)" };
-			g_net.Close(this, false, now, result < 8 ? names[result] : "enter rejected: unknown result");
+				"enter rejected: TEAM_LOCKED", "enter rejected: PARTY_NOT_FOUND", "enter rejected: PARTY_FULL", "enter rejected: BAD_TOKEN (dummy_token)", "enter rejected: MATCH_RUNNING" };
+			g_net.Close(this, false, now, result < 9 ? names[result] : "enter rejected: unknown result");
 			return;
 		}
 		m_myId = r.U32();
@@ -376,6 +451,67 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		m_reviveTarget = 0; m_reviveSent = false;
 		m_reloading = m_spinning = false; m_aimVel = 0; m_hitLookUntil = now; m_followBack = false;
 		m_rackAt = now + 250 + (uint32_t)RandInt(0, 250);
+		if (m_brMode) { m_rackAt = 0; g_stats.brEntered++; }
+		return;
+	}
+	// v14 생존전 (26장)
+	case PT_SC_BR_START:
+		m_brPlane = true;
+		m_brFalling = false;
+		m_remotes.clear();
+		m_hits.clear();
+		m_targetId = 0;
+		m_vx = m_vz = 0;
+		m_zoneActive = false;
+		ResetLoot();
+		return;
+	case PT_SC_BR_DROP:
+	{
+		uint32_t id = r.U32();
+		float x = r.F(), z = r.F();
+		if (!r.Ok() || id != m_myId) return;
+		m_brPlane = false;
+		m_brFalling = true;
+		m_x = x; m_z = z;
+		m_vx = m_vz = 0;
+		return;
+	}
+	case PT_SC_BR_LAND:
+	{
+		uint32_t id = r.U32();
+		float x = r.F(), z = r.F();
+		if (!r.Ok() || id != m_myId) return;
+		m_brFalling = false;
+		m_x = x; m_z = z;
+		m_vx = m_vz = 0;
+		m_lastSentVx = m_lastSentVz = 0;
+		m_forceMove = true;
+		m_rolling = false;
+		m_rollReadyAt = now + 1000;
+		m_lastTick = now;
+		m_nextTurn = now;
+		m_lastMoveSend = now + 350;     // 서버가 착지 직후 300ms 이동을 흡수한다
+		return;
+	}
+	case PT_SC_ZONE:
+	{
+		uint8_t stage = r.U8();
+		r.F(); r.F(); r.F();
+		float nx = r.F(), nz = r.F(), nr = r.F();
+		if (!r.Ok()) return;
+		m_zoneActive = stage != ZONE_STAGE_NONE;
+		m_zoneNX = nx; m_zoneNZ = nz; m_zoneNR = nr;
+		return;
+	}
+	case PT_SC_BR_RESULT:
+	{
+		uint8_t rank = r.U8();
+		uint8_t total = r.U8();
+		if (!r.Ok()) return;
+		if (rank == 1) g_stats.brWins++; else g_stats.brOut++;
+		g_eventLog.Write("BR_RESULT", "#%d %s rank %d/%d", index + 1, Name().c_str(), (int)rank, (int)total);
+		m_brLeaveAt = now + 1500 + (uint32_t)RandInt(0, 1500);
+		if (m_brLeaveAt == 0) m_brLeaveAt = 1;
 		return;
 	}
 	case PT_SC_WEAPON_DEFS:
@@ -832,6 +968,9 @@ void Dummy::GameTick(uint32_t now)
 
 	FlushHits(now);
 
+	// v14 생존전: 비행기·낙하 중에는 움직이지 않는다 (서버가 떨어뜨리고 SC_BR_LAND로 착지 위치를 준다)
+	if (m_brPlane || m_brFalling) { m_vx = m_vz = 0; return; }
+
 	// 빈사 (19.15): 그 자리에 멈춰 기다린다 (사격·이동 없음)
 	if (m_downed)
 	{
@@ -841,7 +980,7 @@ void Dummy::GameTick(uint32_t now)
 	}
 	UpdateStamina(now, dt);
 	UpdateFacing(now, dt);
-	RackTick(now);
+	if (!m_brMode) RackTick(now);
 	if (m_reloading && TimeDiff(now, m_reloadUntil) >= 0) { m_reloading = false; m_ammo[AmmoSlot()] = m_weapon.magazine; }
 
 	// 구르는 중: 위치만 보간, 이동 패킷·사격 없음
@@ -904,6 +1043,9 @@ void Dummy::GameTick(uint32_t now)
 		m_targetId = 0;
 	}
 
+	// v14 생존전: 다음 자기장 원 밖이면 원 안으로 (교전 다음 순위)
+	if (m_brMode && ZoneTick(now, dt)) { SendMoveIfNeeded(now); return; }
+
 	// v9: 빈사 아군 구하기 (예약 1명) → 파티장 따라가기 (19.13, 19.17-9)
 	if (ReviveTick(now, dt)) { SendMoveIfNeeded(now); return; }
 	if (FollowTick(now, dt)) { SendMoveIfNeeded(now); return; }
@@ -915,8 +1057,8 @@ void Dummy::GameTick(uint32_t now)
 		return;
 	}
 
-	// v8: 점령 가능 깃발로 가서 점령 / 공격받는 내 구역 수비 (18.16)
-	if (CaptureTick(now, dt))
+	// v8: 점령 가능 깃발로 가서 점령 / 공격받는 내 구역 수비 (18.16). 생존전에는 없음
+	if (!m_brMode && CaptureTick(now, dt))
 	{
 		SendMoveIfNeeded(now);
 		return;
@@ -1005,7 +1147,7 @@ void Dummy::SelectTarget(uint32_t now)
 	if (m_targetId)
 	{
 		auto it = m_remotes.find(m_targetId);
-		if (it != m_remotes.end() && it->second.team != m_team)
+		if (it != m_remotes.end() && Enemy(it->second.team))
 		{
 			float dx = it->second.x - m_x, dz = it->second.z - m_z;
 			if (dx * dx + dz * dz <= r2)
@@ -1024,7 +1166,7 @@ void Dummy::SelectTarget(uint32_t now)
 	for (const auto& kv : m_remotes)
 	{
 		const RemotePlayer& p = kv.second;
-		if (p.team == m_team) continue;     // 아군은 쏘지 않는다 (18.10)
+		if (!Enemy(p.team)) continue;     // 아군은 쏘지 않는다 (18.10), 생존전은 모두 적
 		float age = std::min(TimeDiff(now, p.t), REMOTE_EXTRAPOLATE_MAX_MS) / 1000.0f;
 		float x = p.x + p.vx * age, z = p.z + p.vz * age;
 		float dx = x - m_x, dz = z - m_z;
@@ -1453,6 +1595,26 @@ bool Dummy::MoveToward(uint32_t now, float dt, float tx, float tz, int navRegion
 		m_forceMove = true;
 	}
 	return true;
+}
+
+// v14 생존전 (26.3): 다음 원 밖이면(반지름의 80% 또는 15m 안쪽까지) 원 중심 쪽으로
+bool Dummy::ZoneTick(uint32_t now, float dt)
+{
+	if (!m_zoneActive) return false;
+	float dx = m_x - m_zoneNX, dz = m_z - m_zoneNZ;
+	float keep = std::max(m_zoneNR * 0.8f, m_zoneNR - 15.0f);
+	if (dx * dx + dz * dz <= keep * keep) return false;
+	return MoveToward(now, dt, m_zoneNX, m_zoneNZ);
+}
+
+void Dummy::BrRelease(uint32_t now, const char* why)
+{
+	m_brLeaveAt = 0;
+	m_brMode = false;
+	m_brPlane = m_brFalling = false;
+	m_fillTeam = -1;
+	SetParty(0, nullptr, false);
+	g_net.Close(this, true, now, why);
 }
 
 bool Dummy::MoveToPoint(uint32_t now, float dt, float tx, float tz)

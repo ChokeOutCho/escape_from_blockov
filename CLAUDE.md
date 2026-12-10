@@ -15,7 +15,8 @@ WebGL 빌드 2.5D PvP 슈팅 게임(동시 50인) 클라이언트(`client/`)와 
   - Unity 에셋: `AssetDatabase.MoveAssetToTrash(path)`
 
 ## 구성 (2026-09-30, v11 맵 적용 2026-11-19, v13 조작·높이 2026-12-10)
-- 게임 명세: 저장소 `GAME_SPEC.md` (v0.23, 프로젝트 문서 `claude/game-spec.md`는 v0.19.1까지 — 동기화 필요). 프로토콜 v12 (진영전·파티 18장, v9 19장, v10 20장, 섹터 40m·지형 21장, v11 섬 맵·거점 연결표 22장, v12 보낸 클라 시각으로 원격 보간 23장, v13 팡팡식 조작·높이 필드·점프 24장, 유탄발사기·수류탄·폭발·넉백 25장). 다음 작업 설계(생존전·곡사 무기): 프로젝트 문서 `claude/br-mode-design.md`
+- 게임 명세: 저장소 `GAME_SPEC.md` (v0.24, 프로젝트 문서 `claude/game-spec.md`는 v0.19.1까지 — 동기화 필요). 프로토콜 v14 (진영전·파티 18장, v9 19장, v10 20장, 섹터 40m·지형 21장, v11 섬 맵·거점 연결표 22장, v12 보낸 클라 시각으로 원격 보간 23장, v13 팡팡식 조작·높이 필드·점프 24장, 유탄발사기·수류탄·폭발·넉백 25장, v14 생존전 뼈대 26장). 생존전 남은 단계(파밍·스쿼드·더미 AI) 설계: 프로젝트 문서 `claude/br-mode-design.md`
+- 생존전(26장): 게임 방향이 생존전 중심으로 바뀜(진영전은 타이틀에서 고르는 보조 모드로 남김). 방 번호 `room_count` 뒤가 생존전 방(`br_room_count`). 서버 `BattleRoyale.cpp`(대기실·비행기·낙하·자기장·결과, `m_br` 분기), 클라 `BrSession`/`BrManager`. 빈자리는 더미 프로세스의 허브 연결(`CS_DUMMY_HUB`)에 `SC_BR_FILL_REQUEST`로 요청. 자기장 수치(`br_zone`)는 새 생존전 맵에 맞춰 다시 정할 것(맵 제작 브리프 `claude/map-authoring-brief.md`)
 - 조작: E 쿼터뷰 ↔ 숄더뷰(`CameraRig`; 숄더뷰는 FPS식 마우스 잠금·가운데 조준, 들어갈 때 마우스가 가리키던 방향, 저격총이면 1인칭 조준경), 쿼터뷰 피치 35°·우클릭 끌기 회전·커서 조준, Space 점프, Shift 구르기, 5 수류탄, 유탄발사기 짧게 직사·길게 곡사. 카메라 줌 `[` `]`은 디버그용(화면 안내 없음), 마우스 휠은 전체 맵(M) 줌 전용. 위치 표기는 가장 가까운 거점 이름(`GameSession.RegionLabel`, "북1")
 - 더미 강도: `server/DummyClient/dummy_config.txt`의 `weakness_min/max`, `reaction_base_ms`, `aim_error_max_deg` (명세 17.5)
 - 실행: 저장소 최상단 `start_server.bat` [`build`] [`web`] / `stop_server.bat` (명세 17장). 게임 서버·게이트웨이·WebGL 웹서버를 한 번에 실행, `web`은 브라우저 열기
@@ -36,7 +37,7 @@ WebGL 빌드 2.5D PvP 슈팅 게임(동시 50인) 클라이언트(`client/`)와 
 - 아이템(명세 5·6·20장): 슬롯 1 특수 무기(샷건·저격총·기관총·소총, 본진 진열대 F) / 2 기본 무기(권총) / 3 붕대, Space 구르기(6m, 게이지 2칸), R 재장전. 내구도·달리기·가방·에어드랍 없음(설정으로 끔). 무기는 `weapons.txt`(17열: … jitterDeg durability slot movePct spinUpMs). 수치는 `game_config.txt`
   - 클라는 구르기·붕대·스태미나·민병대·점령 범위(0.25초·6m / 3초 / 200·100·33.34 / 10초·+200% / 20m)와 점프·높이(9.5 m/s·30 m/s²·계단 0.4m·600ms)를 `GameSession` 상수로 가지고 있다. 서버 설정을 바꾸면 함께 바꿀 것. 높이 공식은 서버 `ObstacleMap::StepMove` = 클라 `ObstacleMap.StepMove` (공통 벡터 `server/GameServer/test/height_vectors.json`, Unity `Blockov/Test/Height Vectors`)
   - 탄 수는 서버 권위 + 클라 예측(`CS_RELOAD`, 어긋나면 `SC_AMMO`). 시야(안개)는 클라 전용(`FogOfWar`)
-  - 서버 기능 테스트: `server/GameServer/README.md` 표 (run 10501 / item 10502 / obs 10502 / cover 10503 / spawn 10504 / v10 10512 / v11 10513 / v12 10513 `v12_test.js` / v13 10514 `v13_test.js`·`v13_blast_test.js`). Linux 스텁 빌드: `g++ -std=c++20 -O2 -DGAME_STUB_NETLIB -I. -Itest *.cpp test/StubNetLib.cpp -lpthread` (server/GameServer에서)
+  - 서버 기능 테스트: `server/GameServer/README.md` 표 (run 10501 / item 10502 / obs 10502 / cover 10503 / spawn 10504 / v10 10512 / v11 10513 / v12 10513 `v12_test.js` / v13 10514 `v13_test.js`·`v13_blast_test.js` / br 10515 `br_test.js` / br_dummy 10516 더미 하네스로 생존전 판 반복). Linux 스텁 빌드: `g++ -std=c++20 -O2 -DGAME_STUB_NETLIB -I. -Itest *.cpp test/StubNetLib.cpp -lpthread` (server/GameServer에서)
 - 클라: `client/escape_from_blockov` — 씬 Title(0) → TestArena(1), 스크립트 `Assets/Scripts/Network`, `Assets/Scripts/Game`, `Assets/Scripts/Map`, 에디터 도구 `Assets/Editor`
 - WebGL: `start_server.bat` → `http://localhost:8090/` (웹서버가 `/ws`로 게임 WS 중계). 외부 접속은 공유기 TCP 8090 포트포워딩(명세 17.4). 8080·10301은 외부에 열지 않음
 

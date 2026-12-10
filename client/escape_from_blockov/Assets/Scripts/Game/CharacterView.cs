@@ -152,6 +152,47 @@ namespace Blockov.Game
             transform.position = new Vector3(x, 0, z);
         }
 
+        /// <summary>v14 생존전 낙하 높이 (연출만, 판정 없음, game-spec 26.2). 몸(피벗)만 올린다 → 카메라·이름표는 땅 위치 그대로</summary>
+        public float AirLift
+        {
+            get => _airLift;
+            set
+            {
+                if (Mathf.Abs(_airLift - value) < 0.001f) return;
+                _airLift = value;
+                if (_pivot != null && !IsDowned && !IsDying) _pivot.localPosition = new Vector3(0, 1f + value, 0);
+                if (_chute != null) _chute.localPosition = new Vector3(0, value, 0);
+            }
+        }
+        float _airLift;
+        Transform _chute;
+        /// <summary>v14 낙하산 (머리 위 넓은 판 + 줄)</summary>
+        public void SetParachute(bool on)
+        {
+            if (on && _chute == null)
+            {
+                _chute = new GameObject("Parachute").transform;
+                _chute.SetParent(transform, false);
+                var mpb = new MaterialPropertyBlock();
+                void Part(Vector3 pos, Vector3 scale, Color c)
+                {
+                    var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    Destroy(go.GetComponent<Collider>());
+                    RuntimeMaterials.Apply(go);
+                    mpb.SetColor("_BaseColor", c);
+                    mpb.SetColor("_Color", c);
+                    go.GetComponent<Renderer>().SetPropertyBlock(mpb);
+                    go.transform.SetParent(_chute, false);
+                    go.transform.localPosition = pos;
+                    go.transform.localScale = scale;
+                }
+                Part(new Vector3(0, 4.2f, 0), new Vector3(3.6f, 0.25f, 2.2f), new Color(0.95f, 0.55f, 0.15f));
+                Part(new Vector3(-1.1f, 3.1f, 0), new Vector3(0.05f, 2.0f, 0.05f), new Color(0.9f, 0.9f, 0.9f));
+                Part(new Vector3(1.1f, 3.1f, 0), new Vector3(0.05f, 2.0f, 0.05f), new Color(0.9f, 0.9f, 0.9f));
+            }
+            if (_chute != null) { _chute.gameObject.SetActive(on); _chute.localPosition = new Vector3(0, _airLift, 0); }
+        }
+
         /// <summary>v13 착지 먼지 (점프 후 땅·윗면에 닿을 때)</summary>
         public void PlayLand() => DustPuff.Spawn(transform.position, 0.9f);
 

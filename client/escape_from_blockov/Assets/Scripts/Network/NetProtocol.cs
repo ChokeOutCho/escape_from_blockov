@@ -11,13 +11,16 @@ namespace Blockov.Net
         public const int HeaderSize = 5;
         public const int MaxPayload = 512;    // 서버 PAYLOAD_LEN_DEFAULT
 
-        public const uint ProtocolVersion = 13;  // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS 발 높이, SC_ENTER_GAME 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·빈사·로비 (game-spec 19장)
+        public const uint ProtocolVersion = 14;  // v14: 생존전 뼈대 (CS_ENTER_GAME +Mode·Squad, SC_ENTER_GAME +Mode, 대기실·비행기·낙하·자기장·결과, game-spec 26장).   // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS 발 높이, SC_ENTER_GAME 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·빈사·로비 (game-spec 19장)
         public const int NameLength = 12;     // WCHAR Name[12]
         public const int MaxHitItems = 29;    // CS_HIT_REPORT (3 + 17n <= 512)
         public const uint HitTargetCover = 0x80000000u;   // CS_HIT_REPORT TargetID = 0x80000000 | CoverId
         public const byte CreateFlagSpawn = 0x01;         // SC_CREATE_CHARACTERS Flags bit0 = 방금 스폰
         public const byte CreateFlagTeamR = 0x02;         // v8: Flags bit1 = 진영 R
         public const byte CreateFlagDowned = 0x04;        // v9: Flags bit2 = 빈사
+        public const byte CreateFlagFalling = 0x08;       // v14: Flags bit3 = 낙하 중 (착지는 SC_BR_LAND)
+        public const byte ModeWar = 0, ModeBr = 1;        // v14 CS_ENTER_GAME.Mode
+        public const byte ZoneNone = 255;                 // v14 SC_ZONE.Stage: 자기장 없음
         public const uint SpectateNext = 0xFFFFFFFFu;     // v9 CS_SPECTATE: 다음 교전 중 플레이어
         public const int LobbySlots = 4;
         public const byte ItemSpecial = 1, ItemBandage = 3, ItemAll = 4;   // CS_TAKE_ITEM.Item (v9: 4 = 모두)
@@ -66,6 +69,8 @@ namespace Blockov.Net
         // v13 (game-spec 24장)
         CS_JUMP = 3030,             // float StartX, StartZ, UINT32 SendTimeMs
         CS_LOB = 3031,              // v13 곡사·투척 (25장): UINT32 ShotSeq, BYTE WeaponId, float OX, OZ, TX, TZ, UINT32 SendTimeMs
+        // v14 생존전 (26장)
+        CS_BR_DROP = 3032,          // 비행기에서 뛰어내리기 (F)
 
         // S -> C
         SC_ENTER_GAME = 3100,
@@ -122,6 +127,13 @@ namespace Blockov.Net
         SC_LOB = 3148,              // v13 (25장): UINT32 Shooter, BYTE Weapon, float OX, OZ, BYTE OY, float TX, TZ, BYTE TY, UINT32 StartMs, WORD FlightMs, WORD FuseMs
         SC_EXPLOSION = 3149,        // v13: UINT32 Shooter, BYTE Weapon, float X, Z, BYTE Y, BYTE Radius(0.1m)
         SC_KNOCKBACK = 3150,        // v13: UINT32 PlayerId, float SX, SZ, EX, EZ, UINT32 StartTimeMs, WORD DurMs, BYTE EndY
+        // v14 생존전 (26장)
+        SC_BR_STATE = 3152,         // BYTE Phase(0 대기실 1 비행기 2 진행 3 결과), UINT32 PhaseEndMs, BYTE Alive, BYTE Total, BYTE Humans, UINT32 MatchId
+        SC_BR_START = 3153,         // UINT32 MatchId, UINT32 StartMs, float AX, AZ, BX, BZ, float Speed, WORD FallMs, BYTE Total
+        SC_BR_DROP = 3154,          // UINT32 PlayerId, float X, Z, UINT32 LandAtMs
+        SC_BR_LAND = 3155,          // UINT32 PlayerId, float X, Z, BYTE Y
+        SC_ZONE = 3156,             // BYTE Stage(255 없음), float CX, CZ, CR, NX, NZ, NR, UINT32 ShrinkStartMs, ShrinkEndMs, WORD DpsX10
+        SC_BR_RESULT = 3157,        // BYTE Rank, BYTE Total, WORD Kills, UINT32 Damage, UINT32 SurviveMs, UINT32 KillerId, WCHAR KillerName[12]
     }
 
     /// <summary>v9 SC_LOBBY_RESULT.Code</summary>
@@ -150,6 +162,7 @@ namespace Blockov.Net
         PartyNotFound = 5,
         PartyFull = 6,
         BadToken = 7,
+        MatchRunning = 8,   // v14: 생존전 판이 진행 중 (대기실이 열린 방이 없음)
     }
 
     /// <summary>v8 CS_ENTER_GAME.PartyMode</summary>

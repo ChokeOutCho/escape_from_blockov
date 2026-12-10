@@ -85,7 +85,7 @@ class Bot {
     }
     return null;
   }
-  async enter(name, team = nextTeam()) { this.team = team; this.send(new W(T.CS_ENTER_GAME).u32(13).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0)); this.me = await this.wait(T.SC_ENTER_GAME); return this.me; }
+  async enter(name, team = nextTeam()) { this.team = team; this.send(new W(T.CS_ENTER_GAME).u32(14).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0).u16(0)); this.me = await this.wait(T.SC_ENTER_GAME); return this.me; }
   now() { return Date.now() - this.t0; }
 }
 
@@ -96,7 +96,7 @@ class Bot {
   check(ea && ea.result === 0, 'A SC_ENTER_GAME OK');
   check(ea && ea.myName === '홍길동', `이름 정규화 (공백 제거) → "${ea && ea.myName}"`);
   check(ea && ea.hp === 100 && Math.abs(ea.speed - 12) < 1e-4 && ea.weapon === 1, 'HP/속도/무기 초기값');
-  check(ea && ea.len === 70 && Math.abs(ea.sprint - 1.2) < 1e-4, `SC_ENTER_GAME 70B(v13), 달리기 배율 ${ea && ea.sprint}`);
+  check(ea && ea.len === 71 && Math.abs(ea.sprint - 1.2) < 1e-4, `SC_ENTER_GAME 71B(v14), 달리기 배율 ${ea && ea.sprint}`);
   const wd = await a.wait(T.SC_WEAPON_DEFS);
   check(wd && wd.count === 3 && wd.len === 3 + 42 * 3 && wd.first.damage === 20 && Math.abs(wd.first.range - 32) < 1e-4 && Math.abs(wd.first.speed - 100) < 1e-4, `SC_WEAPON_DEFS v6 (3종, 42B 항목, 권총 사거리 32·탄속 100) len ${wd && wd.len}`);
   const pc1 = await a.wait(T.SC_PLAYER_COUNT);
@@ -202,9 +202,9 @@ class Bot {
 
   console.log('== 오류 처리');
   const v = new Bot('V'); await v.connect();
-  v.send(new W(T.CS_ENTER_GAME).u32(1).name('old').u8(0).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0));
+  v.send(new W(T.CS_ENTER_GAME).u32(1).name('old').u8(0).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0).u16(0));
   const ev = await v.wait(T.SC_ENTER_GAME);
-  check(ev && ev.result === 2 && ev.len === 70, "버전 불일치 → Result 2 (70B)");
+  check(ev && ev.result === 2 && ev.len === 71, "버전 불일치 → Result 2 (71B)");
   await sleep(1300); check(v.closed, '거절 1초 후 끊김');
 
   const k = new Bot('K'); await k.connect(); await k.enter('Kick');

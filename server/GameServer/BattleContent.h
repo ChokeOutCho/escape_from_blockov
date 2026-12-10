@@ -20,11 +20,11 @@
 class BattleContent : public NetLib_Content
 {
 public:
-	BattleContent(int roomNo, const GameConfig& cfg, const WeaponTable& weapons, const ObstacleMap& obstacles);
+	BattleContent(int roomNo, const GameConfig& cfg, const WeaponTable& weapons, const ObstacleMap& obstacles, bool battleRoyale = false);
 	~BattleContent();
 
 	// EntryContent에서 호출 (다른 스레드)
-	enum ReserveResult { RESERVE_OK, RESERVE_ROOM_FULL, RESERVE_TEAM_LOCKED };
+	enum ReserveResult { RESERVE_OK, RESERVE_ROOM_FULL, RESERVE_TEAM_LOCKED, RESERVE_MATCH_RUNNING };
 	// 방 + 진영 자리 예약 (18.10): 진영 전체 team_hard_max, 사람은 team_human_max
 	ReserveResult TryReserve(uint8_t team, bool isDummy);
 	void Unreserve(uint8_t team, bool isDummy);
@@ -36,6 +36,11 @@ public:
 	unsigned long long DummyController() const { return m_dummyCtl.load(); }
 	int PlayerCount() const { return m_playerCount.load(); }
 	int RoomNo() const { return m_roomNo; }
+	// v14 생존전 (26장)
+	bool IsBR() const { return m_br; }
+	int BrPhase() const { return m_brPhaseShared.load(); }
+	// 더미 프로세스 허브 연결 (EntryContent가 CS_DUMMY_HUB로 등록, 0 = 없음). 생존전 방이 빈자리 채우기를 요청한다
+	static std::atomic<unsigned long long> s_dummyHub;
 	// 서버 전체 접속 인원 (모든 방 합계). 입장 시 +1, 연결 해제 시 -1
 	static int OnlineTotal() { return s_online.load(); }
 
@@ -117,6 +122,51 @@ private:
 	std::unordered_map<uint32_t, int> m_partyBaseSpawn;          // 파티 id → 이번 전쟁에서 쓰는 본진 거점 (20.6)
 	uint32_t m_teamCaptures[2] = { 0, 0 };
 	static int ExpectedLen(uint16_t type);     // 고정 길이(Type 포함), -1 = 가변(CS_HIT_REPORT), -2 = 모르는 타입
+
+	// v14 생존전 (BattleRoyale.cpp, game-spec 26장)
+	void BrBegin();
+	void BrOnEnter(GamePlayer* p, uint32_t now);
+	void BrOnLeave(GamePlayer* p, uint32_t now);
+	void UpdateBR(float dt, uint32_t now);
+	void BrStartMatch(uint32_t now);
+	void BrEndMatch(GamePlayer* winner, uint32_t now);
+	void BrResetToLobby(uint32_t now);
+	void BrLoadout(GamePlayer* p, uint32_t now);
+	void BrLobbySpawn(float& outX, float& outZ);
+	void HandleBrDrop(GamePlayer* p, uint32_t now);
+	void BrDrop(GamePlayer* p, uint32_t now);
+	void BrLand(GamePlayer* p, uint32_t now);
+	void HandleFallMove(GamePlayer* p, float px, float pz, float vx, float vz, float aim, uint16_t seq, uint32_t sendTime, uint32_t now);
+	void BrEliminate(GamePlayer* victim, GamePlayer* killer, uint32_t now);   // Kill 안에서: 순위·결과
+	void BrPlanePos(uint32_t t, float& x, float& z) const;
+	void BrNextZone(uint32_t now);
+	void BrZoneAt(uint32_t now, float& cx, float& cz, float& r) const;
+	void UpdateZoneDamage(uint32_t now);
+	void SendBrState(const std::vector<unsigned long long>& hs);
+	void SendZone(const std::vector<unsigned long long>& hs);
+	void SendBrStart(const std::vector<unsigned long long>& hs);
+	void SendBrResult(GamePlayer* p, uint8_t rank, GamePlayer* killer, uint32_t now);
+	void ResetWorldObjects(const std::vector<unsigned long long>& hs);    // 엄폐물 재생·가방·에어드랍 제거 (전쟁 초기화·생존전 판 시작)
+	bool BrNoCombat() const { return m_br && (m_brPhase == BR_PHASE_LOBBY || m_brPhase == BR_PHASE_END); }   // 대기실·결과: 피해 없음
+	bool Allies(const GamePlayer* a, const GamePlayer* b) const { return m_br ? a == b : a->team == b->team; }   // 생존전 솔로: 자기 자신만
+	bool AlliedTeam(uint8_t shooterTeam, uint32_t shooterId, const GamePlayer* v) const { return m_br ? v->playerId == shooterId : v->team == shooterTeam; }
+	const bool m_br;
+	uint8_t m_brPhase = BR_PHASE_LOBBY;
+	std::atomic<int> m_brPhaseShared{ BR_PHASE_LOBBY };     // EntryContent가 읽는다
+	uint32_t m_brPhaseEnd = 0;          // 대기실: 시작 시각(0 = 카운트다운 전), 결과: 대기실로 가는 시각
+	uint32_t m_brMatchId = 0;
+	uint32_t m_brStartMs = 0;           // 비행 시작
+	float m_planeAX = 0, m_planeAZ = 0, m_planeBX = 0, m_planeBZ = 0;
+	uint32_t m_planeEndMs = 0;
+	int m_brTotal = 0, m_brAlive = 0;
+	bool m_brStateDirty = false;
+	uint32_t m_brLastStateSend = 0, m_brLastFillReq = 0, m_brLastPlaneObs = 0, m_brLastZoneTick = 0;
+	int m_zoneStage = -1;               // 지금 공지된 단계 (-1 = 아직)
+	float m_zoneCX = 0, m_zoneCZ = 0, m_zoneR = 0;      // 이번 단계 시작 원 (수축 전)
+	float m_zoneNX = 0, m_zoneNZ = 0, m_zoneNR = 0;     // 다음 원
+	uint32_t m_zoneShrinkStart = 0, m_zoneShrinkEnd = 0, m_zoneNextAt = 0;
+	float m_zoneDps = 0;
+	int BrHumans() const;
 
 	// v8 진영전 (BattleWar.cpp, game-spec 18장)
 	void HandleCapture(GamePlayer* p, uint8_t begin, uint8_t region, uint32_t now);

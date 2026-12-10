@@ -27,6 +27,8 @@ void EntryContent::OnLeave(unsigned long long sessionHandle)
 void EntryContent::OnRelease(unsigned long long sessionHandle, SESSION_LEAVE_CODE code, unsigned long IP, unsigned short port)
 {
 	LobbyRemove(sessionHandle, GetServerTimeMs(), false);
+	unsigned long long hub = sessionHandle;
+	if (BattleContent::s_dummyHub.compare_exchange_strong(hub, 0)) GameLog("[entry] dummy hub 0x%llx left", sessionHandle);
 	m_waiting.erase(sessionHandle);
 	m_waitingCount = (long)m_waiting.size();
 }
@@ -64,6 +66,19 @@ void EntryContent::OnRecv(unsigned long long sessionHandle, char* payload, int p
 	case PT_CS_LOBBY_LEAVE: lobbyLen = LEN_CS_LOBBY_LEAVE; break;
 	default: break;
 	}
+	// v14 더미 허브 (26.1): 더미 프로세스의 요청 창구. 생존전 방이 빈자리를 채울 더미를 여기로 요청한다
+	if (type == PT_CS_DUMMY_HUB && payloadLen == LEN_CS_DUMMY_HUB)
+	{
+		uint8_t token[DUMMY_TOKEN_LEN], want[DUMMY_TOKEN_LEN] = {};
+		for (int i = 0; i < DUMMY_TOKEN_LEN; i++) token[i] = r.U8();
+		const std::string& t = m_cfg.dummyToken;
+		for (size_t i = 0; i < t.size() && i < (size_t)DUMMY_TOKEN_LEN; i++) want[i] = (uint8_t)t[i];
+		if (t.empty() || memcmp(want, token, DUMMY_TOKEN_LEN) != 0) { Reject(sessionHandle, ENTER_BAD_TOKEN, now); return; }
+		it->second.titled = true;       // 하트비트 타임아웃
+		BattleContent::s_dummyHub.store(sessionHandle);
+		GameLog("[entry] dummy hub 0x%llx registered", sessionHandle);
+		return;
+	}
 	if (lobbyLen >= 0 && payloadLen == lobbyLen)
 	{
 		it->second.titled = true;
@@ -92,6 +107,9 @@ void EntryContent::OnRecv(unsigned long long sessionHandle, char* payload, int p
 	uint8_t token[DUMMY_TOKEN_LEN];
 	bool hasToken = false;
 	for (int i = 0; i < DUMMY_TOKEN_LEN; i++) { token[i] = r.U8(); if (token[i]) hasToken = true; }
+	uint8_t gameMode = r.U8() == GAME_MODE_BR ? GAME_MODE_BR : GAME_MODE_WAR;     // v14
+	uint8_t squad = r.U8();     // v14: 5단계(스쿼드) 전까지 무시
+	(void)squad;
 
 	if (version != GAME_PROTOCOL_VERSION)
 	{
@@ -117,6 +135,7 @@ void EntryContent::OnRecv(unsigned long long sessionHandle, char* payload, int p
 	// v9: 사람은 파티를 타이틀 로비에서만 만든다 → 사람의 PartyMode는 무시(솔로).
 	//     더미는 더미끼리 파티(만들기·코드 참가)와 로비 봇 자리 참가에 쓴다 (19.13, 19.17-6)
 	if (!isDummy) partyMode = PARTY_MODE_SOLO;
+	if (gameMode == GAME_MODE_BR) { partyMode = PARTY_MODE_SOLO; team = 0; }     // v14 생존전 솔로 (스쿼드는 5단계)
 
 	// 파티 참가: 파티의 방·진영으로 (18.9)
 	PartyDirectory& dir = PartyDirectory::Instance();
@@ -135,11 +154,11 @@ void EntryContent::OnRecv(unsigned long long sessionHandle, char* payload, int p
 	}
 
 	BattleContent::ReserveResult rr = BattleContent::RESERVE_ROOM_FULL;
-	BattleContent* room = ReserveRoom(team, isDummy, partyRoom, rr);
+	BattleContent* room = ReserveRoom(team, isDummy, partyRoom, gameMode, rr);
 	if (room == nullptr)
 	{
 		if (partyId) dir.CancelReserve(partyId, now);
-		Reject(sessionHandle, rr == BattleContent::RESERVE_TEAM_LOCKED ? ENTER_TEAM_LOCKED : ENTER_SERVER_FULL, now);
+		Reject(sessionHandle, rr == BattleContent::RESERVE_TEAM_LOCKED ? ENTER_TEAM_LOCKED : (rr == BattleContent::RESERVE_MATCH_RUNNING ? ENTER_MATCH_RUNNING : ENTER_SERVER_FULL), now);
 		return;
 	}
 	if (partyMode == PARTY_MODE_CREATE)
@@ -153,6 +172,7 @@ void EntryContent::OnRecv(unsigned long long sessionHandle, char* payload, int p
 	player->team = team;
 	player->isDummy = isDummy;
 	player->pendingPartyId = partyId;
+	player->gameMode = gameMode;
 
 	if (!m_server->Move_Content(room, sessionHandle, player))
 	{
@@ -163,16 +183,17 @@ void EntryContent::OnRecv(unsigned long long sessionHandle, char* payload, int p
 	}
 }
 
-BattleContent* EntryContent::ReserveRoom(uint8_t team, bool isDummy, int onlyRoom, BattleContent::ReserveResult& outResult)
+BattleContent* EntryContent::ReserveRoom(uint8_t team, bool isDummy, int onlyRoom, uint8_t gameMode, BattleContent::ReserveResult& outResult)
 {
-	// 채우기 우선: 방 번호 순으로 첫 번째 여유 방 (파티 참가는 그 파티의 방만)
+	// 채우기 우선: 방 번호 순으로 첫 번째 여유 방 (파티 참가는 그 파티의 방만). v14: 모드가 같은 방만
 	outResult = BattleContent::RESERVE_ROOM_FULL;
 	for (BattleContent* room : m_rooms)
 	{
 		if (onlyRoom >= 0 && room->RoomNo() != onlyRoom) continue;
+		if (room->IsBR() != (gameMode == GAME_MODE_BR)) continue;
 		BattleContent::ReserveResult res = room->TryReserve(team, isDummy);
 		if (res == BattleContent::RESERVE_OK) { outResult = res; return room; }
-		if (res == BattleContent::RESERVE_TEAM_LOCKED) outResult = res;
+		if (res == BattleContent::RESERVE_TEAM_LOCKED || res == BattleContent::RESERVE_MATCH_RUNNING) outResult = res;
 	}
 	return nullptr;
 }
@@ -273,7 +294,8 @@ void EntryContent::NormalizeName(const char16_t* in, char16_t* out, std::mt19937
 void EntryContent::SendTeamCount(unsigned long long h)
 {
 	// 원자적이거나 정확할 필요 없음 (19.11): 방 0의 진영 예약 수(사람 + 더미)
-	BattleContent* room = m_rooms.empty() ? nullptr : m_rooms[0];
+	BattleContent* room = nullptr;
+	for (BattleContent* r0 : m_rooms) if (!r0->IsBR()) { room = r0; break; }     // 진영전 방 (v14: 생존전 방 제외)
 	Packet* pkt = Packet::NetAlloc();
 	W16(pkt, PT_SC_TEAM_COUNT);
 	W16(pkt, (uint16_t)std::max(0, room ? room->TeamReserved(0) : 0));
@@ -465,7 +487,8 @@ void EntryContent::LobbyStart(Lobby& lb, uint8_t team, uint32_t now)
 {
 	PartyDirectory& dir = PartyDirectory::Instance();
 	unsigned long long leaderH = lb.slots[lb.leader].handle;
-	BattleContent* room = m_rooms.empty() ? nullptr : m_rooms[0];
+	BattleContent* room = nullptr;
+	for (BattleContent* r0 : m_rooms) if (!r0->IsBR()) { room = r0; break; }     // 진영전 방 (v14: 생존전 방 제외)
 	if (!room) { SendLobbyResult(leaderH, LOBBY_RES_TEAM_FULL); return; }
 	std::vector<int> humans;
 	int bots = 0;

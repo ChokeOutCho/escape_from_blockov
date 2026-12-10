@@ -43,6 +43,7 @@ struct Stats
 	std::atomic<long long> rackTakes{ 0 }, ammoCorrections{ 0 };     // v10: 진열대 무기 획득, 서버 탄 보정(SC_AMMO)
 	std::atomic<long long> captureHolds{ 0 }, respawns{ 0 }, teamLocked{ 0 }, fillReleased{ 0 };    // v8
 	std::atomic<long long> downs{ 0 }, revives{ 0 }, quits{ 0 }, botsAdded{ 0 }, reviveClaims{ 0 }, reviveStarts{ 0 };                   // v9
+	std::atomic<long long> brRequested{ 0 }, brEntered{ 0 }, brWins{ 0 }, brOut{ 0 };     // v14 생존전 (26장)
 	std::atomic<long long> rttSum{ 0 }, rttCount{ 0 };
 	std::atomic<int> rttMax{ 0 };
 
@@ -70,6 +71,10 @@ extern std::atomic<uint32_t> g_teamCountAt;    // 마지막 SC_TEAM_COUNT 수신 시각
 struct BotRequest { char code[PARTY_CODE_LEN]; uint8_t team; uint8_t count; };
 void PushBotRequest(const BotRequest& r);
 bool PopBotRequest(BotRequest& out);
+// v14 생존전 빈자리 요청 (SC_BR_FILL_REQUEST, game-spec 26.1): 허브 연결이 받아 쌓고 메인 스레드(FillControl)가 처리
+struct BrFillRequest { uint8_t room; uint8_t count; };
+void PushBrFillRequest(const BrFillRequest& r);
+bool PopBrFillRequest(BrFillRequest& out);
 // v9 빈사 아군 구하기 예약 (19.17-9): 빈사 1명당 더미 1명. 성공하면 true (이미 내가 예약했으면 true)
 bool ClaimRevive(uint32_t downedId, int dummyIndex, uint32_t now);
 void ReleaseRevive(uint32_t downedId, int dummyIndex);

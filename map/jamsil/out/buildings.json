@@ -1,0 +1,452 @@
+{
+ "buildings": [
+  {
+   "id": "west_media_building_1",
+   "name": "소형 방송 스튜디오",
+   "poi": "west_media",
+   "rect": {
+    "x0": 120,
+    "x1": 140,
+    "z0": 795,
+    "z1": 811
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     130,
+     809
+    ],
+    [
+     130,
+     797
+    ]
+   ],
+   "breach": [
+    122,
+    805
+   ],
+   "roof_cells": 20
+  },
+  {
+   "id": "west_media_building_2",
+   "name": "장비 대여점",
+   "poi": "west_media",
+   "rect": {
+    "x0": 144,
+    "x1": 164,
+    "z0": 791,
+    "z1": 811
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     154,
+     809
+    ],
+    [
+     150,
+     793
+    ]
+   ],
+   "breach": [
+    162,
+    801
+   ],
+   "roof_cells": 25
+  },
+  {
+   "id": "ridge_village_building_1",
+   "name": "연립주택 공동현관",
+   "poi": "ridge_village",
+   "rect": {
+    "x0": 261,
+    "x1": 281,
+    "z0": 711,
+    "z1": 727
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     271,
+     725
+    ],
+    [
+     267,
+     713
+    ]
+   ],
+   "breach": [
+    263,
+    717
+   ],
+   "roof_cells": 20
+  },
+  {
+   "id": "ridge_village_building_2",
+   "name": "동네 슈퍼",
+   "poi": "ridge_village",
+   "rect": {
+    "x0": 285,
+    "x1": 305,
+    "z0": 711,
+    "z1": 727
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     295,
+     725
+    ],
+    [
+     299,
+     713
+    ]
+   ],
+   "breach": [
+    303,
+    721
+   ],
+   "roof_cells": 20
+  },
+  {
+   "id": "old_market_building_1",
+   "name": "시장 식료품점",
+   "poi": "old_market",
+   "rect": {
+    "x0": 528,
+    "x1": 548,
+    "z0": 789,
+    "z1": 809
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     538,
+     807
+    ],
+    [
+     538,
+     791
+    ]
+   ],
+   "breach": [
+    530,
+    803
+   ],
+   "roof_cells": 25
+  },
+  {
+   "id": "old_market_building_2",
+   "name": "시장 반찬가게",
+   "poi": "old_market",
+   "rect": {
+    "x0": 552,
+    "x1": 572,
+    "z0": 793,
+    "z1": 809
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     562,
+     807
+    ],
+    [
+     562,
+     795
+    ]
+   ],
+   "breach": [
+    570,
+    799
+   ],
+   "roof_cells": 20
+  },
+  {
+   "id": "east_forest_building_1",
+   "name": "공원 관리실",
+   "poi": "east_forest",
+   "rect": {
+    "x0": 805,
+    "x1": 825,
+    "z0": 714,
+    "z1": 730
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     815,
+     728
+    ],
+    [
+     819,
+     716
+    ]
+   ],
+   "breach": [
+    807,
+    720
+   ],
+   "roof_cells": 20
+  },
+  {
+   "id": "east_forest_building_2",
+   "name": "자전거 대여점",
+   "poi": "east_forest",
+   "rect": {
+    "x0": 829,
+    "x1": 849,
+    "z0": 714,
+    "z1": 730
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     839,
+     728
+    ],
+    [
+     835,
+     716
+    ]
+   ],
+   "breach": [
+    847,
+    724
+   ],
+   "roof_cells": 20
+  },
+  {
+   "id": "river_island_building_1",
+   "name": "산책로 안내소",
+   "poi": "river_island",
+   "rect": {
+    "x0": 261,
+    "x1": 281,
+    "z0": 484,
+    "z1": 500
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     271,
+     498
+    ],
+    [
+     271,
+     486
+    ]
+   ],
+   "breach": [
+    263,
+    494
+   ],
+   "roof_cells": 20
+  },
+  {
+   "id": "river_island_building_2",
+   "name": "공원 매점",
+   "poi": "river_island",
+   "rect": {
+    "x0": 285,
+    "x1": 305,
+    "z0": 484,
+    "z1": 500
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     295,
+     498
+    ],
+    [
+     295,
+     486
+    ]
+   ],
+   "breach": [
+    303,
+    490
+   ],
+   "roof_cells": 20
+  },
+  {
+   "id": "south_rail_building_1",
+   "name": "철도 자재 창고",
+   "poi": "south_rail",
+   "rect": {
+    "x0": 165,
+    "x1": 185,
+    "z0": 284,
+    "z1": 304
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     175,
+     302
+    ],
+    [
+     175,
+     286
+    ]
+   ],
+   "breach": [
+    167,
+    294
+   ],
+   "roof_cells": 25
+  },
+  {
+   "id": "south_rail_building_2",
+   "name": "차량 정비실",
+   "poi": "south_rail",
+   "rect": {
+    "x0": 189,
+    "x1": 209,
+    "z0": 284,
+    "z1": 304
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     199,
+     302
+    ],
+    [
+     199,
+     286
+    ]
+   ],
+   "breach": [
+    207,
+    298
+   ],
+   "roof_cells": 25
+  },
+  {
+   "id": "tower_plaza_building_1",
+   "name": "광장 편의점",
+   "poi": "tower_plaza",
+   "rect": {
+    "x0": 478,
+    "x1": 498,
+    "z0": 506,
+    "z1": 522
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     488,
+     520
+    ],
+    [
+     484,
+     508
+    ]
+   ],
+   "breach": [
+    480,
+    512
+   ],
+   "roof_cells": 20
+  },
+  {
+   "id": "tower_plaza_building_2",
+   "name": "호숫길 카페",
+   "poi": "tower_plaza",
+   "rect": {
+    "x0": 502,
+    "x1": 522,
+    "z0": 506,
+    "z1": 522
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     512,
+     520
+    ],
+    [
+     516,
+     508
+    ]
+   ],
+   "breach": [
+    520,
+    516
+   ],
+   "roof_cells": 20
+  },
+  {
+   "id": "east_stadium_building_1",
+   "name": "동네 체육관 안내실",
+   "poi": "east_stadium",
+   "rect": {
+    "x0": 825,
+    "x1": 845,
+    "z0": 358,
+    "z1": 374
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     835,
+     372
+    ],
+    [
+     839,
+     360
+    ]
+   ],
+   "breach": [
+    827,
+    368
+   ],
+   "roof_cells": 20
+  },
+  {
+   "id": "east_stadium_building_2",
+   "name": "체육용품점",
+   "poi": "east_stadium",
+   "rect": {
+    "x0": 849,
+    "x1": 869,
+    "z0": 358,
+    "z1": 374
+   },
+   "roof_y": 3.0,
+   "roof_top": 6,
+   "doors": [
+    [
+     859,
+     372
+    ],
+    [
+     855,
+     360
+    ]
+   ],
+   "breach": [
+    867,
+    364
+   ],
+   "roof_cells": 20
+  }
+ ]
+}

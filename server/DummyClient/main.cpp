@@ -280,6 +280,8 @@ namespace
 			Line(" [v9]      파티 더미 %d   로비 봇 %d (누적 %lld)   빈사 %lld   구하기 시작 %lld / 완료 %lld   사망 후 끊기 %lld",
 			     g_fillParty, g_botCount, (long long)g_stats.botsAdded.load(), (long long)g_stats.downs.load(),
 			     (long long)g_stats.reviveStarts.load(), (long long)g_stats.revives.load(), (long long)g_stats.quits.load());
+			Line(" [생존전]  요청 %lld   입장 %lld   1등 %lld   탈락 %lld", (long long)g_stats.brRequested.load(), (long long)g_stats.brEntered.load(),
+			     (long long)g_stats.brWins.load(), (long long)g_stats.brOut.load());
 		}
 		Line(" [검증]    위치보정 %.0f/s (누적 %lld)   킥: 타임아웃 %lld  잘못된패킷 %lld  치트의심 %lld  서버종료 %lld",
 		     rate(cur.corrections, prev.corrections), cur.corrections, cur.kicks[1], cur.kicks[2], cur.kicks[3], cur.kicks[4]);

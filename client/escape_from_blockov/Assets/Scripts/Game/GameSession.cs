@@ -61,6 +61,9 @@ namespace Blockov.Game
         public static byte RequestedTeam;
         public static PartyMode RequestedPartyMode = PartyMode.Solo;
         public static string RequestedPartyCode = "";
+        public static byte RequestedMode = Blockov.Net.NetConst.ModeBr;      // v14 타이틀에서 고른 모드
+        public static byte Mode;                                              // v14 들어간 방의 모드 (SC_ENTER_GAME)
+        public static bool IsBR => Mode == Blockov.Net.NetConst.ModeBr;
 
         /// <summary>v8 내 진영 (SC_ENTER_GAME.Team). 0 = 블루팀(L, 왼쪽), 1 = 레드팀(R, 오른쪽). v9: 영토 소유 2 = 중립</summary>
         public static byte MyTeam;
@@ -87,6 +90,7 @@ namespace Blockov.Game
         public static uint FloorHash;          // v13 서버 바닥 높이 해시 (클라 ObstacleMap.FloorHash와 비교)
         // v13 높이·점프 (game-spec 24장). 서버 game_config.txt jump_velocity/gravity/step_height/jump_cooldown_ms와 같게
         public const float JumpVelocity = 9.5f, Gravity = 30f, StepHeight = 0.4f, JumpCooldown = 0.6f;
+        public const float BrFallSpeed = 18f;     // v14 생존전 낙하 중 수평 속도 (서버 br_fall_speed와 같게)
         /// <summary>Shift 달리기 속도 배율 (서버 설정 sprint_multiplier)</summary>
         public static float SprintMultiplier = 1.2f;
         /// <summary>서버 전체 접속 인원 (SC_PLAYER_COUNT, 입장·퇴장 시 서버가 방송)</summary>
@@ -124,6 +128,7 @@ namespace Blockov.Game
             SprintMultiplier = r.ReadFloat();
             MyTeam = r.Remaining >= 1 ? r.ReadByte() : (byte)0;     // v8
             FloorHash = r.Remaining >= 4 ? r.ReadUInt32() : 0u;      // v13
+            Mode = r.Remaining >= 1 ? r.ReadByte() : (byte)0;        // v14
 
             var net = NetworkManager.Instance;
             net.Clock.InitFromServerTime(serverTime, net.LocalTimeMsExact);
@@ -141,6 +146,7 @@ namespace Blockov.Game
             Bandages = 0;
             Grenades = 0;
             WarSession.Reset();
+            BrSession.Reset();
         }
 
         public static void ReadWeaponDefs(PacketReader r)

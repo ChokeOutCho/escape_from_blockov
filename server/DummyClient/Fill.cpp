@@ -23,6 +23,7 @@ uint32_t g_fillCooldown[2] = { 0, 0 };
 struct FillGroup { int team; int leader; std::vector<int> waiting; uint32_t createdAt; };
 std::unordered_map<int, FillGroup> g_groups;
 int g_nextGroup = 1;
+int g_hubIndex = -1;            // v14 허브 더미 번호 (26.1)
 
 // v10 (20.14): 진영마다 더미 난이도 비율 낮음 50% · 보통 30% · 높음 20%. 들어가는 더미에게 가장 모자란 난이도를 준다
 //  (빠질 때는 고르지 않는다 = 무작위). self는 호출자가 잠그고 있으므로 건너뛴다
@@ -72,7 +73,7 @@ void FillControl(FillHost& H, uint32_t now)
 			{
 				Dummy* d = H.At(i);
 				AcquireSRWLockShared(&d->lock);
-				bool idle = d->FillTeam() < 0 && d->Net() == NetState::Idle && d->Group() < 0 && !d->BotAdded();
+				bool idle = d->FillTeam() < 0 && d->Net() == NetState::Idle && d->Group() < 0 && !d->BotAdded() && !d->IsHub();
 				ReleaseSRWLockShared(&d->lock);
 				if (idle) pick = i;
 			}
@@ -84,6 +85,68 @@ void FillControl(FillHost& H, uint32_t now)
 			AssignTeam(H, d, req.team);
 			ReleaseSRWLockExclusive(&d->lock);
 			g_stats.botsAdded++;
+		}
+	}
+
+	// v14 허브 (26.1): 생존전 빈자리 요청을 받는 연결 1개 (입장하지 않음)
+	if (g_cfg.brHub && !g_cfg.dummyToken.empty() && (g_hubIndex < 0 || g_hubIndex >= H.Allocated()))
+	{
+		int n0 = H.Allocated(), pick = -1;
+		for (int i = 0; i < n0 && pick < 0; i++)
+		{
+			Dummy* d = H.At(i);
+			AcquireSRWLockShared(&d->lock);
+			bool idle = d->FillTeam() < 0 && d->Net() == NetState::Idle && d->Group() < 0 && !d->BotAdded();
+			ReleaseSRWLockShared(&d->lock);
+			if (idle) pick = i;
+		}
+		if (pick < 0 && n0 < g_cfg.maxDummies && H.Grow()) pick = n0;
+		if (pick >= 0)
+		{
+			Dummy* d = H.At(pick);
+			AcquireSRWLockExclusive(&d->lock);
+			d->SetHub(true);
+			ReleaseSRWLockExclusive(&d->lock);
+			g_hubIndex = pick;
+		}
+	}
+	// v14 생존전 빈자리 요청: 접속 중(입장 전)인 생존전 더미만큼 빼고 대기 더미를 생존전으로 보낸다
+	BrFillRequest br;
+	while (PopBrFillRequest(br))
+	{
+		g_stats.brRequested += br.count;
+		int n0 = H.Allocated(), pendingBr = 0, brTotal = 0;
+		for (int i = 0; i < n0; i++)
+		{
+			Dummy* d = H.At(i);
+			AcquireSRWLockShared(&d->lock);
+			bool b = d->BrMode();
+			GameState gs = d->Game();
+			ReleaseSRWLockShared(&d->lock);
+			if (!b) continue;
+			brTotal++;
+			if (gs != GameState::InGame && gs != GameState::Dead) pendingBr++;
+		}
+		int want = std::min((int)br.count - pendingBr, g_cfg.brMax - brTotal);
+		for (int k = 0; k < want; k++)
+		{
+			int n1 = H.Allocated(), pick = -1;
+			for (int i = 0; i < n1 && pick < 0; i++)
+			{
+				Dummy* d = H.At(i);
+				AcquireSRWLockShared(&d->lock);
+				bool idle = d->FillTeam() < 0 && d->Net() == NetState::Idle && d->Group() < 0 && !d->BotAdded() && !d->IsHub();
+				ReleaseSRWLockShared(&d->lock);
+				if (idle) pick = i;
+			}
+			if (pick < 0 && n1 < g_cfg.maxDummies && H.Grow()) pick = n1;
+			if (pick < 0) break;
+			Dummy* d = H.At(pick);
+			AcquireSRWLockExclusive(&d->lock);
+			d->SetParty(PARTY_MODE_SOLO, nullptr, true);     // 채우기 계산에서 빼려고 봇 추가 더미로 표시
+			d->SetBr(true);
+			AssignTeam(H, d, 0);
+			ReleaseSRWLockExclusive(&d->lock);
 		}
 	}
 
@@ -102,7 +165,9 @@ void FillControl(FillHost& H, uint32_t now)
 		bool rel = d->ReleasePending();
 		bool bot = d->BotAdded();
 		int grp = d->Group();
+		bool hub = d->IsHub();
 		ReleaseSRWLockShared(&d->lock);
+		if (hub) continue;                              // v14 허브
 		if (bot) { if (t >= 0) bots++; continue; }       // 봇 추가 더미는 채우기 계산에서 뺀다
 		if (t < 0)
 		{

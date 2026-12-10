@@ -18,6 +18,8 @@ const T = {
   SC_PARTY_INFO: 3131, SC_PARTY_POS: 3132, SC_PARTY_INVITE: 3133, SC_PARTY_RESULT: 3134, SC_SPECTATE: 3135,
   SC_TEAM_COUNT: 3136, SC_WAR_POINTS: 3137,
   SC_PLAYER_DOWN: 3138, SC_REVIVE: 3139, SC_LOBBY_INFO: 3140, SC_LOBBY_RESULT: 3141, SC_DUMMY_REQUEST: 3142,
+  // v14 생존전 (26장)
+  CS_BR_DROP: 3032, CS_DUMMY_HUB: 3033, SC_BR_STATE: 3152, SC_BR_START: 3153, SC_BR_DROP: 3154, SC_BR_LAND: 3155, SC_ZONE: 3156, SC_BR_RESULT: 3157, SC_BR_FILL_REQUEST: 3158,
 };
 const NAMES = Object.fromEntries(Object.entries(T).map(([k, v]) => [v, k]));
 
@@ -42,7 +44,7 @@ function parse(p) {
   const t = p.readUInt16LE(0); const m = { type: t, name: NAMES[t] || t, len: p.length };
   switch (t) {
     case T.SC_ENTER_GAME: Object.assign(m, { result: p[2], id: p.readUInt32LE(3), x: p.readFloatLE(8), z: p.readFloatLE(12), hp: p.readUInt16LE(16),
-      server: p.readUInt32LE(29), team: p.length >= 66 ? p[65] : -1, floorHash: p.length >= 70 ? p.readUInt32LE(66) : null }); break;
+      server: p.readUInt32LE(29), team: p.length >= 66 ? p[65] : -1, floorHash: p.length >= 70 ? p.readUInt32LE(66) : null, mode: p.length >= 71 ? p[70] : -1 }); break;
     case T.SC_CREATE: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 55;
       m.list.push({ id: p.readUInt32LE(o), x: p.readFloatLE(o + 28), z: p.readFloatLE(o + 32), hp: p.readUInt16LE(o + 48), flags: p[o + 53] }); } break;
     case T.SC_DELETE: m.ids = []; for (let i = 0; i < p[2]; i++) m.ids.push(p.readUInt32LE(3 + i * 4)); break;
@@ -80,6 +82,13 @@ function parse(p) {
     case T.SC_LOBBY_INFO: { m.code = p.subarray(2, 8).toString('latin1').replace(/\0/g, ''); m.leader = p[8]; m.mySlot = p[9]; m.slots = [];
       for (let i = 0; i < 4; i++) { const o = 10 + i * 25; m.slots.push({ kind: p[o], name: readName(p, o + 1) }); } break; }
     case T.SC_LOBBY_RESULT: m.code = p[2]; break;
+    case T.SC_BR_STATE: Object.assign(m, { phase: p[2], endMs: p.readUInt32LE(3), alive: p[7], total: p[8], humans: p[9], matchId: p.readUInt32LE(10) }); break;
+    case T.SC_BR_START: Object.assign(m, { matchId: p.readUInt32LE(2), start: p.readUInt32LE(6), ax: p.readFloatLE(10), az: p.readFloatLE(14), bx: p.readFloatLE(18), bz: p.readFloatLE(22), speed: p.readFloatLE(26), fallMs: p.readUInt16LE(30), total: p[32] }); break;
+    case T.SC_BR_DROP: Object.assign(m, { id: p.readUInt32LE(2), x: p.readFloatLE(6), z: p.readFloatLE(10), landAt: p.readUInt32LE(14) }); break;
+    case T.SC_BR_LAND: Object.assign(m, { id: p.readUInt32LE(2), x: p.readFloatLE(6), z: p.readFloatLE(10), y: p[14] / 10 }); break;
+    case T.SC_ZONE: Object.assign(m, { stage: p[2], cx: p.readFloatLE(3), cz: p.readFloatLE(7), cr: p.readFloatLE(11), nx: p.readFloatLE(15), nz: p.readFloatLE(19), nr: p.readFloatLE(23), shrinkStart: p.readUInt32LE(27), shrinkEnd: p.readUInt32LE(31), dps: p.readUInt16LE(35) / 10 }); break;
+    case T.SC_BR_RESULT: Object.assign(m, { rank: p[2], total: p[3], kills: p.readUInt16LE(4), damage: p.readUInt32LE(6), surviveMs: p.readUInt32LE(10), killer: p.readUInt32LE(14), killerName: readName(p, 18) }); break;
+    case T.SC_BR_FILL_REQUEST: Object.assign(m, { room: p[2], count: p[3] }); break;
     case T.SC_DUMMY_REQUEST: Object.assign(m, { code: p.subarray(2, 8).toString('latin1'), team: p[8], count: p[9] }); break;
     case T.SC_PARTY_INVITE: Object.assign(m, { inviter: p.readUInt32LE(2), inviterName: readName(p, 6) }); break;
     case T.SC_PARTY_RESULT: m.code = p[2]; break;
@@ -124,11 +133,11 @@ class Bot {
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
   last(type, pred = () => true) { for (let i = this.all.length - 1; i >= 0; i--) if (this.all[i].type === type && pred(this.all[i])) return this.all[i]; return null; }
   // v8 입장: team 0 L / 1 R, mode 0 혼자 / 1 생성 / 2 참가, code 6자, token 16자
-  enterPacket(name, team = 0, mode = 0, code = '', token = '', version = 13) {
-    return new W(T.CS_ENTER_GAME).u32(version).name(name).u8(team).u8(mode).ascii(code, 6).ascii(token, 16);
+  enterPacket(name, team = 0, mode = 0, code = '', token = '', version = 14, gameMode = 0, squad = 0) {
+    return new W(T.CS_ENTER_GAME).u32(version).name(name).u8(team).u8(mode).ascii(code, 6).ascii(token, 16).u8(gameMode).u8(squad);   // v14 + Mode, Squad
   }
-  async enter(name, team = 0, mode = 0, code = '', token = '') {
-    this.send(this.enterPacket(name, team, mode, code, token));
+  async enter(name, team = 0, mode = 0, code = '', token = '', gameMode = 0) {
+    this.send(this.enterPacket(name, team, mode, code, token, 14, gameMode));
     this.me = await this.wait(T.SC_ENTER_GAME);
     if (!this.me || this.me.result !== 0) return this.me;
     this.x = this.me.x; this.z = this.me.z; this.id = this.me.id; this.team = this.me.team;
@@ -153,8 +162,8 @@ class Bot {
   }
   capture(regionNo, begin = 1) { this.send(new W(T.CS_CAPTURE).u8(begin).u8(regionNo)); }
   // v9 로비 (입장 전)
-  lobbyCreate(name, version = 13) { this.send(new W(T.CS_LOBBY_CREATE).u32(version).name(name)); }
-  lobbyJoin(name, code, version = 13) { this.send(new W(T.CS_LOBBY_JOIN).u32(version).name(name).ascii(code, 6)); }
+  lobbyCreate(name, version = 14) { this.send(new W(T.CS_LOBBY_CREATE).u32(version).name(name)); }
+  lobbyJoin(name, code, version = 14) { this.send(new W(T.CS_LOBBY_JOIN).u32(version).name(name).ascii(code, 6)); }
   // 입장 시퀀스 뒤 위치·id 채우기 (로비 시작으로 들어간 경우)
   async adopt(me) {
     this.me = me; this.x = me.x; this.z = me.z; this.id = me.id; this.team = me.team;

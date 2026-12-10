@@ -107,6 +107,8 @@ struct ViolationCounter
 };
 
 enum class PlayerState : uint8_t { Alive, Downed, Dead };     // v9 Downed = 빈사 (19.15)
+// v14 생존전 (26장): 비행기(Dead 상태 관전자) → 낙하(Alive, 판정 없음) → 땅 → 탈락(Dead 관전)
+enum BrStage : uint8_t { BR_STAGE_NONE = 0, BR_STAGE_PLANE = 1, BR_STAGE_FALLING = 2, BR_STAGE_OUT = 3 };
 
 // 위반 종류 (game-spec 11.4). 킥 로그에 종류별 횟수와 마지막 종류를 남긴다
 enum ViolationKind : uint8_t
@@ -224,6 +226,17 @@ public:
 	// v10 전쟁 통계 (20.7)
 	uint32_t damageDealt = 0;           // 적 체력에 준 피해 (빈사 체력 제외)
 	uint16_t capContrib = 0;            // 점령 단계 완료 순간 점령 원 안에 있었던 횟수
+
+	// v14 생존전 (26장)
+	uint8_t gameMode = 0;               // 입장 때 고른 모드 (GAME_MODE_*)
+	uint8_t brStage = BR_STAGE_NONE;
+	uint32_t fallUntil = 0;             // 낙하 끝 시각
+	uint32_t autoDropAt = 0;            // 비행기에서 자동으로 뛰어내리는 시각
+	uint32_t brMatchStart = 0;          // 이 판 시작 시각 (생존 시간)
+	uint32_t lastAttackerId = 0;        // 자기장 사망의 처치자 = 10초 안 마지막 가해자
+	uint32_t lastAttackedAt = 0;
+	float zoneDamageAcc = 0;            // 자기장 피해 소수점 누적
+	bool Falling() const { return brStage == BR_STAGE_FALLING; }
 
 	// 구르기 (4.2)
 	uint32_t rollUntil = 0;             // 구르기 끝 시각 (이 전의 CS_MOVE 무시)

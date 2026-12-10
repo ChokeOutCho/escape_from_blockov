@@ -55,7 +55,7 @@ private:
 
 	void Reject(unsigned long long h, uint8_t result, uint32_t now);
 	void KickTimeout(unsigned long long h, uint32_t now);
-	BattleContent* ReserveRoom(uint8_t team, bool isDummy, int onlyRoom, BattleContent::ReserveResult& outResult);
+	BattleContent* ReserveRoom(uint8_t team, bool isDummy, int onlyRoom, uint8_t gameMode, BattleContent::ReserveResult& outResult);
 	// v9 타이틀 로비
 	void HandleLobby(unsigned long long h, Waiting& w, uint16_t type, PayloadReader& r, uint32_t now);
 	void LobbyRemove(unsigned long long h, uint32_t now, bool kicked);

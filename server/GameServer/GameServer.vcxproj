@@ -39,6 +39,7 @@
     <ClCompile Include="EntryContent.cpp" />
     <ClCompile Include="BattleContent.cpp" />
     <ClCompile Include="BattleWar.cpp" />
+    <ClCompile Include="BattleRoyale.cpp" />
     <ClCompile Include="GameData.cpp" />
     <ClCompile Include="ObstacleMap.cpp" />
     <ClCompile Include="..\ContentEchoServer\NetLib\NetLib_Server.cpp" />

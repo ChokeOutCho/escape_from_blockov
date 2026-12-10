@@ -127,15 +127,15 @@ int main()
 		printf("war points: flags %d, spawn points %d\n", (int)obstacles.Flags().size(), (int)obstacles.SpawnPoints().size());
 	}
 
-	if (cfg.roomCount + 1 > cfg.workerThreads - 2)
-		printf("[warn] room_count(%d)+1 > workerTH_Pool_size(%d)-2 : Content 바쁜 루프로 세션 I/O가 지연될 수 있음\n",
-		       cfg.roomCount, cfg.workerThreads);
+	if (cfg.roomCount + cfg.brRoomCount + 1 > cfg.workerThreads - 2)
+		printf("[warn] room_count(%d)+br_room_count(%d)+1 > workerTH_Pool_size(%d)-2 : Content 바쁜 루프로 세션 I/O가 지연될 수 있음\n",
+		       cfg.roomCount, cfg.brRoomCount, cfg.workerThreads);
 
 	GetServerTimeMs();  // 서버 시각 기준점 고정
 	GameServer* server = new GameServer(cfg, weapons, obstacles);
 	server->Start();
-	printf("GameServer start port %d, rooms %d x %d, weapons %d\n",
-	       cfg.port, cfg.roomCount, cfg.roomCapacity, (int)weapons.All().size());
+	printf("GameServer start port %d, rooms %d x %d, battle royale rooms %d x %d, weapons %d\n",
+	       cfg.port, cfg.roomCount, cfg.roomCapacity, cfg.brRoomCount, cfg.brCapacity, (int)weapons.All().size());
 	if (cfg.testMode)
 		printf("[TEST MODE] 모든 플레이어를 섹터 (%d, %d)에 스폰\n", cfg.testSpawnSectorX, cfg.testSpawnSectorY);
 
@@ -187,7 +187,9 @@ int main()
 			char tmp[48];
 			for (BattleContent* r : server->Rooms())
 			{
-				snprintf(tmp, sizeof(tmp), " #%d %d/%d", r->RoomNo(), r->PlayerCount(), cfg.roomCapacity);
+				static const char* phaseNames[] = { "lobby", "plane", "run", "end" };
+				if (r->IsBR()) snprintf(tmp, sizeof(tmp), " BR#%d %d/%d %s", r->RoomNo(), r->PlayerCount(), cfg.brCapacity, phaseNames[r->BrPhase() & 3]);
+				else snprintf(tmp, sizeof(tmp), " #%d %d/%d", r->RoomNo(), r->PlayerCount(), cfg.roomCapacity);
 				rooms += tmp;
 			}
 			Line(" [Rooms]    %s", rooms.c_str());

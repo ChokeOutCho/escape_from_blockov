@@ -410,31 +410,8 @@ void BattleContent::EndWarResult(uint32_t now)
 	m_terrDirty = false;
 	SendTerritory(hs);
 
-	// 2) 파괴 가능 엄폐물 전부 재생
-	if (!m_destroyedCovers.empty())
-	{
-		std::vector<uint16_t> restored = m_destroyedCovers;
-		for (uint16_t id : restored)
-		{
-			m_coverDestroyed[id] = 0;
-			m_coverHp[id] = m_obstacles.Covers()[id].maxHp;
-		}
-		m_destroyedCovers.clear();
-		SendCoverStates(hs, restored);
-	}
-	// 3) 가방·에어드랍 제거, 에어드랍 예고 취소
-	{
-		std::vector<uint32_t> ids;
-		for (auto& kv : m_containers) ids.push_back(kv.first);
-		for (uint32_t id : ids) RemoveContainer(id);
-		if (m_forecastActive)
-		{
-			m_forecastActive = false;
-			m_forecastPos.clear();
-			m_forecastAlive.clear();
-			SendForecast(hs);       // Count 0 = 예고 없음
-		}
-	}
+	// 2~3) 파괴 가능 엄폐물 전부 재생, 가방·에어드랍 제거, 에어드랍 예고 취소
+	ResetWorldObjects(hs);
 	// 4) 점수 0, 전원 본진 부활
 	m_partyBaseSpawn.clear();       // 파티는 새 본진 거점에 함께 (20.6)
 	m_teamCaptures[0] = m_teamCaptures[1] = 0;
@@ -626,6 +603,7 @@ int BattleContent::PickBaseSpawn(uint8_t team)
 void BattleContent::ChooseSpawnFor(GamePlayer* p, uint32_t now, bool forceBase, float& outX, float& outZ, uint8_t& outSpawnId)
 {
 	outSpawnId = SPAWN_POINT_BASE;
+	if (m_br) { BrLobbySpawn(outX, outZ); return; }     // v14 생존전: 대기실 (26.1)
 	int id = -1;
 	if (!forceBase && p->spawnPointId != SPAWN_POINT_BASE && SpawnPointUsable(p->spawnPointId, p->team, now)) id = p->spawnPointId;
 	// 테스트 모드: 본진 대신 테스트 섹터 (고른 거점이 사용 가능하면 그 거점)
@@ -722,6 +700,7 @@ void BattleContent::Respawn(GamePlayer* p, uint32_t now, bool forceBase)
 	uint8_t spawnId;
 	ChooseSpawnFor(p, now, forceBase, x, z, spawnId);
 	ResetForRespawn(p, now);
+	if (m_br) BrLoadout(p, now);
 	p->x = x; p->z = z;
 	p->RecordHistory(now);
 	int nsx = MapConst::ToSectorX(x), nsy = MapConst::ToSectorZ(z);

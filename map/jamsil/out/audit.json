@@ -1,0 +1,17 @@
+{
+ "walk_cells": 677718,
+ "not_reachable_with_4m_body": 2449,
+ "walk_components_1m": 1,
+ "cover_dist_max_m": 31.6,
+ "cover_dist_over_40m_cells": 0,
+ "cover_dist_over_30m_cells": 126,
+ "final_circle_land30_ratio": 1.0,
+ "loot_total": 2400,
+ "loot_per_sector_max": 30,
+ "loot_by_tier": {
+  "high": 760,
+  "mid": 540,
+  "low": 1100
+ },
+ "buildings_not_connected": []
+}

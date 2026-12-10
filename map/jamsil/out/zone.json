@@ -1,0 +1,122 @@
+{
+ "players": 100,
+ "match_target_s": 900,
+ "start_radius_m": 500,
+ "start_center": [
+  500,
+  500
+ ],
+ "stages": [
+  {
+   "stage": 1,
+   "radius_m": 408,
+   "wait_s": 40,
+   "shrink_s": 106,
+   "example_center": [
+    500,
+    500
+   ],
+   "dps": 1
+  },
+  {
+   "stage": 2,
+   "radius_m": 308,
+   "wait_s": 13,
+   "shrink_s": 106,
+   "example_center": [
+    497,
+    490
+   ],
+   "dps": 2
+  },
+  {
+   "stage": 3,
+   "radius_m": 220,
+   "wait_s": 13,
+   "shrink_s": 146,
+   "example_center": [
+    500,
+    482
+   ],
+   "dps": 3
+  },
+  {
+   "stage": 4,
+   "radius_m": 152,
+   "wait_s": 13,
+   "shrink_s": 119,
+   "example_center": [
+    507,
+    482
+   ],
+   "dps": 5
+  },
+  {
+   "stage": 5,
+   "radius_m": 97,
+   "wait_s": 13,
+   "shrink_s": 119,
+   "example_center": [
+    507,
+    485
+   ],
+   "dps": 8
+  },
+  {
+   "stage": 6,
+   "radius_m": 40,
+   "wait_s": 13,
+   "shrink_s": 119,
+   "example_center": [
+    500,
+    488
+   ],
+   "dps": 12
+  },
+  {
+   "stage": 7,
+   "radius_m": 0,
+   "wait_s": 0,
+   "shrink_s": 79,
+   "dps": 16
+  }
+ ],
+ "rule": "다음 원은 현재 원 안에 완전히, 중심은 땅, 원 안 땅 30% 이상. 예시 중심은 참고용(매 판 무작위)",
+ "plane": {
+  "count": 1,
+  "speed_mps": 30,
+  "route": "판마다 무작위 직선, 원(반지름 500) 밖 물 위에서 시작·끝",
+  "source_example_routes": [
+   [
+    [
+     150,
+     922
+    ],
+    [
+     233,
+     63
+    ]
+   ],
+   [
+    [
+     517,
+     1000
+    ],
+    [
+     483,
+     0
+    ]
+   ],
+   [
+    [
+     842,
+     875
+    ],
+    [
+     758,
+     67
+    ]
+   ]
+  ]
+ }
+}

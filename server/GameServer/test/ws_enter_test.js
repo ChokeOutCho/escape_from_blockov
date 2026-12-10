@@ -7,9 +7,9 @@ const NAME = process.argv[3] || 'WsTest';
 const COUNT = +(process.argv[4] || 1);
 
 function enterPacket(name) {
-  const p = Buffer.alloc(5 + 54);                 // v8: + Team, PartyMode, PartyCode[6], DummyToken[16]
-  p[0] = 0x77; p.writeUInt16LE(54, 1);
-  p.writeUInt16LE(3000, 5); p.writeUInt32LE(9, 7);   // v9
+  const p = Buffer.alloc(5 + 56);                 // v8: + Team, PartyMode, PartyCode[6], DummyToken[16], v14: + Mode, Squad
+  p[0] = 0x77; p.writeUInt16LE(56, 1);
+  p.writeUInt16LE(3000, 5); p.writeUInt32LE(14, 7);   // v14
   const n = Buffer.from(name.slice(0, 12), 'utf16le'); n.copy(p, 11);
   return p;
 }

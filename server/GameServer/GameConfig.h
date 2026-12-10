@@ -8,6 +8,7 @@
 #include <sstream>
 #include <cstdlib>
 #include <cctype>
+#include <vector>
 
 struct GameConfig
 {
@@ -119,6 +120,29 @@ struct GameConfig
 	float rackRange = 12.0f;          // 본진 진열대(본진 부활 거점)에서 무기를 가져갈 수 있는 거리
 	float partySpawnRadius = 3.0f;    // 파티원은 같은 거점에 이 반경으로 모여서 스폰
 
+	// v14 생존전 (game-spec 26장). 방 번호 room_count..room_count+br_room_count-1이 생존전 방
+	struct ZoneStage { int waitMs, shrinkMs; float radius, dps; };
+	int brRoomCount = 0;
+	int brCapacity = 100;             // 한 판 인원 (사람 + 더미, 설계 결정 13: 100명)
+	int brLobbyMs = 60000;            // 사람이 br_min_humans명 이상이면 이 시간 뒤 시작
+	int brFullStartMs = 5000;         // 정원이 차면 이 시간 안에 시작
+	int brMinHumans = 1;              // 대기실 카운트다운 시작 조건 (0 = 빈 방에서도 카운트다운·더미 채우기, 스트레스 테스트용)
+	int brEndMs = 15000;              // 결과 표시 → 대기실로
+	float brPlaneSpeed = 30.0f;
+	int brFallMs = 10000;
+	float brFallSpeed = 18.0f;        // 낙하 중 수평 최대 속도
+	float brAutoDropFrac = 0.9f;      // 사람은 경로의 이 비율에서 자동으로 뛰어내림 (더미는 0.15~0.85 무작위)
+	int brWeaponId = -1;              // 생존전 시작 무기 (-1 = default_weapon_id. 4단계에서 맨손)
+	int brGrenades = 0;               // 생존전 시작 수류탄
+	float brLobbyX = 480.0f, brLobbyZ = 240.0f, brLobbyRadius = 12.0f;   // 대기실 (테스트 모드면 테스트 섹터)
+	bool brFill = true;               // 카운트다운 동안 빈자리를 더미 허브에 요청
+	float brZoneMinLand = 0.3f;       // 다음 원 안 땅 비율 하한
+	// 단계: 대기(공지 후) ms, 줄어드는 ms, 다음 원 반지름, 원 밖 초당 피해. "60000,60000,300,1; ..."
+	std::vector<ZoneStage> brZone = {
+		{ 60000, 60000, 300, 1 }, { 60000, 45000, 180, 2 }, { 45000, 40000, 100, 4 },
+		{ 40000, 30000, 55, 7 }, { 30000, 25000, 25, 10 }, { 20000, 20000, 0, 15 } };
+	int brZoneFirstMs = 0;            // 첫 공지 = 비행 끝 + 낙하 시간 + 이 값
+
 	// 테스트 모드: 모든 플레이어를 한 섹터(test_spawn_sector_x/y, 기본 0,0)에 스폰
 	bool testMode = false;
 	int testSpawnSectorX = 0;
@@ -167,6 +191,30 @@ struct GameConfig
 
 private:
 	static bool ToBool(const std::string& v) { return v == "true" || v == "1"; }
+	static std::vector<ZoneStage> ParseZone(const std::string& v)
+	{
+		std::vector<ZoneStage> out;
+		std::stringstream ss(v);
+		std::string item;
+		while (std::getline(ss, item, ';'))
+		{
+			// "대기ms,줄어드는ms,반지름,초당피해" (sscanf는 SDL 검사에서 막히므로 strtol/strtof)
+			const char* s = item.c_str();
+			char* e = nullptr;
+			ZoneStage z{};
+			float v[4];
+			int got = 0;
+			for (; got < 4; got++)
+			{
+				while (*s == ' ' || *s == '\t' || *s == ',') s++;
+				v[got] = strtof(s, &e);
+				if (e == s) break;
+				s = e;
+			}
+			if (got == 4) { z.waitMs = (int)v[0]; z.shrinkMs = (int)v[1]; z.radius = v[2]; z.dps = v[3]; out.push_back(z); }
+		}
+		return out;
+	}
 
 	void Apply(const std::string& k, const std::string& v)
 	{
@@ -266,6 +314,25 @@ private:
 		else if (k == "zone_heal_per_sec") zoneHealPerSec = n;
 		else if (k == "rack_range") rackRange = fl;
 		else if (k == "party_spawn_radius") partySpawnRadius = fl;
+		else if (k == "br_room_count") brRoomCount = n;
+		else if (k == "br_capacity") brCapacity = n;
+		else if (k == "br_lobby_ms") brLobbyMs = n;
+		else if (k == "br_full_start_ms") brFullStartMs = n;
+		else if (k == "br_min_humans") brMinHumans = n;
+		else if (k == "br_end_ms") brEndMs = n;
+		else if (k == "br_plane_speed") brPlaneSpeed = fl;
+		else if (k == "br_fall_ms") brFallMs = n;
+		else if (k == "br_fall_speed") brFallSpeed = fl;
+		else if (k == "br_auto_drop_frac") brAutoDropFrac = fl;
+		else if (k == "br_weapon_id") brWeaponId = n;
+		else if (k == "br_grenades") brGrenades = n;
+		else if (k == "br_lobby_x") brLobbyX = fl;
+		else if (k == "br_lobby_z") brLobbyZ = fl;
+		else if (k == "br_lobby_radius") brLobbyRadius = fl;
+		else if (k == "br_fill") brFill = ToBool(v);
+		else if (k == "br_zone_min_land") brZoneMinLand = fl;
+		else if (k == "br_zone_first_ms") brZoneFirstMs = n;
+		else if (k == "br_zone") { auto z = ParseZone(v); if (!z.empty()) brZone = z; }
 		else if (k == "test_mode") testMode = ToBool(v);
 		else if (k == "test_spawn_sector_x") testSpawnSectorX = n;
 		else if (k == "test_spawn_sector_y") testSpawnSectorY = n;

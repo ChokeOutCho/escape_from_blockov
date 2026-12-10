@@ -63,6 +63,8 @@ struct DummyConfig
 	int fillMax = 185;                  // fill 모드 더미 최대 수 (로비 봇 추가 더미는 별개)
 	float quitOnDeathChance = 0.02f;    // 사망할 때 접속을 끊을 확률 → reconnect_delay_ms 뒤 다른 이름으로 다시 채움
 	float partyRatio = 0.6f;            // 더미 중 파티(더미끼리 2~4명)를 이루는 비율
+	bool brHub = true;                  // v14: fill 모드에서 허브 연결 1개를 열어 생존전 빈자리 요청을 받는다 (26.1)
+	int brMax = 200;                    // v14: 생존전으로 보낼 더미 최대 수
 	float followRange = 60.0f;          // 파티원 더미는 파티장 이 거리 안에서 자유롭게 움직인다 (v10)
 	float rollDistance = 6.0f;          // v10 서버 roll_distance (0 = 이동속도 × roll_speed_mult)
 	float viewConeDeg = 160.0f;         // v10 더미 시야: 바라보는 방향 앞 이 각도 + engage_range
@@ -159,6 +161,8 @@ private:
 		else if (k == "fill_max") fillMax = n;
 		else if (k == "quit_on_death_chance") quitOnDeathChance = fl;
 		else if (k == "party_ratio") partyRatio = fl;
+		else if (k == "br_hub") brHub = (v == "true" || v == "1");
+		else if (k == "br_max") brMax = n;
 		else if (k == "follow_range") followRange = fl;
 		else if (k == "roll_distance") rollDistance = fl;
 		else if (k == "view_cone_deg") viewConeDeg = fl;

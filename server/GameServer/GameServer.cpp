@@ -7,6 +7,8 @@ GameServer::GameServer(const GameConfig& cfg, const WeaponTable& weapons, const 
 {
 	for (int i = 0; i < cfg.roomCount; i++)
 		m_rooms.push_back(new BattleContent(i, cfg, weapons, obstacles));
+	for (int i = 0; i < cfg.brRoomCount; i++)      // v14 생존전 방 (26.1)
+		m_rooms.push_back(new BattleContent(cfg.roomCount + i, cfg, weapons, obstacles, true));
 	m_entry = new EntryContent(cfg, m_rooms);
 
 	RegistContent(m_entry);
