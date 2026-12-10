@@ -60,6 +60,7 @@ namespace Blockov.Game
                 net.PacketReceived += OnPacket;
                 Connect();
             }
+            Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
         }
 
@@ -388,7 +389,7 @@ namespace Blockov.Game
         {
             { "WASD", "이동" }, { "마우스 / 좌클릭", "조준 / 사격 (유탄: 길게 누르면 곡사)" }, { "Space · Shift", "점프 · 구르기" }, { "E", "시점 전환 (쿼터뷰 ↔ 숄더뷰 · 저격총 조준경)" },
             { "R", "재장전" }, { "1 · 2 · 3 · 5", "특수 무기 · 권총 · 붕대 · 수류탄" }, { "F", "비행기에서 뛰어내리기 · 살리기 · 무기 들기" },
-            { "M", "전체 지도 (자기장·비행 경로)" }, { "← →", "사망 중 관전 대상 바꾸기" },
+            { "Q · Z", "쿼터뷰 회전 (우클릭 끌기도 가능)" }, { "M", "전체 지도 (자기장·비행 경로)" }, { "← →", "사망 중 관전 대상 바꾸기" },
         };
 
         bool _compact;

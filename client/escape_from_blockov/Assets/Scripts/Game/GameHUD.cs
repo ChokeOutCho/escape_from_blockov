@@ -18,6 +18,9 @@ namespace Blockov.Game
         static Rect s_lootRect;
         static bool s_lootVisible;
 
+        /// <summary>상자·에어드랍 창이 열려 있다 (마우스 잠금을 푼다)</summary>
+        public static bool LootVisible => s_lootVisible;
+
         /// <summary>화면 좌표(아래가 0)가 클릭 가능한 HUD 창 위인가</summary>
         public static bool IsPointerOverUi(Vector2 screenPos)
         {
@@ -74,6 +77,18 @@ namespace Blockov.Game
             if (br) _gc.Br.OnHudGUI(cam);
             else DrawWarResult();
             DrawCrosshair(cam);
+            DrawLockPrompt();
+        }
+
+        /// <summary>마우스 잠금이 풀려 있는데 게임 화면이면(처음·Esc·창을 닫은 뒤) 가운데에 "클릭하여 계속" (2026-12-10)</summary>
+        void DrawLockPrompt()
+        {
+            if (!CameraRig.WantLock || CameraRig.PointerLocked || TouchControls.Active || _gc.Disconnected) return;
+            float w = UiKit.Px(520), h = UiKit.Px(64);
+            var r = new Rect((Screen.width - w) / 2, Screen.height * 0.42f - h / 2, w, h);
+            UiKit.Panel(r, 0.6f);
+            UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(6), w, UiKit.Px(28)), "<b>화면을 클릭하면 계속합니다</b>", UiKit.Sized(UiKit.LabelCenter, 20));
+            UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(34), w, UiKit.Px(22)), "<color=#aaaaaa>마우스가 화면 안에 잠깁니다 · Esc로 풀기</color>", UiKit.Sized(UiKit.LabelCenter, 14));
         }
 
         ////////////////////////////////////////////////////////////////
@@ -110,7 +125,13 @@ namespace Blockov.Game
             bool show = mouse != null && cam != null && !TouchControls.Active && !_gc.ShowMinimap && !_gc.LocalDead && !_gc.Disconnected
                         && WarSession.WarStateValue != 1 && !GameHUD.IsPointerOverUi(mouse.Value) && !PartyManager.IsPointerOverUi(mouse.Value);
             if (Event.current.type == EventType.Repaint) Cursor.visible = !show;
-            if (!show) { s_hoverStart = -1f; return; }
+            if (!show)
+            {
+                s_hoverStart = -1f;
+                // 잠금 중(쿼터뷰)에는 OS 커서가 안 보이므로 HUD 버튼 위 등에서는 화살표 가상 커서를 그린다
+                if (mouse != null && CameraRig.PointerLocked && !CameraRig.Shoulder) DrawArrowCursor(new Vector2(mouse.Value.x, Screen.height - mouse.Value.y));
+                return;
+            }
             // 마우스가 보이는 적 위에 있나 (몸 중심과 화면 거리 40px)
             bool hover = false;
             float hr = UiKit.Px(40);
@@ -180,14 +201,30 @@ namespace Blockov.Game
             }
         }
 
-        // 마우스 위치 (IMGUI 좌표가 아닌 화면 좌표, 아래가 0). 없으면 null
+        // 마우스 위치 (IMGUI 좌표가 아닌 화면 좌표, 아래가 0). 없으면 null. 2026-12-10: 가상 커서 (잠금 중이면 게임이 움직이는 커서)
         static Vector2? MouseScreen()
         {
 #if ENABLE_INPUT_SYSTEM
             var m = UnityEngine.InputSystem.Mouse.current;
-            if (m != null) return m.position.ReadValue();
+            if (m != null) return VirtualCursor.Position;
 #endif
             return null;
+        }
+
+        /// <summary>화살표 모양 가상 커서 (IMGUI 좌표, 끝 = p)</summary>
+        static void DrawArrowCursor(Vector2 p)
+        {
+            float s = Mathf.Max(1f, UiKit.Px(1.4f));
+            for (int i = 0; i < 14; i++)
+            {
+                float w = Mathf.Max(1f, i * 0.62f) * s;
+                UiKit.Rect(new Rect(p.x - s, p.y + i * s - s, w + s * 2, s * 1.2f + s), new Color(0, 0, 0, 0.85f));
+            }
+            for (int i = 0; i < 13; i++)
+            {
+                float w = Mathf.Max(1f, i * 0.62f) * s;
+                UiKit.Rect(new Rect(p.x, p.y + i * s, w, s * 1.2f), Color.white);
+            }
         }
 
         // 마우스가 가리키는 파괴 가능 엄폐물 (지면 y=0 또는 상자 윗면 y=2.0 평면과의 교점에서 0.5m 이내 칸)
@@ -490,7 +527,7 @@ namespace Blockov.Game
 #if ENABLE_INPUT_SYSTEM
             var mouse = UnityEngine.InputSystem.Mouse.current;
             if (mouse == null) return;
-            var mp = mouse.position.ReadValue();
+            var mp = CameraRig.Shoulder ? new Vector2(Screen.width * 0.5f, Screen.height * 0.5f) : VirtualCursor.Position;
             float x = mp.x, y = Screen.height - mp.y;
             float s = UiKit.Px(10), th = UiKit.Px(3);
             var c = new Color(1f, 1f, 1f, 1f - age / 0.15f);
@@ -1079,7 +1116,7 @@ namespace Blockov.Game
 #if ENABLE_INPUT_SYSTEM
             var mouse = UnityEngine.InputSystem.Mouse.current;
             if (mouse == null || _mapRect.width <= 0) return;
-            var mp = mouse.position.ReadValue();
+            var mp = VirtualCursor.Position;
             var gui = new Vector2(mp.x, Screen.height - mp.y);
             bool inside = _mapRect.Contains(gui);
 
@@ -1116,7 +1153,7 @@ namespace Blockov.Game
             float maxH = Screen.height * (deadView ? 0.8f : 0.8f) - UiKit.Px(deadView ? 230 : 40);
             float mw = Mathf.Min(Screen.width * 0.9f, maxH * aspect);
             float mh = mw / aspect;
-            float top = deadView ? UiKit.Px(70) : (Screen.height - mh) / 2 + UiKit.Px(16);
+            float top = deadView ? UiKit.Px(118) : Mathf.Max(UiKit.Px(118), (Screen.height - mh) / 2 + UiKit.Px(16));     // 2026-12-10: 닫기 버튼이 화면 맨 위 60px 안에 들지 않게 (전체화면 브라우저 툴바)
             var r = new Rect((Screen.width - mw) / 2, top, mw, mh);
             _mapRect = r;
             var frame = new Rect(r.x - band - 6, r.y - band - UiKit.Px(36), r.width + band * 2 + 12, r.height + band * 2 + UiKit.Px(42));

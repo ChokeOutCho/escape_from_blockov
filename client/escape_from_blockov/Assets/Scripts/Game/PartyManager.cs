@@ -173,7 +173,7 @@ namespace Blockov.Game
             // [나가기] (한 번 더 눌러 확인)
             var lb = new Rect(x + w - UiKit.Px(84), y - UiKit.Px(26), UiKit.Px(84), UiKit.Px(22));
             AddUiRect(lb);
-            if (GUI.Button(lb, _confirmLeave ? "정말 나가기" : "나가기", UiKit.Sized(UiKit.Button, 12)))
+            if (GUI.Button(lb, _confirmLeave ? "정말 나가기" : "나가기", UiKit.Sized(UiKit.Button, 12)) || VirtualCursor.Clicked(lb))     // 잠금 중에는 가상 커서로
             {
                 if (_confirmLeave) Leave(); else { _confirmLeave = true; _toastTime = -10f; }
             }

@@ -165,6 +165,8 @@ namespace Blockov.Game
             if (_leaving) return;
             _leaving = true;
             _hits.Flush();
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
             SceneManager.LoadScene(0);
         }
 

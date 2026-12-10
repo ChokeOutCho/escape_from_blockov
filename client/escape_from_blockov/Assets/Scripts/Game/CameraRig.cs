@@ -11,6 +11,9 @@ namespace Blockov.Game
     ///  숄더뷰: FPS처럼 마우스 잠금·조준점 화면 가운데 고정·마우스 움직임으로 시점. E로 들어갈 때 쿼터뷰에서 마우스가 가리키던 방향을 바라본다.
     ///  저격총을 들고 있으면 숄더뷰 대신 1인칭 조준경(케로로팡팡의 R). 이동은 지금 시점의 방향 기준.
     ///  숄더뷰는 캐릭터 기준 40m부터 안개, 55m에서 가림(서버 시야 3x3 섹터 = 최소 40m).
+    ///  (2026-12-10) 마우스 잠금: 쿼터뷰도 게임 화면을 클릭하면 잠그고 가상 커서(VirtualCursor)로 조준한다 → 전체화면 위쪽·창 밖으로 커서가 나가지 않는다.
+    ///  전체 맵·사망/결과 화면·상자 창·글자 입력·생존전 비행기에서는 풀고, 닫히면 다음 클릭에서 다시 잠근다. Esc로 풀리면 "클릭하여 계속".
+    ///  숄더뷰 → 쿼터뷰로 돌아오면 가상 커서를 숄더뷰 조준 방향 지점에 놓아 에임 방향이 그대로 이어진다. Q/Z = 쿼터뷰 회전(보조 키).
     /// </summary>
     [RequireComponent(typeof(Camera))]
     public sealed class CameraRig : MonoBehaviour
@@ -44,8 +47,12 @@ namespace Blockov.Game
         public static float MoveYaw => Shoulder ? Yaw : QuarterYaw;
         /// <summary>쿼터뷰에서 마우스 오른쪽 버튼으로 시점을 돌리는 중</summary>
         public static bool Rotating { get; private set; }
-        /// <summary>마우스가 잠겨 있다 (숄더뷰 FPS 시점)</summary>
+        /// <summary>마우스가 잠겨 있다 (숄더뷰·쿼터뷰 공통)</summary>
         public static bool PointerLocked => Cursor.lockState == CursorLockMode.Locked;
+        /// <summary>지금 마우스를 잠그고 싶은 상태 (게임 중, 지도·사망·결과·상자 창·글자 입력·비행기가 아님). 잠겨 있지 않으면 "클릭하여 계속"</summary>
+        public static bool WantLock { get; private set; }
+        [Tooltip("쿼터뷰 Q/Z 회전 (도/초)")]
+        public float KeyRotateSpeed = 90f;
         // 호환용 (쓰지 않음)
         public static bool Ads, AdsSniper;
         public float ShoulderDistance = 3.5f, ShoulderHeight = 1.8f, ShoulderSide = 0.7f;
@@ -111,6 +118,7 @@ namespace Blockov.Game
                 if (_wantShoulder) FaceAim();
             }
 #endif
+            UpdatePointerLock();
             bool shoulder = _wantShoulder && CanShoulder() && Target != null;
             if (shoulder && !Shoulder) EnterShoulder();
             else if (!shoulder && Shoulder) ExitShoulder();
@@ -126,6 +134,14 @@ namespace Blockov.Game
                 float dir = (kb.rightBracketKey.isPressed ? 1f : 0f) - (kb.leftBracketKey.isPressed ? 1f : 0f);
                 if (dir != 0f)
                     Zoom = Mathf.Clamp(Zoom * Mathf.Exp(dir * ZoomSpeed * Time.unscaledDeltaTime), MinZoom, CameraViewHalfExtent);
+                // Alt+- / Alt+= : 가상 커서 감도 (PlayerPrefs 저장)
+                float sd = (kb.equalsKey.wasPressedThisFrame ? 0.1f : 0f) - (kb.minusKey.wasPressedThisFrame ? 0.1f : 0f);
+                if (sd != 0f)
+                {
+                    VirtualCursor.Sensitivity = Mathf.Round((VirtualCursor.Sensitivity + sd) * 10f) / 10f;
+                    var gcs = GameController.Instance;
+                    if (gcs != null) gcs.Feed.Add(new GameController.KillFeed { Text = $"<color=#aaaaaa>커서 감도 {VirtualCursor.Sensitivity:0.0}</color>", Time = Time.time });
+                }
             }
 #endif
             if (Target != null)
@@ -186,8 +202,51 @@ namespace Blockov.Game
                 RenderSettings.fog = _fogWas; RenderSettings.fogMode = _fogModeWas;
                 RenderSettings.fogStartDistance = _fogStartWas; RenderSettings.fogEndDistance = _fogEndWas; RenderSettings.fogColor = _fogColorWas;
             }
-            if (Cursor.lockState != CursorLockMode.None) Cursor.lockState = CursorLockMode.None;
-            if (Target != null) SnapTo(Target.position);
+            // 잠금은 그대로 둔다 (쿼터뷰도 잠금 + 가상 커서). 풀어야 하는 상태면 UpdatePointerLock이 푼다
+            if (Target != null)
+            {
+                SnapTo(Target.position);
+                // 에임 방향 유지: 숄더뷰에서 보던 방향의 땅 지점에 가상 커서를 놓는다 (캐릭터 조준 = 캐릭터 → 커서 지면)
+                float yr = Yaw * Mathf.Deg2Rad;
+                float d = Mathf.Clamp(Zoom * 0.45f, 4f, 12f);
+                var p = Target.position;
+                var sp = _cam.WorldToScreenPoint(new Vector3(p.x + Mathf.Sin(yr) * d, 0f, p.z + Mathf.Cos(yr) * d));
+                VirtualCursor.SetPosition(new Vector2(sp.x, sp.y));
+            }
+        }
+
+        /// <summary>마우스 잠금을 풀어야 하는 상태가 아닌가 (게임 화면에서 조준 중)</summary>
+        static bool ComputeWantLock()
+        {
+            var gc = GameController.Instance;
+            if (TouchControls.Active || !GameSession.InGame || gc == null || gc.Disconnected) return false;
+            if (gc.LocalDead || gc.ShowMinimap || GameHUD.LootVisible || WebTextInputFocused() || WebTextInput.IsOpen) return false;
+            if (gc.Br != null && (BrSession.InPlane || (BrSession.HasResult && BrSession.ResultPanelOpen))) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// 잠금 정책: 풀어야 하는 상태면 풀고, 잠그고 싶은데 풀려 있으면(처음·Esc·창을 닫은 뒤) UI 밖 클릭에서 다시 잠근다.
+        /// WebGL은 클릭·키 입력 안에서만 잠기고, 풀린 직후 약 1초는 브라우저가 거부한다 → 실패해도 다음 클릭에서 다시 시도
+        /// </summary>
+        void UpdatePointerLock()
+        {
+            WantLock = ComputeWantLock();
+            if (!WantLock)
+            {
+                if (Cursor.lockState != CursorLockMode.None) Cursor.lockState = CursorLockMode.None;
+                return;
+            }
+            if (PointerLocked) return;
+#if ENABLE_INPUT_SYSTEM
+            var mouse = UnityEngine.InputSystem.Mouse.current;
+            if (mouse == null) return;
+            if (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame)
+            {
+                var mp = VirtualCursor.Position;
+                if (!GameHUD.IsPointerOverUi(mp) && !PartyManager.IsPointerOverUi(mp)) Cursor.lockState = CursorLockMode.Locked;
+            }
+#endif
         }
 
         /// <summary>숄더뷰·조준경: 조준점은 화면 가운데 고정, 마우스 움직임으로 시점 (FPS). 잠금이 풀리면(Esc) 화면 클릭으로 다시 잠근다</summary>
@@ -196,16 +255,7 @@ namespace Blockov.Game
             Rotating = false;
 #if ENABLE_INPUT_SYSTEM
             var mouse = UnityEngine.InputSystem.Mouse.current;
-            if (mouse == null) return;
-            if (!PointerLocked)
-            {
-                if (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame)
-                {
-                    var mp = mouse.position.ReadValue();
-                    if (!GameHUD.IsPointerOverUi(mp) && !PartyManager.IsPointerOverUi(mp)) Cursor.lockState = CursorLockMode.Locked;
-                }
-                return;
-            }
+            if (mouse == null || !PointerLocked) return;      // 다시 잠그기는 UpdatePointerLock
             var d = mouse.delta.ReadValue();
             float sens = MouseSensitivity * (_fov / ShoulderFov);      // 조준경은 시야각에 비례해 느리게
             Yaw = Mathf.Repeat(Yaw + d.x * sens, 360f);
@@ -220,9 +270,16 @@ namespace Blockov.Game
             var mouse = UnityEngine.InputSystem.Mouse.current;
             var gc = GameController.Instance;
             if (mouse == null || TouchControls.Active || !GameSession.InGame || Target == null || (gc != null && gc.ShowMinimap)) { Rotating = false; return; }
+            // 보조 회전 키 Q(왼쪽) / Z(오른쪽): 마우스 제스처(웨일 등)와 겹칠 때
+            var kbr = UnityEngine.InputSystem.Keyboard.current;
+            if (kbr != null && !WebTextInputFocused() && !WebTextInput.IsOpen)
+            {
+                float kdir = (kbr.zKey.isPressed ? 1f : 0f) - (kbr.qKey.isPressed ? 1f : 0f);
+                if (kdir != 0f) QuarterYaw = Mathf.Repeat(QuarterYaw + kdir * KeyRotateSpeed * Time.unscaledDeltaTime, 360f);
+            }
             if (mouse.rightButton.wasPressedThisFrame)
             {
-                var mp = mouse.position.ReadValue();
+                var mp = VirtualCursor.Position;
                 Rotating = !GameHUD.IsPointerOverUi(mp) && !PartyManager.IsPointerOverUi(mp);
             }
             if (!mouse.rightButton.isPressed) Rotating = false;

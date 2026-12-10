@@ -92,6 +92,7 @@ namespace Blockov.Game
         public bool IsDowned { get; set; }
         /// <summary>v14 생존전 낙하 중 (game-spec 26.2): 수평 이동만 (낙하 속도, 벽 판정 없음). 사격·점프·구르기·무기 없음</summary>
         public bool Falling { get; set; }
+        bool _fireBlockUntilRelease;
         /// <summary>붕대 사용 진행률 (사용 중이 아니면 -1)</summary>
         public float BandageProgress => _usingBandage ? Mathf.Clamp01((Time.time - _bandageStart) / GameSession.BandageSeconds) : -1f;
         /// <summary>마지막 발사 시각 (Time.time) — 사격하면 깃발 점령 참여가 풀린다 (18.3)</summary>
@@ -214,7 +215,7 @@ namespace Blockov.Game
             }
             if (mouse != null)
             {
-                mouseScreen = mouse.position.ReadValue();
+                mouseScreen = VirtualCursor.Position;     // 2026-12-10: 쿼터뷰도 잠금 + 가상 커서
                 var gcx = GameController.Instance;
                 fireHeld = InputEnabled && mouse.leftButton.isPressed && !GameHUD.IsPointerOverUi(mouseScreen) && !PartyManager.IsPointerOverUi(mouseScreen)
                            && !(gcx != null && gcx.ShowMinimap);     // 전체 맵이 열려 있으면 사격 안 함 (휠 줌·드래그)
@@ -236,8 +237,13 @@ namespace Blockov.Game
             if (IsDowned || Falling) { sprint = false; rollPressed = false; slotPressed = 0; fireHeld = false; reloadPressed = false; jumpPressed = false; adsHeld = false; }
             // 저격총 조준경 (케로로팡팡): 저격총을 들고 E(숄더뷰 상태) → 1인칭 조준경, 매우 느리게 이동. 조준경 없이 쏘면 크게 빗나간다 (CameraRig.Scope)
             bool scopeHeld = CameraRig.Scope;
-            // 숄더뷰에서 마우스 잠금이 풀린 동안의 클릭은 다시 잠그는 데만 쓴다 (사격 안 함)
-            if (shoulder && !CameraRig.PointerLocked) fireHeld = false;
+            // 마우스 잠금이 풀린 동안의 클릭은 다시 잠그는 데만 쓴다 (사격 안 함). 다시 잠긴 뒤에도 버튼을 한 번 뗄 때까지 쏘지 않는다
+            if (!touch && CameraRig.WantLock && !CameraRig.PointerLocked) { fireHeld = false; _fireBlockUntilRelease = true; }
+            if (_fireBlockUntilRelease)
+            {
+                if (!fireHeld) _fireBlockUntilRelease = false;
+                fireHeld = false;
+            }
             // v13: 이동 입력은 지금 시점의 방향 기준 (W = 카메라 앞). 쿼터뷰를 오른쪽 버튼으로 돌리면 그 방향 (24.1)
             if (input.sqrMagnitude > 0f && Mathf.Abs(Mathf.DeltaAngle(CameraRig.MoveYaw, 0f)) > 0.01f)
             {
