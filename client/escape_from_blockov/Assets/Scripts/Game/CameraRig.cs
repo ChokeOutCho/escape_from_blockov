@@ -25,7 +25,7 @@ namespace Blockov.Game
         public float CameraViewHalfExtent = 200f;
         public float MinZoom = 15f;
         public float Zoom = 10f;      // 2026-12-12: 사용자 설정 (MinZoom 15 아래라 실제 거리는 15 기준)
-        public float Pitch = 30f;      // 2026-12-12: 사용자 설정 (20° → 30°)
+        public float Pitch = 25f;      // 2026-12-12: 사용자 설정 (30° → 25°)
         public float QuarterFov = 40f;
         /// <summary>쿼터뷰 카메라 거리: 대상 자리에서 화면 세로 절반 = Zoom</summary>
         public float Distance => Mathf.Clamp(Zoom, MinZoom, CameraViewHalfExtent) / Mathf.Tan(QuarterFov * 0.5f * Mathf.Deg2Rad);
