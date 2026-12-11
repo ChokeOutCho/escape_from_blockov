@@ -306,22 +306,17 @@ namespace Blockov.Game
                     line2 = $"대기실까지 {BrSession.SecondsUntil(BrSession.PhaseEndMs)}초";
                     break;
                 default:
-                    line1 = $"생존 <b>{BrSession.Alive}</b> / {BrSession.Total}";
-                    if (BrSession.ZoneActive)
-                    {
-                        int stage = BrSession.Stage + 1;
-                        if (now < BrSession.ShrinkStartMs) line2 = $"자기장 {stage}단계 · 줄어들기까지 <b>{BrSession.SecondsUntil(BrSession.ShrinkStartMs)}초</b>";
-                        else if (now < BrSession.ShrinkEndMs) line2 = $"<color=#9ec5ff>자기장 {stage}단계 줄어드는 중 · {BrSession.SecondsUntil(BrSession.ShrinkEndMs)}초</color>";
-                        else line2 = $"자기장 {stage}단계";
-                    }
-                    else if (BrSession.PlaneKnown) line2 = "<color=#aaaaaa>자기장은 낙하가 끝나면 공지됩니다</color>";
+                    // 2026-12-12 카툰 HUD: 생존 인원은 좌상단 알약, 자기장 타이머는 미니맵 아래 알약 (GameHUD)
+                    line1 = null;
+                    if (!BrSession.ZoneActive && BrSession.PlaneKnown) line2 = "<color=#cccccc>자기장은 낙하가 끝나면 공지됩니다</color>";
                     break;
             }
-            float bw = UiKit.Px(560), bh = UiKit.Px(line2 != null ? 58 : 34);
-            var banner = new Rect((w - bw) / 2, UiKit.Px(10), bw, bh);
-            UiKit.Panel(banner, 0.5f);
-            UiKit.ShadowLabel(new Rect(banner.x, banner.y + UiKit.Px(3), bw, UiKit.Px(28)), line1, big);
-            if (line2 != null) UiKit.ShadowLabel(new Rect(banner.x, banner.y + UiKit.Px(30), bw, UiKit.Px(24)), line2, mid);
+            float bw = UiKit.Px(560);
+            float bh = line1 != null ? UiKit.Px(line2 != null ? 58 : 34) : (line2 != null ? UiKit.Px(30) : 0f);
+            var banner = new Rect((w - bw) / 2, GameHUD.CompassBottom + UiKit.Px(8), bw, bh);
+            if (bh > 0) UiKit.Round(banner, new Color(0, 0, 0, 0.5f), UiKit.Px(15));
+            if (line1 != null) UiKit.ShadowLabel(new Rect(banner.x, banner.y + UiKit.Px(3), bw, UiKit.Px(28)), line1, big);
+            if (line2 != null) UiKit.ShadowLabel(new Rect(banner.x, banner.y + UiKit.Px(line1 != null ? 30 : 3), bw, UiKit.Px(24)), line2, mid);
 
             // 비행기 안: 뛰어내리기 안내
             if (BrSession.InPlane)

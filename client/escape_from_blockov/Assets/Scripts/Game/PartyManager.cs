@@ -161,43 +161,75 @@ namespace Blockov.Game
 
         void AddUiRect(Rect r) { if (Event.current.type == EventType.Layout || Event.current.type == EventType.Repaint) if (!s_uiRects.Contains(r)) s_uiRects.Add(r); }
 
+        static readonly Color[] s_portrait =
+        {
+            new Color(0.55f, 0.85f, 0.95f), new Color(0.98f, 0.72f, 0.55f), new Color(0.78f, 0.7f, 0.95f),
+            new Color(0.98f, 0.86f, 0.45f), new Color(0.6f, 0.9f, 0.65f), new Color(0.98f, 0.62f, 0.7f),
+        };
+
+        /// <summary>2026-12-12 카툰 HUD: 좌하단 파티 카드 (나 먼저). 동그란 얼굴 자리(이름 첫 글자) + 이름 + 상태 + 민트 HP 바</summary>
         void DrawMemberList()
         {
             if (!InParty) return;
             var net = NetworkManager.Instance;
             double now = net != null ? net.EstServerNow : 0;
-            float w = UiKit.Px(230), row = UiKit.Px(40);
-            float x = UiKit.Px(12), y = Screen.height * 0.36f;
+            float w = UiKit.Px(280), row = UiKit.Px(60), gap = UiKit.Px(8);
+            float x = UiKit.Px(14);
+            int n = Members.Count;
+            float y = Screen.height - UiKit.Px(28) - n * row - (n - 1) * gap;
+
+            // 머리줄: 파티 코드 + [나가기] (한 번 더 눌러 확인)
             var head = UiKit.Sized(UiKit.Label, 14);
-            UiKit.ShadowLabel(new Rect(x, y - UiKit.Px(22), w, UiKit.Px(20)), $"<b>파티</b> <color=#bbbbbb>{Code}</color>", head, GameSession.ColorParty);
-            // [나가기] (한 번 더 눌러 확인)
-            var lb = new Rect(x + w - UiKit.Px(84), y - UiKit.Px(26), UiKit.Px(84), UiKit.Px(22));
+            UiKit.OutlineLabel(new Rect(x + UiKit.Px(4), y - UiKit.Px(28), w, UiKit.Px(22)), $"파티 {Code}", head, GameSession.ColorParty);
+            var lb = new Rect(x + w - UiKit.Px(88), y - UiKit.Px(32), UiKit.Px(88), UiKit.Px(24));
             AddUiRect(lb);
-            if (GUI.Button(lb, _confirmLeave ? "정말 나가기" : "나가기", UiKit.Sized(UiKit.Button, 12)) || VirtualCursor.Clicked(lb))     // 잠금 중에는 가상 커서로
+            UiKit.Card(lb, lb.height * 0.5f, _confirmLeave ? new Color(1f, 0.8f, 0.75f) : UiKit.Cream, null, 2f);
+            GUI.Label(lb, _confirmLeave ? "정말 나가기" : "나가기", UiKit.InkStyle(12));
+            if (GUI.Button(lb, GUIContent.none, GUIStyle.none) || VirtualCursor.Clicked(lb))     // 잠금 중에는 가상 커서로
             {
                 if (_confirmLeave) Leave(); else { _confirmLeave = true; _toastTime = -10f; }
             }
-            var name = UiKit.Sized(UiKit.Label, 15);
-            var sub = UiKit.Sized(UiKit.LabelRight, 12);
-            foreach (var m in Members)
+
+            var order = new List<Member>(Members);
+            order.Sort((a, b) => (b.Id == GameSession.MyPlayerId).CompareTo(a.Id == GameSession.MyPlayerId));
+            foreach (var m in order)
             {
-                var r = new Rect(x, y, w, row - UiKit.Px(4));
-                UiKit.Panel(r, 0.45f);
+                var r = new Rect(x, y, w, row);
                 bool me = m.Id == GameSession.MyPlayerId;
-                string crown = m.Id == LeaderId ? "★ " : "";
-                GUI.Label(new Rect(r.x + UiKit.Px(8), r.y + UiKit.Px(2), w, UiKit.Px(20)), $"{crown}{(me ? "<color=#ffffff>" : "<color=#b9f28c>")}{m.Name}</color>", name);
-                string where = me ? "" : (m.HasPos ? $"{GameSession.RegionLabelAt(m.Pos)}" : "");
-                if (m.State == StateDowned) where = "<color=#ffb74d>빈사 · 살려 주세요</color>";
-                else if (m.State == StateDead && m.RespawnAtMs > 0)
+                bool dead = m.State == StateDead;
+                UiKit.Card(r, row * 0.5f, dead ? UiKit.CreamDim : UiKit.Cream);
+
+                // 얼굴 자리: 색 원 + 이름 첫 글자
+                float pr = row * 0.5f - UiKit.Px(6);
+                var pc = new Vector2(r.x + UiKit.Px(6) + pr, r.center.y);
+                UiKit.Circle(pc, pr, UiKit.Ink);
+                var face = s_portrait[(int)(m.Id % (uint)s_portrait.Length)];
+                if (dead) face = Color.Lerp(face, Color.gray, 0.7f);
+                UiKit.Circle(pc, pr - Mathf.Max(2f, UiKit.Px(2.5f)), face);
+                string initial = string.IsNullOrEmpty(m.Name) ? "?" : m.Name.Substring(0, 1);
+                GUI.Label(new Rect(pc.x - pr, pc.y - pr, pr * 2, pr * 2), initial, UiKit.InkStyle(20));
+                if (m.Id == LeaderId)
+                {
+                    var cc = new Vector2(pc.x + pr * 0.75f, pc.y - pr * 0.75f);
+                    UiKit.Circle(cc, UiKit.Px(8), UiKit.Ink);
+                    UiKit.Circle(cc, UiKit.Px(6.5f), UiKit.Gold);
+                }
+
+                float tx = pc.x + pr + UiKit.Px(10);
+                GUI.Label(new Rect(tx, r.y + UiKit.Px(6), w, UiKit.Px(24)), me ? "나" : m.Name, UiKit.InkStyle(18, TextAnchor.MiddleLeft));
+                string where = me ? "" : (m.HasPos ? GameSession.RegionLabelAt(m.Pos) : "");
+                if (m.State == StateDowned) where = "<color=#d9822b>빈사 · 살려 주세요</color>";
+                else if (dead && m.RespawnAtMs > 0)
                 {
                     int sec = Mathf.Max(0, Mathf.CeilToInt((float)((m.RespawnAtMs - now) / 1000.0)));
-                    where = $"<color=#ff8a80>사망 · 부활 {sec}초</color>";
+                    where = $"<color=#d9534f>사망 · 부활 {sec}초</color>";
                 }
-                GUI.Label(new Rect(r.x, r.y + UiKit.Px(2), w - UiKit.Px(8), UiKit.Px(18)), where, sub);
-                var barColor = m.State == StateDowned ? new Color(1f, 0.6f, 0.2f) : new Color(0.45f, 0.9f, 0.35f);
-                UiKit.Bar(new Rect(r.x + UiKit.Px(8), r.yMax - UiKit.Px(11), w - UiKit.Px(16), UiKit.Px(6)), m.InWorld ? m.Hp / 100f : 0f,
-                    barColor, new Color(0, 0, 0, 0.6f));
-                y += row;
+                else if (dead) where = "<color=#d9534f>사망</color>";
+                if (where.Length > 0)
+                    GUI.Label(new Rect(r.x, r.y + UiKit.Px(8), w - UiKit.Px(18), UiKit.Px(20)), where, UiKit.InkStyle(12, TextAnchor.MiddleRight, false));
+                var barColor = m.State == StateDowned ? new Color(1f, 0.6f, 0.2f) : UiKit.Mint;
+                UiKit.PillBar(new Rect(tx, r.yMax - UiKit.Px(22), r.xMax - tx - UiKit.Px(18), UiKit.Px(12)), m.InWorld ? m.Hp / 100f : 0f, barColor, UiKit.Track);
+                y += row + gap;
             }
         }
 
