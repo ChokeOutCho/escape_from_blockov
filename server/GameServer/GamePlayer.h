@@ -222,6 +222,8 @@ public:
 	float moveBudget = 0;
 	uint32_t lastShotSeq = 0;
 	float fireTokens = 3;
+	// 2026-12-12 무기별 쿨타임 (탄창 대신): 슬롯(0 특수 / 1 기본)마다 다음 사격 가능 시각. 쿨타임 400ms 이상 무기만 본다
+	uint32_t slotReadyAt[2] = { 0, 0 };
 
 	// v6 인벤토리 (game-spec 6.1)
 	uint8_t equipped = SLOT_PISTOL;     // 1 특수 무기, 2 권총

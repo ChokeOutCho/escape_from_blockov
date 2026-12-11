@@ -114,6 +114,7 @@ private:
 	void FinishReloadIfDone(GamePlayer* p, uint32_t now);
 	void StopSpin(GamePlayer* p);
 	void CancelReload(GamePlayer* p) { p->reloading = false; p->reloadUntil = 0; }
+	bool SlotCooldownOk(GamePlayer* p, int si, const WeaponDef* w, uint32_t now);
 	float MilitiaMult(const GamePlayer* p, uint32_t at) const;
 	float AllowedSpeedMult(GamePlayer* p, uint32_t now);         // 지연 여유를 둔 현재 최대 이동속도 배율
 	void SetMilitia(GamePlayer* p, uint32_t start);              // 0 = 끝

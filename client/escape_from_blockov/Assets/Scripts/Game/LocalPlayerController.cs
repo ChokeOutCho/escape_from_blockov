@@ -1,4 +1,4 @@
-using Blockov.Net;
+﻿using Blockov.Net;
 using UnityEngine;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
@@ -38,8 +38,23 @@ namespace Blockov.Game
         float _lastSendTime = -10f;
         Vector2 _lastSentVel;
         float _lastSentAim;
-        float _nextFireTime;
+        float _nextFireTime;        // 무기 전환 직후 잠깐 (0.15초) 못 쏜다
         bool _forceSend;
+        // 2026-12-12 무기별 쿨타임 (탄창·재장전 대신, weapons.txt intervalMs): 슬롯(0 특수 / 1 기본)마다 따로 돈다 → 1↔2 교체로 건너뛸 수 없음 (서버 SlotCooldownOk)
+        readonly float[] _cdStart = new float[2], _cdEnd = new float[2];
+        /// <summary>슬롯(0 특수 / 1 기본) 쿨타임 남은 비율 1 → 0</summary>
+        public float CooldownLeft01(int si) => si < 0 || si > 1 || _cdEnd[si] <= Time.time ? 0f : Mathf.Clamp01((_cdEnd[si] - Time.time) / Mathf.Max(0.01f, _cdEnd[si] - _cdStart[si]));
+        /// <summary>슬롯 쿨타임 남은 시간 (초)</summary>
+        public float CooldownLeft(int si) => si < 0 || si > 1 ? 0f : Mathf.Max(0f, _cdEnd[si] - Time.time);
+        bool SlotReady => Time.time >= _cdEnd[GameSession.AmmoSlot];
+        void StartCooldown(WeaponDef w)
+        {
+            int si = GameSession.AmmoSlot;
+            _cdStart[si] = Time.time;
+            _cdEnd[si] = Time.time + w.FireIntervalMs / 1000f;
+        }
+        /// <summary>기관총(예열 무기)은 쏘는 동안(왼쪽 버튼을 누르는 동안) 이동·구르기 불가 (2026-12-12)</summary>
+        public bool StationaryFiring { get; private set; }
 
         // 구르기
         float _rollStart = -10f;
@@ -209,7 +224,8 @@ namespace Blockov.Game
                 sprint = false;     // v10: 달리기 없음 (20.1)
                 rollPressed = kb.leftShiftKey.wasPressedThisFrame || kb.rightShiftKey.wasPressedThisFrame;   // v13: Shift 구르기
                 jumpPressed = kb.spaceKey.wasPressedThisFrame;                                                // v13: Space 점프
-                reloadPressed = kb.rKey.wasPressedThisFrame;
+                // 2026-12-12: 재장전 없음 (R 제거). Q = 1·2번 무기 빠른 교체 (쿼터뷰 회전 보조 키는 Z/C로 옮김)
+                if (kb.qKey.wasPressedThisFrame) slotPressed = 6;
                 if (kb.digit1Key.wasPressedThisFrame || kb.numpad1Key.wasPressedThisFrame) slotPressed = 1;
                 else if (kb.digit2Key.wasPressedThisFrame || kb.numpad2Key.wasPressedThisFrame) slotPressed = 2;
                 // 2026-12-10: 3 수류탄 · 4 붕대 (내부 코드는 그대로 5 = 수류탄, 3 = 붕대)
@@ -247,6 +263,10 @@ namespace Blockov.Game
                 if (!fireHeld) _fireBlockUntilRelease = false;
                 fireHeld = false;
             }
+            // 2026-12-12: 기관총은 쏘는 동안 제자리 (이동·구르기 불가, 점프는 가능)
+            var stw = GameSession.MyWeapon;
+            StationaryFiring = fireHeld && !_grenadeMode && stw != null && stw.SpinUpMs > 0;
+            if (StationaryFiring) { input = Vector2.zero; rollPressed = false; }
             // v13: 이동 입력은 지금 시점의 방향 기준 (W = 카메라 앞). 쿼터뷰를 오른쪽 버튼으로 돌리면 그 방향 (24.1)
             if (input.sqrMagnitude > 0f && Mathf.Abs(Mathf.DeltaAngle(CameraRig.MoveYaw, 0f)) > 0.01f)
             {
@@ -269,11 +289,11 @@ namespace Blockov.Game
             // 시점 전환 연출 중에는 카메라가 움직이므로 조준 방향을 그대로 둔다
             bool transitioning = CameraRig.Transitioning;
             bool hasGround = !touch && !shoulder && !transitioning && Rig != null && Rig.ScreenAimPoint(mouseScreen, out ground);
-            if (shoulder && transitioning) { }
-            else if (shoulder)
+            if (shoulder)
             {
                 // 숄더뷰·조준경 (24.1): 조준점은 화면 가운데 고정. 가운데 레이가 처음 닿는 곳을 향해 수평 방향으로 쏜다
-                Rig.ShoulderAimPoint(new Vector2(Screen.width * 0.5f, Screen.height * 0.5f), out var ap);
+                // 2026-12-12: 전환 연출 중에도 도착할 숄더뷰 시점의 가운데 레이로 (E 직후 바로 쏴도 기울기·방향이 맞다)
+                Rig.ShoulderCenterAimPoint(out var ap);
                 aimPoint = ap; hasAimPoint = true;
                 var d = new Vector2(ap.x - _pos.x, ap.z - _pos.y);
                 if (d.sqrMagnitude < 2.25f)
@@ -314,8 +334,9 @@ namespace Blockov.Game
                 _aimTargetY = !shoulder && onGround ? floorY + ObstacleMap.MuzzleHeight : aimPoint.y;
                 _aimTargetDist = Vector2.Distance(_pos, new Vector2(aimPoint.x, aimPoint.z));
             }
-            else { _aimTargetY = _vs.Y + 1.3f; _aimTargetDist = 0f; }
+            else if (!transitioning) { _aimTargetY = _vs.Y + 1.3f; _aimTargetDist = 0f; }     // 숄더뷰 → 쿼터뷰 전환 중에는 마지막 조준 높이 유지
             if (slotPressed == 1 || slotPressed == 2) { _grenadeMode = false; SwitchWeapon((byte)slotPressed); }
+            else if (slotPressed == 6) QuickSwap();
             else if (slotPressed == 3) { _grenadeMode = false; UseBandage(); }
             else if (slotPressed == 5) ToggleGrenade();
             // 구르기 방향 = 키보드 이동 방향, 입력이 없으면 마지막 이동 방향(한 번도 안 움직였으면 조준 방향) (21.5)
@@ -410,7 +431,7 @@ namespace Blockov.Game
             else if (fw != null && fw.Kind == 1)
             {
                 // v13 유탄발사기 (25.2, 케로로팡팡 바주카): 짧게 = 직사, 길게 = 착탄 거리가 4m ↔ 최대 거리를 오가다 손을 떼면 곡사
-                bool canShoot = !actBlocked && Time.time >= _nextFireTime && !GameSession.Reloading && CurrentAmmo() > 0;
+                bool canShoot = !actBlocked && Time.time >= _nextFireTime && SlotReady && !GameSession.Reloading && CurrentAmmo() > 0;
                 if (firePressed && canShoot) _lobHoldStart = Time.time;
                 if (_lobHoldStart >= 0f)
                 {
@@ -433,7 +454,7 @@ namespace Blockov.Game
             else
             {
                 if (_lobHoldStart >= 0f) { _lobHoldStart = -1f; _preview.Hide(); }
-                if (fireHeld && !IsRolling && !IsKnockedBack && !IsDowned && !Falling && Time.time >= _nextFireTime && spinReady && !GameSession.Reloading && CurrentAmmo() > 0) Fire(aimDir);
+                if (fireHeld && !IsRolling && !IsKnockedBack && !IsDowned && !Falling && Time.time >= _nextFireTime && SlotReady && spinReady && !GameSession.Reloading && CurrentAmmo() > 0) Fire(aimDir);
                 else if (fireHeld && !GameSession.Reloading && CurrentAmmo() == 0 && fw != null && fw.MagazineSize > 0) StartReload();
             }
             if (!_grenadeMode && _lobHoldStart < 0f) _preview.Hide();
@@ -496,6 +517,14 @@ namespace Blockov.Game
             _preview.Show(LobFrom(), LobEnd(tgt, true), radius);
         }
 
+        /// <summary>Q: 1(특수 무기) ↔ 2(권총) 빠른 교체. 수류탄을 들고 있으면 들고 있던 총으로 돌아간다. 특수 무기가 없으면 그대로</summary>
+        void QuickSwap()
+        {
+            if (_grenadeMode) { _grenadeMode = false; _grenadeHoldStart = -1f; _preview.Hide(); return; }
+            byte other = GameSession.Equipped == GameSession.SlotSpecial ? GameSession.SlotPistol : GameSession.SlotSpecial;
+            SwitchWeapon(other);
+        }
+
         void ToggleGrenade()
         {
             if (_grenadeMode) return;      // 이미 들고 있음 (무기처럼: 1·2·4로 바꾼다)
@@ -531,7 +560,7 @@ namespace Blockov.Game
         void LaunchLob(WeaponDef w, Vector2 tgt)
         {
             if (w.MagazineSize > 0 && GameSession.Ammo[GameSession.AmmoSlot] > 0) GameSession.Ammo[GameSession.AmmoSlot]--;
-            _nextFireTime = Time.time + w.FireIntervalMs / 1000f;
+            StartCooldown(w);
             _view.MuzzleFlash();
             SendLob(w, tgt, 0f);
             SoundManager.Play(SoundManager.Shotgun, 0.8f);
@@ -709,7 +738,7 @@ namespace Blockov.Game
             if (GameSession.Equipped == GameSession.SlotSpecial && w.Durability > 0 && GameSession.SpecialDurability == 0) return;
             CancelBandage();
             LastFireTime = Time.time;
-            _nextFireTime = Time.time + w.FireIntervalMs / 1000f;
+            StartCooldown(w);
             GameSession.MilitiaStart = -100f; GameSession.MilitiaStartMs = -1; _view.MilitiaStart = -100f;      // v10: 쏘면 민병대 끝 (서버도 같은 규칙)
             if (w.MagazineSize > 0 && GameSession.Ammo[GameSession.AmmoSlot] > 0) GameSession.Ammo[GameSession.AmmoSlot]--;
             _view.MuzzleFlash();

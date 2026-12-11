@@ -154,6 +154,7 @@ void BattleContent::OnEnter(unsigned long long sessionHandle, void* completionKe
 	p->scoreReachedTick = now;
 	p->moveBudget = m_cfg.moveSpeed;    // 시작 시 1초치
 	p->fireTokens = FIRE_TOKEN_CAP;
+	p->slotReadyAt[0] = p->slotReadyAt[1] = now;
 	p->equipped = SLOT_PISTOL;
 	p->specialWeaponId = 0;
 	p->specialDurability = 0;
@@ -685,7 +686,7 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 		int si = p->equipped == SLOT_SPECIAL ? 0 : 1;
 		FinishReloadIfDone(p, now);
 		bool spinOk = w->spinUpMs == 0 || (p->spinning && TimeDiff(now, p->spinStart) >= (int)w->spinUpMs - 150);
-		if ((w->magazineSize > 0 && (p->reloading || p->ammo[si] == 0)) || !spinOk)
+		if ((w->magazineSize > 0 && (p->reloading || p->ammo[si] == 0)) || !spinOk || !SlotCooldownOk(p, si, w, now))
 		{
 			p->lastShotSeq = shotSeq;
 			p->ignoredHits++;
@@ -2244,6 +2245,7 @@ void BattleContent::HandleLob(GamePlayer* p, PayloadReader& r, uint32_t now)
 		int si = p->equipped == SLOT_SPECIAL ? 0 : 1;
 		FinishReloadIfDone(p, now);
 		if (w->magazineSize > 0 && (p->reloading || p->ammo[si] == 0)) { p->lastShotSeq = shotSeq; SendAmmo(p, p->equipped); return; }
+		if (!SlotCooldownOk(p, si, w, now)) { p->lastShotSeq = shotSeq; p->ignoredHits++; return; }
 		if (w->magazineSize > 0) p->ammo[si]--;
 		p->fireTokens -= 1.0f;
 		p->lastShotSeq = shotSeq;
@@ -2661,6 +2663,19 @@ void BattleContent::SendAmmo(GamePlayer* p, uint8_t slot)
 	W16(pkt, p->ammo[slot == SLOT_SPECIAL ? 0 : 1]);
 	W32(pkt, (p->reloading && p->reloadSlot == slot) ? p->reloadUntil + 150 : 0);    // 클라 기준 끝 시각 (서버는 150ms 여유)
 	SendTo(p, pkt);
+}
+
+/// 2026-12-12 무기별 쿨타임 (탄창 대신, weapons.txt intervalMs): 슬롯마다 따로 돌아서 1<->2 교체로 긴 쿨타임을 건너뛸 수 없다.
+/// 쿨타임 400ms 이상 무기만 본다 (짧은 무기는 사격 토큰이 맡는다). 도착 시각 흔들림으로 예정보다 250ms까지 일찍 온 것은 받는다.
+/// 통과하면 다음 가능 시각을 정한다. 실패는 위반이 아니라 버림 (SC_AMMO 보정처럼)
+bool BattleContent::SlotCooldownOk(GamePlayer* p, int si, const WeaponDef* w, uint32_t now)
+{
+	if (w == nullptr || w->fireIntervalMs < 400 || si < 0 || si > 1) return true;
+	const int32_t tol = 250;
+	if (TimeDiff(now, p->slotReadyAt[si]) < -tol) return false;
+	uint32_t base = TimeDiff(p->slotReadyAt[si], now) > 0 ? p->slotReadyAt[si] : now;     // 일찍 온 만큼은 다음 예정에서 이어 간다
+	p->slotReadyAt[si] = base + w->fireIntervalMs;
+	return true;
 }
 
 void BattleContent::FinishReloadIfDone(GamePlayer* p, uint32_t now)

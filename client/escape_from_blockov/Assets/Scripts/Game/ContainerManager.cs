@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Blockov.Net;
 using UnityEngine;
 #if ENABLE_INPUT_SYSTEM
@@ -115,7 +115,7 @@ namespace Blockov.Game
             float bestD = GameSession.ReviveRange;
             foreach (var rc in _gc.RemoteCharacters)
             {
-                if (rc == null || !rc.IsDowned || rc.IsDying || rc.Team != GameSession.MyTeam) continue;
+                if (rc == null || !rc.IsDowned || rc.IsDying || !rc.IsAlly) continue;
                 if (rc.ReviverId != 0 && rc.ReviverId != GameSession.MyPlayerId) continue;
                 float d = Vector2.Distance(me, rc.PosXZ);
                 if (d <= bestD) { bestD = d; best = rc.PlayerId; }

@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 namespace Blockov.Game
 {
@@ -26,6 +26,8 @@ namespace Blockov.Game
         /// <summary>v8 진영 (0 L, 1 R). 몸 색 = 진영색, 파티원은 연두 (game-spec 18.10)</summary>
         public byte Team { get; private set; }
         public bool IsPartyMember { get; private set; }
+        /// <summary>아군인가 (나 포함). 진영전 = 같은 진영, 생존전 = 나만 (서버 AlliedTeam과 같은 규칙, 스쿼드는 아직 없음)</summary>
+        public bool IsAlly => IsLocal || (!GameSession.IsBR && Team == GameSession.MyTeam);
         /// <summary>v9 빈사 (SC_PLAYER_DOWN ~ 부활·사망). DownedHp는 서버 값 + 초당 DownedDecay 감소 예측</summary>
         public bool IsDowned { get; private set; }
         public float DownedHp { get; private set; }
@@ -89,6 +91,7 @@ namespace Blockov.Game
             Team = team;
             IsPartyMember = partyMember;
             var c = GameSession.TeamColor(team);     // v10 (20.9): 파티원도 진영색 (이름만 초록)
+            if (!IsLocal && GameSession.IsBR) c = GameSession.ColorR;     // 생존전: 나 말고는 모두 적 (빨강)
             _baseColor = IsLocal ? Color.Lerp(c, Color.white, 0.25f) : c * 0.85f;
             _baseColor.a = 1f;
             if (!IsDying) ApplyColor(_baseColor);

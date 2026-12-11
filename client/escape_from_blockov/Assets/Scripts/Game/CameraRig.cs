@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 namespace Blockov.Game
 {
@@ -9,12 +9,12 @@ namespace Blockov.Game
     /// game-spec 3.2: CameraViewHalfExtent = 200 (디버그 설정).
     /// v13 (game-spec 24.1): E로 숄더뷰(원근, 오른쪽 어깨 뒤) ↔ 쿼터뷰(지금 화면) 전환 (케로로팡팡 방식).
     ///  쿼터뷰: 피치 35°, 마우스 오른쪽 버튼 끌기로 회전, 탄은 커서가 가리키는 지면으로.
-    ///  숄더뷰: FPS처럼 마우스 잠금·조준점 화면 가운데 고정·마우스 움직임으로 시점. E로 들어갈 때 쿼터뷰에서 마우스가 가리키던 방향을 바라본다.
+    ///  숄더뷰: FPS처럼 마우스 잠금·조준점 화면 가운데 고정·마우스 움직임으로 시점. E로 들어갈 때 지금 쿼터뷰 화면 방향 그대로(2026-12-12).
     ///  저격총을 들고 있으면 숄더뷰 대신 1인칭 조준경(케로로팡팡의 R). 이동은 지금 시점의 방향 기준.
     ///  숄더뷰는 캐릭터 기준 40m부터 안개, 55m에서 가림(서버 시야 3x3 섹터 = 최소 40m).
     ///  (2026-12-10) 마우스 잠금: 쿼터뷰도 게임 화면을 클릭하면 잠그고 가상 커서(VirtualCursor)로 조준한다 → 전체화면 위쪽·창 밖으로 커서가 나가지 않는다.
     ///  전체 맵·사망/결과 화면·상자 창·글자 입력·생존전 비행기에서는 풀고, 닫히면 다음 클릭에서 다시 잠근다. Esc로 풀리면 "클릭하여 계속".
-    ///  숄더뷰 → 쿼터뷰로 돌아오면 가상 커서를 숄더뷰 조준 방향 지점에 놓아 에임 방향이 그대로 이어진다. Q/Z = 쿼터뷰 회전(보조 키).
+    ///  숄더뷰 → 쿼터뷰로 돌아오면 가상 커서를 숄더뷰 조준 방향 지점에 놓아 에임 방향이 그대로 이어진다. Z/C = 쿼터뷰 회전(보조 키, 2026-12-12 Q → 무기 교체).
     /// </summary>
     [RequireComponent(typeof(Camera))]
     public sealed class CameraRig : MonoBehaviour
@@ -24,8 +24,8 @@ namespace Blockov.Game
         [Tooltip("최대 보이는 반경 (game-spec 3.2, 디버그 200)")]
         public float CameraViewHalfExtent = 200f;
         public float MinZoom = 15f;
-        public float Zoom = 20f;      // v10: 20% 가깝게 (25 → 20)
-        public float Pitch = 20f;      // 2026-12-11: 35° 정사영 → 20° 원근 (케로로팡팡 영상: 화면 윗줄이 거의 수평)
+        public float Zoom = 10f;      // 2026-12-12: 사용자 설정 (MinZoom 15 아래라 실제 거리는 15 기준)
+        public float Pitch = 30f;      // 2026-12-12: 사용자 설정 (20° → 30°)
         public float QuarterFov = 40f;
         /// <summary>쿼터뷰 카메라 거리: 대상 자리에서 화면 세로 절반 = Zoom</summary>
         public float Distance => Mathf.Clamp(Zoom, MinZoom, CameraViewHalfExtent) / Mathf.Tan(QuarterFov * 0.5f * Mathf.Deg2Rad);
@@ -56,7 +56,7 @@ namespace Blockov.Game
         public static bool PointerLocked => Cursor.lockState == CursorLockMode.Locked;
         /// <summary>지금 마우스를 잠그고 싶은 상태 (게임 중, 지도·사망·결과·상자 창·글자 입력·비행기가 아님). 잠겨 있지 않으면 "클릭하여 계속"</summary>
         public static bool WantLock { get; private set; }
-        [Tooltip("쿼터뷰 Q/Z 회전 (도/초)")]
+        [Tooltip("쿼터뷰 Z/C 회전 (도/초)")]
         public float KeyRotateSpeed = 90f;
         // 호환용 (쓰지 않음)
         public static bool Ads, AdsSniper;
@@ -108,7 +108,10 @@ namespace Blockov.Game
         void Place(CamPose p)
         {
             var rot = Quaternion.Euler(p.Pitch, p.Yaw, 0f);
-            transform.SetPositionAndRotation(p.Pivot + rot * new Vector3(p.Side, 0f, -p.Dist), rot);
+            var pos = p.Pivot + rot * new Vector3(p.Side, 0f, -p.Dist);
+            float fl = ObstacleMap.FloorAt(Mathf.FloorToInt(pos.x), Mathf.FloorToInt(pos.z)) + CamFloorClearance;
+            if (pos.y < fl) pos.y = fl;     // 전환 중에도 바닥 아래로 내려가지 않게
+            transform.SetPositionAndRotation(pos, rot);
             _cam.fieldOfView = p.Fov;
         }
 
@@ -151,8 +154,12 @@ namespace Blockov.Game
             RenderSettings.fogColor = _cam.backgroundColor;
         }
 
-        // 2026-12-11 (영상): 캐릭터가 화면 왼쪽 아래에 크게 — 더 가깝고, 더 오른쪽, 더 낮게
-        public float ShoulderDistance = 2.5f, ShoulderHeight = 1.4f, ShoulderSide = 1.1f;
+        // 2026-12-12: 사용자 설정 (5 / 1.8 / 1.2)
+        public float ShoulderDistance = 5f, ShoulderHeight = 1.8f, ShoulderSide = 1.2f;
+        /// <summary>숄더뷰에 들어갈 때 위·아래 각도 (아래가 +)</summary>
+        public const float ShoulderEnterPitch = 3f;
+        /// <summary>카메라가 바닥(윗면)에서 떨어지는 최소 높이: 하늘을 볼 때 바닥에 가리지 않게 암을 줄인다</summary>
+        const float CamFloorClearance = 0.3f;
         public float ShoulderFov = 60f, AdsFov = 35f, SniperFov = 20f;
         [Tooltip("숄더뷰 마우스 시점 (도 / 픽셀)")]
         public float MouseSensitivity = 0.12f;
@@ -219,8 +226,8 @@ namespace Blockov.Game
             if (kbv != null && kbv.eKey.wasPressedThisFrame && !TouchControls.Active && GameSession.InGame && !WebTextInputFocused())
             {
                 SetShoulder(!_wantShoulder);
-                // 쿼터뷰 → 숄더뷰: 마우스가 가리키던 방향(캐릭터 조준 방향)을 바로 바라본다
-                if (_wantShoulder) FaceAim();     // 쿼터뷰 가상 커서가 가리키던 지점을 숄더뷰 화면 가운데로
+                // 2026-12-12: 쿼터뷰 → 숄더뷰는 지금 화면 방향 그대로 (에임 방향으로 화면을 돌리지 않는다). 조준점은 화면 가운데
+                if (_wantShoulder && !Shoulder) { Yaw = QuarterYaw; ViewPitch = ShoulderEnterPitch; }
             }
 #endif
             UpdatePointerLock();
@@ -270,22 +277,6 @@ namespace Blockov.Game
 
         static bool WebTextInputFocused() => GUIUtility.keyboardControl != 0;
 
-        /// <summary>
-        /// 쿼터뷰 → 숄더뷰: 쿼터뷰 화면에서 가상 커서 레이가 처음 닿은 지점(바닥·윗면·벽·적 몸통, ScreenAimPoint)을
-        /// 숄더뷰(또는 조준경) 화면 가운데가 가리키도록 Yaw·Pitch를 정한다. 지점이 캐릭터에 너무 가까우면 조준 방향만 맞춘다
-        /// </summary>
-        void FaceAim()
-        {
-            var local = GameController.Instance != null ? GameController.Instance.LocalView : null;
-            if (local != null) Yaw = Mathf.Repeat(90f - local.AimAngle, 360f);
-            ViewPitch = 3f;
-            if (Target == null || Shoulder || TouchControls.Active) return;
-            ScreenAimPoint(VirtualCursor.Position, out var p);
-            var t = Target.position;
-            if ((new Vector2(p.x - t.x, p.z - t.z)).sqrMagnitude < 2.5f * 2.5f) return;
-            AimShoulderAt(p, IsScopeWeapon(GameSession.MyWeapon));
-        }
-
         /// <summary>숄더뷰·조준경 카메라 위치 (UpdateShoulder와 같은 식, 스프링 암 포함)</summary>
         Vector3 ShoulderCamPos(float yaw, float pitch, bool scope)
         {
@@ -303,25 +294,17 @@ namespace Blockov.Game
                 float k = len > 0.01f ? Mathf.Max(0f, t * len - 0.3f) / len : 0f;
                 want = Vector3.Lerp(pivot, want, k);
             }
-            return want;
-        }
-
-        /// <summary>숄더뷰 화면 가운데(카메라 정면)가 지점 p를 지나도록 Yaw·Pitch를 구한다 (카메라 위치가 각도에 따라 바뀌므로 몇 번 반복)</summary>
-        void AimShoulderAt(Vector3 p, bool scope)
-        {
-            float yaw = Yaw, pitch = ViewPitch;
-            Vector3 c = scope ? Target.position + Vector3.up * 1.6f : Target.position + Vector3.up * ShoulderHeight;
-            for (int i = 0; i < 6; i++)
+            // 2026-12-12: 하늘을 보면(피치 위) 카메라가 바닥 아래로 내려가 바닥에 가린다 → 암을 줄여 바닥(윗면) + 0.3m 위에 둔다
+            for (int i = 0; i < 3; i++)
             {
-                Vector3 d = p - c;
-                float h = new Vector2(d.x, d.z).magnitude;
-                if (h < 0.05f) break;
-                yaw = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
-                pitch = Mathf.Clamp(-Mathf.Atan2(d.y, h) * Mathf.Rad2Deg, -35f, 35f);
-                c = ShoulderCamPos(yaw, pitch, scope);
+                float fl = ObstacleMap.FloorAt(Mathf.FloorToInt(want.x), Mathf.FloorToInt(want.z)) + CamFloorClearance;
+                if (want.y >= fl) break;
+                float drop = pivot.y - want.y;
+                float k = drop > 0.01f ? Mathf.Clamp01((pivot.y - fl) / drop) : 0f;
+                want = Vector3.Lerp(pivot, want, k);
+                if (i == 2 && want.y < fl) want.y = fl;
             }
-            Yaw = Mathf.Repeat(yaw, 360f);
-            ViewPitch = pitch;
+            return want;
         }
 
         void EnterShoulder()
@@ -410,11 +393,11 @@ namespace Blockov.Game
             var mouse = UnityEngine.InputSystem.Mouse.current;
             var gc = GameController.Instance;
             if (mouse == null || TouchControls.Active || !GameSession.InGame || Target == null || (gc != null && gc.ShowMinimap)) { Rotating = false; return; }
-            // 보조 회전 키 Q(왼쪽) / Z(오른쪽): 마우스 제스처(웨일 등)와 겹칠 때
+            // 보조 회전 키 Z(왼쪽) / C(오른쪽): 마우스 제스처(웨일 등)와 겹칠 때
             var kbr = UnityEngine.InputSystem.Keyboard.current;
             if (kbr != null && !WebTextInputFocused() && !WebTextInput.IsOpen)
             {
-                float kdir = (kbr.zKey.isPressed ? 1f : 0f) - (kbr.qKey.isPressed ? 1f : 0f);
+                float kdir = (kbr.cKey.isPressed ? 1f : 0f) - (kbr.zKey.isPressed ? 1f : 0f);     // 2026-12-12: Q는 무기 교체 → Z 왼쪽 / C 오른쪽
                 if (kdir != 0f) QuarterYaw = Mathf.Repeat(QuarterYaw + kdir * KeyRotateSpeed * Time.unscaledDeltaTime, 360f);
             }
             if (mouse.rightButton.wasPressedThisFrame)
@@ -452,13 +435,26 @@ namespace Blockov.Game
         public bool ShoulderAimPoint(Vector2 screenPos, out Vector3 point) => ScreenAimPoint(screenPos, out point);
 
         /// <summary>
+        /// 숄더뷰 화면 가운데 레이 (지금 Yaw·ViewPitch로 자리 잡은 카메라 기준). 전환 연출 중에도 도착할 시점의 레이라서
+        /// E를 누르자마자 쏴도 조준 방향·탄 기울기가 숄더뷰 조준점을 따른다 (2026-12-12)
+        /// </summary>
+        public bool ShoulderCenterAimPoint(out Vector3 point)
+        {
+            if (Target == null) return ScreenAimPoint(new Vector2(Screen.width * 0.5f, Screen.height * 0.5f), out point);
+            bool scope = IsScopeWeapon(GameSession.MyWeapon);
+            var rot = Quaternion.Euler(ViewPitch, Yaw, 0f);
+            return RayAimPoint(new Ray(ShoulderCamPos(Yaw, ViewPitch, scope), rot * Vector3.forward), out point);
+        }
+
+        /// <summary>
         /// 화면 레이캐스트 (숄더뷰·쿼터뷰 공통): screenPos 레이가 처음 닿는 바닥·윗면·벽(3m까지)·적 몸통.
         /// 쿼터뷰(정사영)는 높이 4m 평면 ~ 지면 사이만 0.25m 간격으로 보고, 닿는 게 없으면 지면 점(true).
         /// 숄더뷰는 카메라 앞 1~60m, 없으면 레이 위 45m(false)
         /// </summary>
-        public bool ScreenAimPoint(Vector2 screenPos, out Vector3 point)
+        public bool ScreenAimPoint(Vector2 screenPos, out Vector3 point) => RayAimPoint(_cam.ScreenPointToRay(screenPos), out point);
+
+        bool RayAimPoint(Ray ray, out Vector3 point)
         {
-            var ray = _cam.ScreenPointToRay(screenPos);
             var gc = GameController.Instance;
             const float step = 0.25f;
             float t0 = 1f, t1 = 60f;
@@ -498,7 +494,7 @@ namespace Blockov.Game
         }
 
         /// <summary>v10.2 Alt+P: 카메라 기본값 (줌 20, 바로 대상 위치로)</summary>
-        public const float DefaultZoom = 20f;
+        public const float DefaultZoom = 10f;
         public void ResetView()
         {
             Zoom = DefaultZoom;

@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 namespace Blockov.Game
@@ -146,7 +146,7 @@ namespace Blockov.Game
                 foreach (var target in GameController.Instance.RemoteCharacters)
                 {
                     if (target == null || target.IsDying || _hit.Contains(target.PlayerId)) continue;
-                    if (target.Team == GameSession.MyTeam) continue;     // 아군 사격 없음: 탄이 아군을 통과 (18.10)
+                    if (target.IsAlly) continue;     // 아군 사격 없음: 탄이 아군을 통과 (18.10). 생존전은 모두 적
                     Vector2 c = target.PosXZ;
                     Vector2 seg = to - from;
                     float len2 = seg.sqrMagnitude;
