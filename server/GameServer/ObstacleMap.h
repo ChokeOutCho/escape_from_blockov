@@ -162,7 +162,7 @@ public:
 	// ---- 높이 필드 (game-spec 24장, 설계 br-mode-design 1.3) ----
 	//  floor.raw (map/v11/floor_map.py): 칸마다 올라설 수 있는 낮은 엄폐물 윗면 높이 (u8, 0.1m, z=0 줄부터).
 	//  LOW 칸 중 floor > 0만 올라설 수 있다(모래주머니·바리케이드·차량·자재). floor 0인 LOW = 물(들어갈 수 없음).
-	//  파괴 가능 엄폐물은 올라설 수 없다(2D 탄 판정). 사격·명중은 높이를 쓰지 않는다.
+	//  파괴 가능 엄폐물은 올라설 수 없다(2D 탄 판정). 사격·명중은 v15부터 탄 높이를 쓴다(BulletGroundStop, game-spec 27장).
 	//  서버·DummyClient·클라(C# HeightField)가 같은 공식을 쓴다 (test/height_vectors.json)
 	struct HeightParams { float jumpVelocity = 9.5f, gravity = 30.0f, stepHeight = 0.4f; };
 	struct VState { float y = 0, vy = 0; bool air = false; };
@@ -188,10 +188,19 @@ public:
 	              const uint8_t* destroyed, const HeightParams& hp, float tol = 0, float* outX = nullptr, float* outZ = nullptr) const;
 
 	// ---- 곡사·폭발 (game-spec 25장, 클라 ObstacleMap.LobLanding과 같은 규칙) ----
-	// 곡사 착탄: a→b 직선을 0.25m 간격으로 따라가다 WALL 칸에 닿으면 그 앞 지점. 낮은 엄폐물·파괴 가능·물은 넘어간다
-	void LobLanding(float ax, float az, float bx, float bz, float& lx, float& lz) const;
+	// 곡사 착탄 (2026-12-11): a(발 높이 ay)에서 b로 포물선(시작 ay + 1.3m, 끝 b 바닥 + 0.15m, 꼭대기 높이 max(2, 거리 × 0.35))을
+	// 0.25m 간격으로 따라간다. WALL 칸을 그 높이가 LobWallHeight(7m, 화면의 벽 최소 높이)보다 낮게 지나면 벽에 맞은 것 → 그 앞 지점,
+	// 높게 지나면 넘어간다. 끝까지 가면 마지막으로 WALL이 아닌 지점 (b 칸이 벽이면 그 앞). 클라 ObstacleMap.LobTrace와 같은 식
+	// hitWall = 벽에 맞음, hitY = 맞은 높이 (유탄은 그 높이에서 폭발, 수류탄은 벽 앞 바닥으로 떨어진다)
+	static constexpr float LobWallHeight = 7.0f, LobStartHeight = 1.3f, LobEndHeight = 0.15f;
+	void LobLanding(float ax, float az, float ay, float bx, float bz, float& lx, float& lz, float& hitY, bool& hitWall) const;
 	// 직사 탄이 처음 막히는 거리 (WALL 또는 멀쩡한 DEST, 0.1m 단위). 막히지 않으면 maxDist
 	float BulletDistance(float ax, float az, float dx, float dz, float maxDist, const uint8_t* destroyed) const;
+	// v15 (game-spec 27.3): 탄 높이(y0 + slope × d)가 칸 윗면(LOW = 바닥 높이 필드, 그 밖 0)보다 낮아지는 첫 거리 (0.1m 단위).
+	//  벽·DEST는 보지 않는다(BulletDistance·SegmentBlocked). 멈추지 않으면 maxDist. 클라 ObstacleMap.BulletGroundStop과 같은 식
+	float BulletGroundStop(float ax, float az, float y0, float slope, float dx, float dz, float maxDist) const;
+	static constexpr float MuzzleHeight = 1.3f;          // 탄 출발 높이 = 발 + 1.3m
+	static constexpr float BodyBelow = 0.3f, BodyAbove = 2.3f;     // 몸통 높이 판정 = [발 - 0.3, 발 + 2.3]
 
 	uint32_t Hash() const { return m_hash; }
 	int WallCells() const { return m_wall; }

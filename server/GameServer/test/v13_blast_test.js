@@ -12,6 +12,7 @@ const GL = 6, GRENADE = 7;
   await a.connect(); const ea = await a.enter('Alpha', 0);
   await b.connect(); const eb = await b.enter('Bravo', 1);
   check(ea && ea.result === 0 && eb && eb.result === 0, '입장');
+  console.log(`  (시계 추정 핑 왕복 A ${a.rtt}ms, B ${b.rtt}ms)`);
   const inv0 = a.last(T.SC_INVENTORY);
   check(inv0 && inv0.grenades === 3, `입장 수류탄 3개 (${inv0 && inv0.grenades})`);
   await sleep(300);
@@ -111,6 +112,30 @@ const GL = 6, GRENADE = 7;
   check(lb2 && lb2.fuse === 0 && lb2.flight > 600 && lb2.flight < 1400, `SC_LOB 유탄 (비행 ${lb2 && lb2.flight}ms, 지연 0)`);
   const ex4 = await a.wait(T.SC_EXPLOSION, m => m.weapon === GL, 2000);
   check(ex4 && Math.abs(ex4.x - (a.x + 12)) < 0.3, `착탄 지점 폭발 (${ex4 && ex4.x.toFixed(1)})`);
+
+  console.log('== 곡사는 높이 지나면 벽을 넘어간다 (2026-12-11)');
+  // 시작 (212, 380) → 목표 (187, 384): 사이에 x 201~204 · z 381~384 벽. 거리 25.3m, 꼭대기 8.9m → 벽 위 약 8.6m(> 7m)로 넘어간다
+  a.send(new W(T.CS_RELOAD).u8(GL));
+  await sleep(2700);
+  a.drop(T.SC_EXPLOSION);
+  lob(a, GL, a.x - 25, a.z + 4, ++a.shotSeq);
+  const ex5 = await a.wait(T.SC_EXPLOSION, m => m.weapon === GL, 2500);
+  check(ex5 && Math.abs(ex5.x - (a.x - 25)) < 0.3 && Math.abs(ex5.z - (a.z + 4)) < 0.3, `벽 너머 목표 지점에 착탄 (${ex5 && ex5.x.toFixed(1)}, ${ex5 && ex5.z.toFixed(1)})`);
+  console.log('== 포물선이 벽(7m)보다 낮게 지나면 벽에 맞는다 (유탄: 맞은 높이에서 폭발)');
+  // (212, 380) → (200, 383.5): 거리 12.5m, 꼭대기 4.4m → x 204 벽에서 높이 약 4.6m < 5m
+  a.send(new W(T.CS_RELOAD).u8(GL));
+  await sleep(2700);
+  a.drop(T.SC_EXPLOSION);
+  lob(a, GL, a.x - 12, a.z + 3.5, ++a.shotSeq);
+  const ex7 = await a.wait(T.SC_EXPLOSION, m => m.weapon === GL, 2500);
+  check(ex7 && ex7.x >= 204.9 && ex7.x < 205.6 && ex7.y > 3.5 && ex7.y < 7, `유탄은 벽면에 맞은 높이에서 폭발 (x ${ex7 && ex7.x.toFixed(2)}, y ${ex7 && ex7.y}, 벽 x 201~204)`);
+  console.log('== 목표가 벽 칸이면 사수 쪽으로 돌아와 벽 앞');
+  a.send(new W(T.CS_RELOAD).u8(GL));
+  await sleep(2700);
+  a.drop(T.SC_EXPLOSION);
+  lob(a, GL, a.x - 30, a.z, ++a.shotSeq);       // x 182 = 벽(177~182)
+  const ex6 = await a.wait(T.SC_EXPLOSION, m => m.weapon === GL, 2500);
+  check(ex6 && ex6.x >= 183 && ex6.x < 183.6, `벽 앞 착탄 (x ${ex6 && ex6.x.toFixed(2)})`);
 
   a.close(); b.close();
   console.log(failures() ? `FAIL ${failures()}` : 'ALL PASS');

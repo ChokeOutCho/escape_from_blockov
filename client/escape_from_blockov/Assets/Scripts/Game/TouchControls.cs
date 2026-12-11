@@ -184,7 +184,7 @@ namespace Blockov.Game
                 Outline(r, new Color(1, 1, 1, held ? 0.9f : 0.45f));
                 string text = BtnLabel[i];
                 if (b == Btn.Roll && gc.Local != null && !gc.Local.CanRoll) text = "<color=#888888>구르기</color>";
-                if (b == Btn.Slot3) text = $"3\n<size={UiKit.Px(11)}>붕대 {GameSession.Bandages}</size>";
+                if (b == Btn.Slot3) text = $"4\n<size={UiKit.Px(11)}>붕대 {GameSession.Bandages}</size>";
                 if (b == Btn.Interact) text = $"F\n<size={UiKit.Px(11)}>열기·살리기</size>";
                 UiKit.ShadowLabel(r, text, new GUIStyle(lab) { richText = true });
             }

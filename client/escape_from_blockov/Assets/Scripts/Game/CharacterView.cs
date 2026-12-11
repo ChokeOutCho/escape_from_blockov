@@ -17,6 +17,8 @@ namespace Blockov.Game
         public ushort Hp { get; set; }
         public ushort MaxHp { get; set; } = 100;
         public byte WeaponId { get; set; }
+        /// <summary>수류탄을 들고 있다 (로컬 연출, 2026-12-11)</summary>
+        public bool HoldGrenade { get; set; }
         public bool IsLocal { get; private set; }
         public bool IsDying { get; private set; }
         public float AimAngle { get; protected set; }    // 도, +X 기준 반시계
@@ -48,7 +50,7 @@ namespace Blockov.Game
         Vector3 _fallAxis = Vector3.right;
         Vector3 _lastPos;
         float _crawlPhase;
-        byte _shownWeapon = 255;
+        int _shownWeapon = -1;
         float _gunLen = 0.9f;
 
         public void Init(uint id, string displayName, bool isLocal, float radius)
@@ -249,11 +251,13 @@ namespace Blockov.Game
         // 들고 있는 총 모양 (1 권총 / 2 샷건 / 3 저격총)
         void UpdateWeaponVisual()
         {
-            if (_shownWeapon == WeaponId || _aim == null) return;
-            _shownWeapon = WeaponId;
+            int shown = HoldGrenade ? 255 : WeaponId;
+            if (_shownWeapon == shown || _aim == null) return;
+            _shownWeapon = shown;
             Vector3 s;
-            switch (WeaponId)
+            switch (shown)
             {
+                case 255: s = new Vector3(0.32f, 0.32f, 0.36f); break;    // 수류탄 (손에 든 둥근 것)
                 case 2: s = new Vector3(0.3f, 0.24f, 1.1f); break;
                 case 3: s = new Vector3(0.14f, 0.14f, 1.7f); break;
                 case 4: s = new Vector3(0.3f, 0.28f, 1.35f); break;    // v10 기관총
@@ -315,6 +319,12 @@ namespace Blockov.Game
             _flash.localScale = new Vector3(s, s, s * 1.8f);
             _flash.gameObject.SetActive(true);
             _flashUntil = Time.time + 0.05f;
+            // 2026-12-11 (케로로팡팡): 기관총은 큰 별 모양 불꽃 + 탄피, 소총·권총은 탄피만
+            var fwd = new Vector3(Mathf.Cos(rad), 0, Mathf.Sin(rad));
+            var right = new Vector3(fwd.z, 0, -fwd.x);
+            if (WeaponId == 4) MuzzleStar.Spawn(MuzzlePos + fwd * 0.25f, Random.Range(1.1f, 1.5f));
+            if ((WeaponId == 4 || WeaponId == 5 || WeaponId == 1) && FogVisible)
+                ShellCasing.Spawn(transform.position + Vector3.up * 1.25f + fwd * 0.35f + right * 0.15f, right);
         }
 
         AudioSource _spinSrc;

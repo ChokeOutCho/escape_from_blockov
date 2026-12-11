@@ -16,4 +16,4 @@ MonoBehaviour:
   ground: []
   water: {fileID: 0}
   cliff: {fileID: 0}
-  coastCliffHeight: 2.5
+  coastCliffHeight: 7

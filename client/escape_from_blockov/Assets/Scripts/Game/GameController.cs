@@ -17,6 +17,9 @@ namespace Blockov.Game
         public struct KillFeed { public string Text; public float Time; }
         /// <summary>v9 피해 숫자 (19.14): 맞은 위치 위로 떠오르며 사라진다</summary>
         public struct DamageNumber { public Vector3 World; public int Value; public float Time; public bool ToMe; public bool Downed; public bool Heal; }
+        /// <summary>팡팡식 히트 텍스트: 내가 맞힘(GOOD·GREAT!) · 빈사(DOWN!) · 처치(KILL!) · 한 방 처치(1 SHOT 1 KILL). 튀어나왔다가 떠오르며 사라진다</summary>
+        public struct PopText { public Vector3 World; public string Text; public float Time; public Color Color; public bool Big; public uint Victim; }
+        public const float PopLife = 0.8f, PopBigLife = 1.4f;
 
         public CharacterView LocalView { get; private set; }
         public LocalPlayerController Local { get; private set; }
@@ -35,6 +38,9 @@ namespace Blockov.Game
         public IReadOnlyDictionary<uint, RemoteCharacter> Remotes => _remotes;
         public List<KillFeed> Feed { get; } = new List<KillFeed>();
         public List<DamageNumber> DamageNumbers { get; } = new List<DamageNumber>();
+        public List<PopText> PopTexts { get; } = new List<PopText>();
+        readonly Dictionary<uint, float> _lastHitWord = new Dictionary<uint, float>();
+        readonly Dictionary<uint, (float time, bool oneShot)> _lastMyHit = new Dictionary<uint, (float, bool)>();
         /// <summary>v9 내가 빈사 (SC_PLAYER_DOWN ~ 부활·사망)</summary>
         public bool LocalDowned { get; private set; }
         /// <summary>v9 빈사 때 받은 부활 시각 (빈사 중에도 부활 타이머가 흐른다, 19.16)</summary>
@@ -60,14 +66,22 @@ namespace Blockov.Game
         void Start()
         {
             var net = NetworkManager.Instance;
-            if (net == null || !GameSession.InGame)
+            bool practice = GameSession.Practice;      // 오프라인 연습장 (PracticeRange): 서버 없음
+            if (!practice && (net == null || !GameSession.InGame))
             {
                 // 에디터에서 TestArena를 바로 실행한 경우 등 → 타이틀로
                 SceneManager.LoadScene(0);
                 return;
             }
 
-            ObstacleMap.EnsureLoaded();
+            if (practice)
+            {
+                // 판정 맵은 타이틀에서 PracticeRange.LoadMap으로 이미 만들었다. 게임 맵 화면은 숨긴다
+                var mapRoot = GameObject.Find(OccluderFade.MapRootName);
+                if (mapRoot != null) mapRoot.SetActive(false);
+                if (GetComponent<PracticeRange>() == null) gameObject.AddComponent<PracticeRange>();
+            }
+            else ObstacleMap.EnsureLoaded();
 
             // 로컬 플레이어
             var go = new GameObject("LocalPlayer");
@@ -92,6 +106,10 @@ namespace Blockov.Game
             Rig.Target = go.transform;
             Rig.SnapTo(go.transform.position);
             Local.Rig = Rig;
+            // 팡팡식 벽 반투명: 캐릭터를 가리는 벽·오브젝트에 디더 구멍
+            var occ = GetComponent<OccluderFade>();
+            if (occ == null) occ = gameObject.AddComponent<OccluderFade>();
+            occ.Init(Rig);
 
             Containers = GetComponent<ContainerManager>();
             if (Containers == null) Containers = gameObject.AddComponent<ContainerManager>();
@@ -99,14 +117,14 @@ namespace Blockov.Game
             Covers = CoverManager.Instance != null ? CoverManager.Instance : FindAnyObjectByType<CoverManager>();
             if (Covers == null) Covers = new GameObject("Covers").AddComponent<CoverManager>();
             // v8 진영전·파티 (game-spec 18장)
-            Territory = new GameObject("Territory").AddComponent<TerritoryManager>();
+            if (!practice) Territory = new GameObject("Territory").AddComponent<TerritoryManager>();
             Party = GetComponent<PartyManager>();
             if (Party == null) Party = gameObject.AddComponent<PartyManager>();
             if (GetComponent<TouchControls>() == null) gameObject.AddComponent<TouchControls>();     // v9 모바일 (19.10)
             // v10 (game-spec 20장): 시야(안개), 본진 무기 진열대
             // 시야(안개) 끔 (2026-11-23): FogOfWar를 붙이지 않는다 → 모든 캐릭터·탄이 보인다. 되살리려면 이 줄 주석을 푼다
             // if (GetComponent<FogOfWar>() == null) gameObject.AddComponent<FogOfWar>();
-            if (!GameSession.IsBR && GetComponent<WeaponRackManager>() == null) gameObject.AddComponent<WeaponRackManager>();
+            if (!practice && !GameSession.IsBR && GetComponent<WeaponRackManager>() == null) gameObject.AddComponent<WeaponRackManager>();
             if (GameSession.IsBR) Br = gameObject.AddComponent<BrManager>();      // v14 생존전 (26장)
             GameSession.RefillAmmo();
             GameSession.MilitiaStart = -100f;
@@ -116,6 +134,7 @@ namespace Blockov.Game
             SpawnEffect.Play(new Vector2(GameSession.SpawnX, GameSession.SpawnZ));
             if (GetComponent<GameHUD>() == null) gameObject.AddComponent<GameHUD>();
 
+            if (practice) return;       // 연습장: 서버 패킷을 받지 않는다 (타이틀 연결은 그대로 둔다)
             net.PacketReceived += OnPacket;
             net.StateChanged += OnStateChanged;
             net.HoldDispatch = false;   // 씬 준비 완료 → 보류했던 패킷 처리 시작
@@ -135,19 +154,20 @@ namespace Blockov.Game
 #if ENABLE_INPUT_SYSTEM
             var kb = UnityEngine.InputSystem.Keyboard.current;
             // v10.2: M은 살아 있을 때도 전체 지도를 연다 (20.15)
-            if (kb != null && kb.mKey.wasPressedThisFrame) ShowMinimap = !ShowMinimap;
+            if (kb != null && kb.mKey.wasPressedThisFrame && !GameSession.Practice) ShowMinimap = !ShowMinimap;
             // v10.2: 디버그 키는 Alt (20.15)
             bool alt = kb != null && (kb.leftAltKey.isPressed || kb.rightAltKey.isPressed);
             if (alt && kb.pKey.wasPressedThisFrame && Rig != null) Rig.ResetView();            // 카메라 기본값
             if (kb != null && kb.escapeKey.wasPressedThisFrame) ShowMinimap = false;   // Esc로 맵 닫기 (21.3)
 #endif
-            if (TouchControls.Active && TouchControls.Instance.ConsumeMap()) ShowMinimap = !ShowMinimap;
+            if (TouchControls.Active && TouchControls.Instance.ConsumeMap() && !GameSession.Practice) ShowMinimap = !ShowMinimap;
             _hits.Update();
             _observerShots.RemoveAll(p => p == null);
             if (LocalDead) UpdateSpectate();
             float now = Time.time;
             Feed.RemoveAll(f => now - f.Time > 6f);
             DamageNumbers.RemoveAll(d => now - d.Time > 0.9f);
+            PopTexts.RemoveAll(p => now - p.Time > (p.Big ? PopBigLife : PopLife));
         }
 
         void OnStateChanged(NetworkManager.State s)
@@ -164,7 +184,8 @@ namespace Blockov.Game
         {
             if (_leaving) return;
             _leaving = true;
-            _hits.Flush();
+            if (GameSession.Practice) GameSession.EndPractice();
+            else _hits.Flush();
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             SceneManager.LoadScene(0);
@@ -344,7 +365,7 @@ namespace Blockov.Game
             r.ReadUInt32();                         // start (서버 시각)
             float flight = r.ReadUInt16() / 1000f, fuse = r.ReadUInt16() / 1000f;
             bool grenade = GameSession.Weapons.TryGetValue(weapon, out var w) && w.Kind == 2;
-            Explosives.SpawnLob(new Vector3(ox, oy + 1.3f, oz), new Vector3(tx, ty + 0.15f, tz), flight, fuse, grenade);
+            Explosives.SpawnLob(new Vector3(ox, oy + 1.3f, oz), new Vector3(tx, ty + 0.15f, tz), flight, fuse, grenade, 0f);     // 2026-12-11: 착탄 범위 원 없음
             SoundManager.PlayAt(grenade ? SoundManager.Step : SoundManager.Shotgun, new Vector2(ox, oz));
         }
 
@@ -352,10 +373,11 @@ namespace Blockov.Game
         void OnExplosion(PacketReader r)
         {
             r.ReadUInt32();
-            r.ReadByte();
+            byte weapon = r.ReadByte();
             float x = r.ReadFloat(), z = r.ReadFloat(), y = r.ReadByte() * 0.1f;
             float radius = r.ReadByte() * 0.1f;
-            Explosives.SpawnExplosion(new Vector3(x, y, z), radius);
+            bool grenade = GameSession.Weapons.TryGetValue(weapon, out var w) && w.Kind == 2;
+            Explosives.SpawnExplosion(new Vector3(x, y, z), radius, grenade);
             SoundManager.PlayAt(SoundManager.CoverBreak, new Vector2(x, z));
         }
 
@@ -424,6 +446,7 @@ namespace Blockov.Game
             }
             else if (_remotes.TryGetValue(victim, out var rc) && rc != null)
             {
+                if (attacker == GameSession.MyPlayerId) AddKillPop(victim, rc.transform.position, false);
                 rc.SetDowned(hp, DownedDecay);
             }
         }
@@ -459,6 +482,7 @@ namespace Blockov.Game
             byte weaponId = r.ReadByte();
             float ox = r.ReadFloat(), oz = r.ReadFloat(), dx = r.ReadFloat(), dz = r.ReadFloat();
             byte seed = r.ReadByte();
+            float slope = r.Remaining >= 1 ? (sbyte)r.ReadByte() / 100f : 0f;     // v15 탄 기울기 (27.6)
             if (!GameSession.Weapons.TryGetValue(weaponId, out var w)) return;
             if (_remotes.TryGetValue(shooter, out var src) && src != null)
             {
@@ -471,7 +495,11 @@ namespace Blockov.Game
             float sy = src != null ? src.transform.position.y : 0f;     // v13 쏜 사람 발 높이 (연출)
             SoundManager.PlayAt(SoundManager.FireClip(w), new Vector2(ox, oz));
             for (byte i = 0; i < w.Pellets; i++)
-                _observerShots.Add(Projectile.Spawn(shooter, seq, i, false, new Vector2(ox, oz), GameSession.PelletDir(dir, seed, i, w.SpreadDeg), w, sy));
+            {
+                var p = Projectile.Spawn(shooter, seq, i, false, new Vector2(ox, oz), GameSession.PelletDir(dir, seed, i, w.SpreadDeg), w, sy);
+                if (slope != 0f) p.SetSlope(slope);
+                _observerShots.Add(p);
+            }
         }
 
         // 원격 구르기: 시작 → 도착(0.25초) 스냅샷 (game-spec 4.2)
@@ -543,6 +571,13 @@ namespace Blockov.Game
             else if (_remotes.TryGetValue(victim, out var rc) && rc != null)
             {
                 vv = rc;
+                if (attacker == GameSession.MyPlayerId && damage > 0)
+                {
+                    // 한 방 처치 판정용: 체력이 가득한 상태에서 한 번에 체력 이상을 맞힘
+                    bool oneShot = !rc.IsDowned && rc.Hp >= rc.MaxHp && damage >= rc.Hp;
+                    _lastMyHit[victim] = (Time.time, oneShot);
+                    AddHitWord(victim, rc.transform.position, damage);
+                }
                 if (rc.IsDowned) rc.SetDownedHp(hp);
                 else rc.OnDamaged(hp);
             }
@@ -562,10 +597,51 @@ namespace Blockov.Game
                 var p = _observerShots[i];
                 if (p != null && p.ShooterId == attacker && p.ShotSeq == seq)
                 {
-                    Destroy(p.gameObject);
+                    p.Finish(vv != null ? vv.PosXZ : (Vector2?)null);       // 저격총이면 맞은 자리까지 궤적
                     _observerShots.RemoveAt(i);
                 }
             }
+        }
+
+        ////////////////////////////////////////////////////////////////////
+        // 팡팡식 히트 텍스트
+        ////////////////////////////////////////////////////////////////////
+        /// <summary>연습장 과녁 피격 (PracticeRange): 피해 숫자·히트 마커·소리·GOOD/GREAT</summary>
+        public void ShowPracticeHit(uint id, Vector3 at, int damage)
+        {
+            var jitter = new Vector3(Random.Range(-0.5f, 0.5f), 0, Random.Range(-0.3f, 0.3f));
+            DamageNumbers.Add(new DamageNumber { World = at + Vector3.up * 2.2f + jitter, Value = damage, Time = Time.time });
+            if (DamageNumbers.Count > 40) DamageNumbers.RemoveAt(0);
+            LastHitMarkerTime = Time.time;
+            SoundManager.Play(SoundManager.Hit);
+            AddHitWord(id, at, damage);
+        }
+
+        void AddHitWord(uint victim, Vector3 at, int damage)
+        {
+            if (_lastHitWord.TryGetValue(victim, out float last) && Time.time - last < 0.35f) return;     // 연사 때 너무 많지 않게
+            _lastHitWord[victim] = Time.time;
+            bool great = damage >= 40;
+            AddPop(new PopText { World = at + Vector3.up * 2.6f, Text = great ? "GREAT!" : "GOOD", Time = Time.time,
+                                 Color = great ? new Color(1f, 0.6f, 0.2f) : new Color(1f, 0.92f, 0.3f), Victim = victim });
+        }
+
+        /// <summary>처치(killed = true)·빈사. 방금(0.6초 안) 내 한 방이 체력 가득한 상대를 끝냈으면 "1 SHOT 1 KILL"</summary>
+        void AddKillPop(uint victim, Vector3 at, bool killed)
+        {
+            bool oneShot = _lastMyHit.TryGetValue(victim, out var h) && h.oneShot && Time.time - h.time < 0.6f;
+            if (killed && _lastMyHit.ContainsKey(victim)) _lastMyHit.Remove(victim);
+            // 같은 대상의 방금 뜬 GOOD·GREAT는 지운다
+            PopTexts.RemoveAll(p => p.Victim == victim && !p.Big && Time.time - p.Time < 0.1f);
+            string text = oneShot ? "1 SHOT 1 KILL" : killed ? "KILL!" : "DOWN!";
+            var col = oneShot ? new Color(1f, 0.3f, 0.35f) : killed ? new Color(1f, 0.35f, 0.25f) : new Color(1f, 0.65f, 0.25f);
+            AddPop(new PopText { World = at + Vector3.up * 2.9f, Text = text, Time = Time.time, Color = col, Big = true, Victim = victim });
+        }
+
+        void AddPop(PopText p)
+        {
+            PopTexts.Add(p);
+            if (PopTexts.Count > 24) PopTexts.RemoveAt(0);
         }
 
         void OnDie(PacketReader r)
@@ -588,6 +664,7 @@ namespace Blockov.Game
             }
             else if (_remotes.TryGetValue(victim, out var rc))
             {
+                if (rc != null && killer == GameSession.MyPlayerId) AddKillPop(victim, rc.transform.position, true);
                 if (rc != null) rc.PlayDeath();     // 연출 후 스스로 제거
                 _remotes.Remove(victim);
             }

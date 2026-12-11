@@ -49,7 +49,7 @@ namespace Blockov.Game
         public Material water;
         public Material cliff;
         [Tooltip("해안 바위 절벽 높이 (고지 절벽은 맵의 plateau_height)")]
-        public float coastCliffHeight = 2.5f;
+        public float coastCliffHeight = 7f;     // 2026-12-11: 못 올라가는 벽은 7m 이상 (빌더도 ObstacleMap.BlockingWallMinHeight 아래로는 쓰지 않음)
 
         Dictionary<string, Entry> _byType;
 

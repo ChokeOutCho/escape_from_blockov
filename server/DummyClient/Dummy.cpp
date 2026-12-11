@@ -1228,7 +1228,7 @@ void Dummy::Fire(uint32_t now, float tx, float tz, float tvx, float tvz)
 	w.WF(fx); w.WF(fz);
 	w.W32(viewTime);
 	w.W8(seed);
-	w.W8(0);
+	w.W8(0);           // v15 Slope 0: 더미는 언제나 바닥에 서서 수평으로 쏜다 (game-spec 27.7)
 	Send(w);
 	g_stats.shots++;
 	if (m_weapon.magazine > 0 && m_ammo[AmmoSlot()] > 0 && --m_ammo[AmmoSlot()] == 0) StartReload(now);

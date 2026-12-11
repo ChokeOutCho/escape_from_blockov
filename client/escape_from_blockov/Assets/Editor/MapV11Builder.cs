@@ -439,10 +439,11 @@ namespace Blockov.EditorTools
             var ck = new int[W * H];
             for (int i = 0; i < W * H; i++) ck[i] = groundIdx[i] == cliffI ? 0 : -1;
             var cliffRects = MergeRects(ck, W, H, 0);
-            if (cliffRects.Count > 0) AddMesh(groundRoot.transform, "Cliff", BoxMesh(cliffRects, cat.coastCliffHeight), cat.cliff, ShadowCastingMode.On);
+            if (cliffRects.Count > 0) AddMesh(groundRoot.transform, "Cliff", BoxMesh(cliffRects, Mathf.Max(ObstacleMap.BlockingWallMinHeight, cat.coastCliffHeight)), cat.cliff, ShadowCastingMode.On);
 
             // 오브젝트: 프리팹의 메시들을 청크(128m)·재질별로 합친다
             var parts = new Dictionary<GameObject, List<(Mesh mesh, int sub, Material mat, Matrix4x4 m)>>();
+            s_prefabHeight.Clear();
             List<(Mesh mesh, int sub, Material mat, Matrix4x4 m)> PartsOf(GameObject prefab)
             {
                 if (parts.TryGetValue(prefab, out var l)) return l;
@@ -472,6 +473,12 @@ namespace Blockov.EditorTools
                 Vector3 scale = Vector3.one;
                 if (e.fit == MapAssetCatalog.Fit.Uniform) { float k = rs.x > 0.01f ? o.w / rs.x : 1f; scale = new Vector3(k, k, k); }
                 else if (e.fit == MapAssetCatalog.Fit.XZ) scale = new Vector3(rs.x > 0.01f ? o.w / rs.x : 1f, 1f, rs.y > 0.01f ? o.d / rs.y : 1f);
+                // 2026-12-11: 올라설 수 없는 오브젝트(벽·숲)는 높이 7m(ObstacleMap.BlockingWallMinHeight) 이상으로 늘린다 (낮은 구조물과 헷갈리지 않게)
+                if (o.solid == "wall" || o.solid == "grove")
+                {
+                    float h = PrefabHeight(prefab, PartsOf(prefab)) * scale.y;
+                    if (h > 0.01f && h < ObstacleMap.BlockingWallMinHeight) scale.y *= ObstacleMap.BlockingWallMinHeight / h;
+                }
                 var m = Matrix4x4.TRS(new Vector3(o.x, 0f, o.z), Quaternion.Euler(0f, o.rot, 0f), scale);
                 int cx = Mathf.Clamp((int)o.x / ArenaChunk, 0, W / ArenaChunk), cz = Mathf.Clamp((int)o.z / ArenaChunk, 0, H / ArenaChunk);
                 foreach (var p in PartsOf(prefab))
@@ -501,6 +508,25 @@ namespace Blockov.EditorTools
             foreach (var kv in missing) miss.Add($"{kv.Key}({kv.Value})");
             return log + $"[MapV11] TestArena에 적용: 바닥 사각형 {quads}, 절벽 {cliffRects.Count}, 오브젝트 {placed}개(건너뜀 {skipped}) → 메시 {meshCount}개·정점 {verts}" +
                    (miss.Count > 0 ? $", 프리팹 없어 건너뜀: {string.Join(", ", miss)}" : "") + $", {sw.ElapsedMilliseconds}ms";
+        }
+
+        static readonly Dictionary<GameObject, float> s_prefabHeight = new Dictionary<GameObject, float>();
+        /// <summary>프리팹 메시들의 꼭대기 높이 (프리팹 기준, 피벗 = 바닥)</summary>
+        static float PrefabHeight(GameObject prefab, List<(Mesh mesh, int sub, Material mat, Matrix4x4 m)> parts)
+        {
+            if (s_prefabHeight.TryGetValue(prefab, out float h)) return h;
+            h = 0f;
+            foreach (var p in parts)
+            {
+                var b = p.mesh.bounds;
+                for (int i = 0; i < 8; i++)
+                {
+                    var c = new Vector3((i & 1) == 0 ? b.min.x : b.max.x, (i & 2) == 0 ? b.min.y : b.max.y, (i & 4) == 0 ? b.min.z : b.max.z);
+                    h = Mathf.Max(h, p.m.MultiplyPoint3x4(c).y);
+                }
+            }
+            s_prefabHeight[prefab] = h;
+            return h;
         }
 
         /// <summary>bake_map.py의 .raw (W×H 바이트, z = 0 줄부터 = 월드 z와 같은 순서) → [z * W + x]</summary>

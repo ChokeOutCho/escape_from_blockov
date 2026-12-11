@@ -650,7 +650,9 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 	float ox = r.F(), oz = r.F(), dx = r.F(), dz = r.F();
 	uint32_t viewTime = r.U32();
 	uint8_t spreadSeed = r.U8();
-	r.U8();     // reserved
+	int slopeRaw = (int)(int8_t)r.U8();     // v15 탄 기울기 (game-spec 27.1): tan x 100, +-60으로 자른다 (위반 아님)
+	if (slopeRaw > 60) slopeRaw = 60;
+	if (slopeRaw < -60) slopeRaw = -60;
 
 	// 구르는 중 사격은 클라가 막는다. 패킷 뭉침을 감안해 명백히 이른 것만 조용히 버린다 (4.2)
 	if (p->rolling && TimeDiff(p->rollUntil, now) > 150) return;
@@ -726,6 +728,9 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 	s.seq = shotSeq;
 	s.weaponId = weaponId;
 	s.ox = ox; s.oz = oz; s.dx = dx; s.dz = dz;
+	s.y0 = p->y + ObstacleMap::MuzzleHeight;
+	s.slope = slopeRaw / 100.0f;
+	s.groundStop = m_obstacles.BulletGroundStop(ox, oz, s.y0, s.slope, dx, dz, w->range);
 	s.viewTime = viewTime;
 	s.recvTime = now;
 
@@ -740,6 +745,7 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 		W8(pkt, weaponId);
 		WF(pkt, ox); WF(pkt, oz); WF(pkt, dx); WF(pkt, dz);
 		W8(pkt, spreadSeed);    // 사수 클라와 같은 산탄 각도 (5.3)
+		W8(pkt, (uint8_t)(int8_t)slopeRaw);     // v15 탄 기울기 (연출, 27.6)
 		Multicast(hs, pkt);
 	}
 
@@ -748,10 +754,14 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 	if (w->kind == WEAPON_KIND_LAUNCHER)
 	{
 		float d = m_obstacles.BulletDistance(ox, oz, dx, dz, w->range, m_coverDestroyed.data());
-		float bd = std::max(0.0f, d - 0.3f);
+		bool ground = s.groundStop < d;         // v15: 바닥·낮은 엄폐물에 먼저 닿으면 거기서 (27.5)
+		if (ground) d = s.groundStop;
+		float bd = ground ? d : (d - 0.3f > 0.0f ? d - 0.3f : 0.0f);
+		float by = s.y0 + s.slope * bd;
+		if (by < 0.0f) by = 0.0f;
 		PendingBlast b{};
 		b.at = now + (uint32_t)(d / w->projectileSpeed * 1000.0f) + 150;
-		b.x = ox + dx * bd; b.z = oz + dz * bd; b.y = p->y + 1.0f;
+		b.x = ox + dx * bd; b.z = oz + dz * bd; b.y = by;
 		b.shooterId = p->playerId; b.shooterTeam = p->team; b.weaponId = weaponId; b.shotSeq = shotSeq;
 		b.direct = true; b.done = false; b.ignoreCover = -1;
 		m_blasts.push_back(b);
@@ -863,6 +873,14 @@ int BattleContent::ValidateHit(GamePlayer* shooter, uint32_t shotSeq, uint8_t pe
 	// 9. 사선: 발사 위치 → 충돌 지점 사이에 벽·멀쩡한 파괴 가능 엄폐물이 없어야 한다 (낮은 엄폐물·반 블럭은 통과)
 	if (m_obstacles.SegmentBlocked(s->ox, s->oz, hx, hz, true, m_coverDestroyed.data())) return VIOL_HIT_WALL;
 
+	// v15 (game-spec 27.4): 10. 높이: 그 거리의 탄 높이가 대상 몸통 [발 - 0.3, 발 + 2.3] 안. 11. 바닥·낮은 엄폐물에서 이미 멈춘 탄이 아님.
+	//  지연·점프로도 생길 수 있어 위반으로 세지 않는다
+	if (dist > s->groundStop + 0.3f) return HIT_IGNORE;
+	float ty;
+	if (!t->history.YAt(tHit, ty)) ty = t->y;
+	float by = s->y0 + s->slope * dist;
+	if (by < ty - ObstacleMap::BodyBelow || by > ty + ObstacleMap::BodyAbove) return HIT_IGNORE;
+
 	*outTarget = t;
 	*outWeapon = w;
 	return 0;
@@ -901,6 +919,7 @@ int BattleContent::ValidateCoverHit(GamePlayer* shooter, uint32_t shotSeq, uint8
 	}
 	if (m_obstacles.DistanceToCover(coverId, hx, hz) > w->projectileRadius + 0.75f) return VIOL_HIT_POSITION;
 	if (m_obstacles.SegmentBlocked(s->ox, s->oz, hx, hz, true, m_coverDestroyed.data(), coverId)) return VIOL_HIT_WALL;
+	if (dist > s->groundStop + 0.3f) return HIT_IGNORE;      // v15: 바닥·낮은 엄폐물에서 먼저 멈춘 탄 (27.4)
 
 	*outWeapon = w;
 	return 0;
@@ -1647,8 +1666,8 @@ void BattleContent::HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now)
 	// v12: 이력 시각은 클라 송신 시각(검증값) 기준 - 이동 이력·원격 보간과 같은 시간축. 구르기 판정(rollUntil)은 서버 수신 시각 그대로
 	const uint32_t rollTime = ValidateSendTime(sendTime, now, p);
 	p->lastMoveRecvAt = now;
-	p->history.Add(rollTime, ox, oz, dx * speed, dz * speed);
-	p->history.Add(rollTime + (uint32_t)m_cfg.rollMs, cx, cz, 0, 0);
+	p->history.Add(rollTime, ox, oz, dx * speed, dz * speed, p->y);
+	p->history.Add(rollTime + (uint32_t)m_cfg.rollMs, cx, cz, 0, 0, p->y);
 	p->x = cx; p->z = cz;
 	p->vx = p->vz = 0;
 
@@ -2243,11 +2262,15 @@ void BattleContent::HandleLob(GamePlayer* p, PayloadReader& r, uint32_t now)
 	p->lastCombatMs = now;
 	CancelRevivingBy(p, now);
 
-	float lx, lz;
-	m_obstacles.LobLanding(ox, oz, tx, tz, lx, lz);
+	float lx, lz, hitY;
+	bool hitWall;
+	m_obstacles.LobLanding(ox, oz, p->y, tx, tz, lx, lz, hitY, hitWall);
 	float ldist = sqrtf((lx - ox) * (lx - ox) + (lz - oz) * (lz - oz));
 	uint16_t flight = LobFlightMs(ldist, w->range);
 	float ly = m_obstacles.FloorAt((int)floorf(lx), (int)floorf(lz));
+	// 2026-12-11: 유탄이 벽에 맞으면 맞은 높이에서 폭발. 수류탄은 벽 앞 바닥으로 떨어져 지연 뒤 폭발
+	bool wallBurst = hitWall && w->kind == 1;
+	if (wallBurst) ly = hitY - 0.3f;
 	PendingBlast b{};
 	b.at = now + flight + w->fuseMs;
 	b.x = lx; b.z = lz; b.y = ly + 0.3f;
@@ -2264,7 +2287,7 @@ void BattleContent::HandleLob(GamePlayer* p, PayloadReader& r, uint32_t now)
 		W32(pkt, p->playerId);
 		W8(pkt, weaponId);
 		WF(pkt, ox); WF(pkt, oz); W8(pkt, EncodeY(p->y));
-		WF(pkt, lx); WF(pkt, lz); W8(pkt, EncodeY(ly));
+		WF(pkt, lx); WF(pkt, lz); W8(pkt, EncodeY(wallBurst ? hitY : ly));
 		W32(pkt, now);
 		W16(pkt, flight);
 		W16(pkt, w->fuseMs);
@@ -2410,8 +2433,8 @@ void BattleContent::Knockback(GamePlayer* p, float dirX, float dirZ, float dist,
 	uint32_t ht = now - (uint32_t)p->lastLagMs;
 	if (p->history.Count() > 0 && (int32_t)(ht - p->history.LastTime()) <= 0) ht = p->history.LastTime() + 1;
 	float vx = (ex - sx) * 1000.0f / ms, vz = (ez - sz) * 1000.0f / ms;
-	p->history.Add(ht, sx, sz, vx, vz);
-	p->history.Add(ht + (uint32_t)ms, ex, ez, 0, 0);
+	p->history.Add(ht, sx, sz, vx, vz, p->y);
+	p->history.Add(ht + (uint32_t)ms, ex, ez, 0, 0, s.y);
 	p->x = ex; p->z = ez;
 	p->vx = p->vz = 0;
 	p->y = s.y; p->vy = s.vy; p->air = s.air;

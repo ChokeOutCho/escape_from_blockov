@@ -8,7 +8,7 @@
 ////////////////////////////////////////////////////////////////////////
 #include <cstdint>
 
-const uint32_t GAME_PROTOCOL_VERSION = 14;  // v14: 생존전(배틀로얄) 뼈대 - 모드 선택·대기실·비행기·낙하·자기장·탈락 결과 (CS_ENTER_GAME +Mode·Squad, SC_ENTER_GAME +Mode, game-spec 26장).   // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS에 발 높이, SC_ENTER_GAME에 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 추정값 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (패킷 형식은 v10과 같음, game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·무작위 관전·모두 갖기 (game-spec 18장)
+const uint32_t GAME_PROTOCOL_VERSION = 15;  // v15: 탄 높이 판정 - CS_FIRE 예약 바이트 = Slope(int8, tan×100), SC_FIRE + Slope (29B), 바닥·낮은 엄폐물 정지·몸통 높이 명중 검증 (game-spec 27장).   // v14: 생존전(배틀로얄) 뼈대 - 모드 선택·대기실·비행기·낙하·자기장·탈락 결과 (CS_ENTER_GAME +Mode·Squad, SC_ENTER_GAME +Mode, game-spec 26장).   // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS에 발 높이, SC_ENTER_GAME에 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 추정값 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (패킷 형식은 v10과 같음, game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·무작위 관전·모두 갖기 (game-spec 18장)
 const int NAME_LEN = 12;                // WCHAR Name[12] (UTF-16LE, 24B)
 
 // 접두사 PT_: windows.h의 SC_MOVE/SC_CLOSE 등(WM_SYSCOMMAND) 매크로와 충돌을 피하기 위함
@@ -17,7 +17,7 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	// C -> S
 	PT_CS_ENTER_GAME = 3000,   // UINT32 ProtocolVersion, WCHAR Name[12], BYTE Team, BYTE PartyMode, char PartyCode[6], BYTE DummyToken[16], BYTE Mode(v14 0 진영전 1 생존전), BYTE Squad(v14 0 솔로) (56B)
 	PT_CS_MOVE = 3001,         // float PosX,PosZ,VelX,VelZ,AimAngle, UINT16 MoveSeq, UINT32 SendTimeMs   (28B)  v12: SendTimeMs = 보낸 순간의 EstServerNow
-	PT_CS_FIRE = 3002,         // UINT32 ShotSeq, BYTE WeaponID, float OX,OZ,DX,DZ, UINT32 ViewTimeMs, BYTE SpreadSeed, BYTE _r (29B)
+	PT_CS_FIRE = 3002,         // UINT32 ShotSeq, BYTE WeaponID, float OX,OZ,DX,DZ, UINT32 ViewTimeMs, BYTE SpreadSeed, INT8 Slope (29B, v15: 탄 기울기 tan×100, game-spec 27장)
 	PT_CS_HIT_REPORT = 3003,   // BYTE Count, {UINT32 ShotSeq, BYTE Pellet, UINT32 TargetID(또는 0x80000000|CoverId), float HX,HZ}[n] (3+17n)
 	PT_CS_PING = 3004,         // UINT32 ClientTimeMs                                                      (6B)
 	PT_CS_HEARTBEAT = 3005,    // -                                                                        (2B)
@@ -62,7 +62,7 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	PT_SC_DELETE_CHARACTERS = 3103,
 	PT_SC_MOVE = 3104,         // UINT32 PlayerId, float PosX,PosZ,VelX,VelZ,AimAngle, UINT32 TimeMs, BYTE Y (31B)  v12: TimeMs = 서버가 검증한 이동 시각, v13: Y = 발 높이(0.1m)
 	PT_SC_POSITION_CORRECT = 3105,
-	PT_SC_FIRE = 3106,
+	PT_SC_FIRE = 3106,         // UINT32 Shooter, UINT32 ShotSeq, BYTE WeaponID, float OX,OZ,DX,DZ, BYTE SpreadSeed, INT8 Slope (29B, v15)
 	PT_SC_DAMAGE = 3107,
 	PT_SC_PLAYER_DIE = 3108,
 	PT_SC_DEATH_RESULT = 3109,

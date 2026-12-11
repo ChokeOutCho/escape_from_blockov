@@ -11,7 +11,7 @@ namespace Blockov.Net
         public const int HeaderSize = 5;
         public const int MaxPayload = 512;    // 서버 PAYLOAD_LEN_DEFAULT
 
-        public const uint ProtocolVersion = 14;  // v14: 생존전 뼈대 (CS_ENTER_GAME +Mode·Squad, SC_ENTER_GAME +Mode, 대기실·비행기·낙하·자기장·결과, game-spec 26장).   // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS 발 높이, SC_ENTER_GAME 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·빈사·로비 (game-spec 19장)
+        public const uint ProtocolVersion = 15;  // v15: 탄 높이 판정 (CS_FIRE 마지막 바이트 = Slope, SC_FIRE + Slope, game-spec 27장).   // v14: 생존전 뼈대 (CS_ENTER_GAME +Mode·Squad, SC_ENTER_GAME +Mode, 대기실·비행기·낙하·자기장·결과, game-spec 26장).   // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS 발 높이, SC_ENTER_GAME 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·빈사·로비 (game-spec 19장)
         public const int NameLength = 12;     // WCHAR Name[12]
         public const int MaxHitItems = 29;    // CS_HIT_REPORT (3 + 17n <= 512)
         public const uint HitTargetCover = 0x80000000u;   // CS_HIT_REPORT TargetID = 0x80000000 | CoverId

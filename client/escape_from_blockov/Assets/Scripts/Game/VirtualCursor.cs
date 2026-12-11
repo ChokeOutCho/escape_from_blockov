@@ -21,6 +21,8 @@ namespace Blockov.Game
         static float _sens = -1f;
         static int _clickConsumedFrame = -1;
 
+        internal static void ResetStatics() { _frame = -1; _clickConsumedFrame = -1; _wasLocked = false; _w = 0; _h = 0; _sens = -1f; }
+
         /// <summary>가상 커서 위치 (화면 좌표, 아래가 0)</summary>
         public static Vector2 Position { get { Tick(); return _pos; } }
         /// <summary>IMGUI 좌표 (위가 0)</summary>

@@ -1,0 +1,15 @@
+# 자동 생성 (WeaponTableSync): server/GameServer/weapons.txt 사본. 직접 고치지 말고 서버 파일을 고칠 것
+# 무기 테이블 (game-spec 5장, 20장). 서버가 SC_WEAPON_DEFS로 클라에 보내는 단일 진실 원본.
+# id name damage range speed intervalMs radius magazine reloadMs spreadDeg pellets pierce jitterDeg durability slot movePct spinUpMs [kind blastRadius fuseMs]
+#  - damage: 산탄 1발당 피해, spreadDeg: 산탄 전체 확산각(±spreadDeg/2), jitterDeg: 발사 방향 흔들림(±)
+#  - magazine: 탄창(예비 탄 무한), reloadMs: 재장전 시간, durability: v10부터 쓰지 않음(0)
+#  - slot: 1 특수 무기 / 2 기본 무기, movePct: 들고 있을 때 이동속도 증감(%), spinUpMs: 예열(기관총)
+1 Pistol  10 25 200 400  0.3 5  2000  0  1 0 3 0 2  10 0
+2 Shotgun 15 20 300 300  0.3 2  1500  12 5 0 0 0 1  0  0
+3 Sniper  40 40 400 2000 0.2 1  4000  0  1 0 0 0 1 -15 0
+4 MG      7  25 200 120  0.2 50 10000 0  1 0 5 0 1 -20 1000
+5 Rifle   10 25 200 200  0.2 10 4000  0  1 0 2 0 1 -5  0
+#  - v13 (game-spec 25장) kind: 0 직사 / 1 유탄(짧게 누르면 직사 후 폭발, 길게 누르면 곡사) / 2 투척(수류탄, slot 5 = 개수로 관리)
+#    폭발 무기의 damage = 폭발 중심 피해(반경 끝 blast_min_mult), range = 곡사·투척 최대 거리, fuseMs = 착탄 뒤 폭발까지
+6 Launcher 80 30 35  1000 0.25 1 2500 0  1 0 1 0 1 -10 0 1 4.0 0
+7 Grenade  90 22 20  800  0.2  0 0    0  1 0 0 0 5 0   0 2 4.5 1200

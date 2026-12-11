@@ -46,19 +46,21 @@ namespace Blockov.Game
             var cam = _gc.Rig != null ? _gc.Rig.GetComponent<Camera>() : Camera.main;
 
             bool br = _gc.Br != null;                       // v14 생존전 방 (26장)
+            bool practice = GameSession.Practice;           // 오프라인 연습장: 진영전·생존전 패널 없음
             bool inPlane = br && BrSession.InPlane;
             DrawCoverBars(cam);
             if (!inPlane) DrawNameplates(cam);
             DrawDamageNumbers(cam);
+            DrawPopTexts(cam);
             DrawForecastLabels(cam);
             DrawAirdropArrows(cam);
             DrawKillFeed();
-            DrawTop3();
+            if (!practice) DrawTop3();
             DrawStatus();
             DrawHitMarker();
-            if (!br) DrawWarBar();
+            if (!br && !practice) DrawWarBar();
             DrawAirdropNotice();
-            DrawMapWarning();
+            if (!practice) DrawMapWarning();
             if (!_gc.LocalDead && !inPlane)
             {
                 DrawSlotBar();
@@ -66,16 +68,16 @@ namespace Blockov.Game
                 DrawReloadBar();
                 DrawInteraction(cam);
                 DrawRevivePrompt(cam);
-                if (!br) DrawZonePrompt(cam);
+                if (!br && !practice) DrawZonePrompt(cam);
                 DrawLoot();
                 if (_gc.LocalDowned) DrawDownedPanel();
             }
             else s_lootVisible = false;
-            if (_gc.ShowMinimap) DrawMinimap(cam);
+            if (_gc.ShowMinimap && !practice) DrawMinimap(cam);
             if (_gc.Party != null) _gc.Party.OnHudGUI();
-            if (_gc.LocalDead && !br) DrawRespawnPanel();
+            if (_gc.LocalDead && !br && !practice) DrawRespawnPanel();
             if (br) _gc.Br.OnHudGUI(cam);
-            else DrawWarResult();
+            else if (!practice) DrawWarResult();
             DrawCrosshair(cam);
             DrawLockPrompt();
         }
@@ -141,20 +143,73 @@ namespace Blockov.Game
                 Vector3 b = cam.WorldToScreenPoint(rc.transform.position + Vector3.up * 1.0f);
                 if (b.z >= 0 && (new Vector2(b.x, b.y) - mouse.Value).sqrMagnitude <= hr * hr) { hover = true; break; }
             }
+            if (!hover && GameSession.Practice && PracticeRange.Instance != null)     // 연습장 과녁
+                foreach (var t in PracticeRange.Instance.Targets)
+                {
+                    Vector3 b = cam.WorldToScreenPoint(new Vector3(t.Pos.x, t.BaseY + 1.0f, t.Pos.y));
+                    if (b.z >= 0 && (new Vector2(b.x, b.y) - mouse.Value).sqrMagnitude <= hr * hr) { hover = true; break; }
+                }
             if (hover && s_hoverStart < 0) s_hoverStart = Time.time;
             if (!hover) s_hoverStart = -1f;
             float k = hover ? Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Time.time - s_hoverStart) / 0.6f)) : 0f;
             DecayKick();
-            float gap = Mathf.Lerp(UiKit.Px(15), UiKit.Px(4), k) + s_kick;
-            float len = UiKit.Px(10), th = Mathf.Max(2f, UiKit.Px(2));
+            // 2026-12-11 (케로로팡팡): 흰 네 조각 원 + 끊긴 자리의 안쪽 눈금 + 가운데 작은 십자, 모두 검은 외곽선. 적(과녁) 위면 빨강으로 좁혀진다
+            float ring = Mathf.Lerp(UiKit.Px(22), UiKit.Px(15), k) + s_kick;
+            float tick = UiKit.Px(9), th = Mathf.Max(2.5f, UiKit.Px(2.5f)), ol = Mathf.Max(1.5f, UiKit.Px(1.5f));
             var c = new Vector2(mouse.Value.x, Screen.height - mouse.Value.y);
-            var col = hover ? new Color(1f, 0.45f, 0.4f) : Color.white;
-            void Bar(Rect rr) { UiKit.Rect(new Rect(rr.x - 1, rr.y - 1, rr.width + 2, rr.height + 2), new Color(0, 0, 0, 0.6f)); UiKit.Rect(rr, col); }
-            Bar(new Rect(c.x - th / 2, c.y - gap - len, th, len));
-            Bar(new Rect(c.x - th / 2, c.y + gap, th, len));
-            Bar(new Rect(c.x - gap - len, c.y - th / 2, len, th));
-            Bar(new Rect(c.x + gap, c.y - th / 2, len, th));
-            UiKit.Rect(new Rect(c.x - 1, c.y - 1, 2, 2), col);
+            var col = hover ? new Color(1f, 0.25f, 0.22f) : Color.white;
+            var outline = new Color(0f, 0f, 0f, 0.8f);
+            var oldc = GUI.color;
+            GUI.color = col;
+            GUI.DrawTexture(new Rect(c.x - ring, c.y - ring, ring * 2f, ring * 2f), RingTexture);
+            GUI.color = oldc;
+            void Bar(Rect rr) { UiKit.Rect(new Rect(rr.x - ol, rr.y - ol, rr.width + ol * 2, rr.height + ol * 2), outline); UiKit.Rect(rr, col); }
+            // 끊긴 자리(위·아래·왼쪽·오른쪽)에서 안쪽으로 눈금
+            float r0 = ring * 0.98f;
+            Bar(new Rect(c.x - th / 2, c.y - r0, th, tick));
+            Bar(new Rect(c.x - th / 2, c.y + r0 - tick, th, tick));
+            Bar(new Rect(c.x - r0, c.y - th / 2, tick, th));
+            Bar(new Rect(c.x + r0 - tick, c.y - th / 2, tick, th));
+            // 가운데 작은 십자
+            float cs = UiKit.Px(5), ct = Mathf.Max(2f, UiKit.Px(2f));
+            UiKit.Rect(new Rect(c.x - cs - ol, c.y - ct / 2 - ol, cs * 2 + ol * 2, ct + ol * 2), outline);
+            UiKit.Rect(new Rect(c.x - ct / 2 - ol, c.y - cs - ol, ct + ol * 2, cs * 2 + ol * 2), outline);
+            UiKit.Rect(new Rect(c.x - cs, c.y - ct / 2, cs * 2, ct), col);
+            UiKit.Rect(new Rect(c.x - ct / 2, c.y - cs, ct, cs * 2), col);
+        }
+
+        static Texture2D s_ring;
+        /// <summary>십자선 원: 128px, 위·아래·왼쪽·오른쪽이 끊긴 네 조각 고리 (흰 고리 + 검은 테두리, 부드러운 가장자리). 색은 GUI.color로 곱한다</summary>
+        static Texture2D RingTexture
+        {
+            get
+            {
+                if (s_ring != null) return s_ring;
+                const int N = 128;
+                s_ring = new Texture2D(N, N, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, name = "CrosshairRing" };
+                var px = new Color32[N * N];
+                float cx = (N - 1) * 0.5f;
+                const float rOuter = 62f, white = 8f, border = 3.5f;
+                const float gapDeg = 15f;       // 끊긴 자리 반폭 (도)
+                for (int y = 0; y < N; y++)
+                    for (int x = 0; x < N; x++)
+                    {
+                        float dx = x - cx, dy = y - cx;
+                        float d = Mathf.Sqrt(dx * dx + dy * dy);
+                        // 가장 가까운 축(0·90·180·270°)까지 각도 → 끊긴 자리면 0 (경계 부드럽게, 테두리는 조금 더 넓게)
+                        float ang = Mathf.Abs(Mathf.Repeat(Mathf.Atan2(dy, dx) * Mathf.Rad2Deg + 45f, 90f) - 45f);
+                        float arcLen = d * Mathf.Deg2Rad;       // 1도당 픽셀
+                        float aGapW = Mathf.Clamp01((ang - gapDeg) * arcLen + 0.5f);
+                        float aGapB = Mathf.Clamp01((ang - gapDeg) * arcLen + border + 0.5f);
+                        float aAll = Mathf.Clamp01(rOuter - d + 0.5f) * Mathf.Clamp01(d - (rOuter - white - border * 2f) + 0.5f) * aGapB;
+                        float aWhite = Mathf.Clamp01(rOuter - border - d + 0.5f) * Mathf.Clamp01(d - (rOuter - border - white) + 0.5f) * aGapW;
+                        byte v = (byte)(255f * Mathf.Clamp01(aWhite / Mathf.Max(0.001f, aAll)));
+                        px[y * N + x] = new Color32(v, v, v, (byte)(255f * Mathf.Max(aAll * 0.8f, aWhite)));
+                    }
+                s_ring.SetPixels32(px);
+                s_ring.Apply();
+                return s_ring;
+            }
         }
 
         /// <summary>v10 재장전 막대 (20.2): 화면 가운데 아래</summary>
@@ -641,6 +696,38 @@ namespace Blockov.Game
             }
         }
 
+        GUIStyle _popStyle;
+
+        /// <summary>팡팡식 히트 텍스트: 0.12초 동안 크게 튀어나왔다가 제자리로, 떠오르며 끝 30%에서 사라진다. 굵은 외곽선</summary>
+        void DrawPopTexts(Camera cam)
+        {
+            if (cam == null || _gc.PopTexts.Count == 0) return;
+            if (_popStyle == null) _popStyle = new GUIStyle(UiKit.LabelCenter) { fontStyle = FontStyle.Bold, richText = false, clipping = TextClipping.Overflow };
+            foreach (var p in _gc.PopTexts)
+            {
+                float life = p.Big ? GameController.PopBigLife : GameController.PopLife;
+                float age = Time.time - p.Time;
+                float k = Mathf.Clamp01(age / life);
+                float ease = 1f - (1f - k) * (1f - k);
+                Vector3 sp = cam.WorldToScreenPoint(p.World + Vector3.up * (ease * (p.Big ? 0.6f : 1.0f)));
+                if (sp.z < 0) continue;
+                float pop = age < 0.12f ? Mathf.Lerp(0.3f, 1.3f, age / 0.12f) : age < 0.22f ? Mathf.Lerp(1.3f, 1f, (age - 0.12f) / 0.1f) : 1f;
+                float a = k < 0.7f ? 1f : 1f - (k - 0.7f) / 0.3f;
+                _popStyle.fontSize = Mathf.Max(8, Mathf.RoundToInt(UiKit.Px(p.Big ? 34 : 24) * pop));
+                float w = UiKit.Px(400), h = UiKit.Px(60);
+                var r = new Rect(sp.x - w * 0.5f, Screen.height - sp.y - h * 0.5f, w, h);
+                // 외곽선: 8방향으로 어두운 글자를 먼저 그린다
+                float o = Mathf.Max(1f, UiKit.Px(p.Big ? 3 : 2));
+                _popStyle.normal.textColor = new Color(0.12f, 0.05f, 0.05f, 0.9f * a);
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dy = -1; dy <= 1; dy++)
+                        if (dx != 0 || dy != 0) GUI.Label(new Rect(r.x + dx * o, r.y + dy * o, r.width, r.height), p.Text, _popStyle);
+                var c = p.Color; c.a = a;
+                _popStyle.normal.textColor = c;
+                GUI.Label(r, p.Text, _popStyle);
+            }
+        }
+
         /// <summary>v9 살리기 안내 (19.15): 2m 안 빈사 아군 → "F 누르고 있기", 살리는 중이면 원형 게이지</summary>
         void DrawRevivePrompt(Camera cam)
         {
@@ -795,13 +882,14 @@ namespace Blockov.Game
             {
                 byte slot = (byte)(i + 1);
                 var r = new Rect(x0 + i * (sw + gap), y, sw, sh);
-                bool selected = slot == GameSession.Equipped || (slot == 3 && bandage >= 0);
+                bool holdingGrenade = _gc.Local != null && _gc.Local.GrenadeMode;
+                bool selected = (slot == GameSession.Equipped && !holdingGrenade) || (slot == 3 && bandage >= 0);
                 bool empty = (slot == 1 && sid == 0) || (slot == 3 && GameSession.Bandages == 0);
                 UiKit.Panel(r, selected ? 0.72f : 0.5f);
                 if (slot == 3 && bandage >= 0)
                     UiKit.Rect(new Rect(r.x, r.y, r.width * bandage, r.height), new Color(0.3f, 0.8f, 0.4f, 0.35f));
                 if (selected) Border(r, UiKit.Px(2), new Color(1f, 0.85f, 0.25f));
-                GUI.Label(new Rect(r.x + UiKit.Px(6), r.y + UiKit.Px(2), UiKit.Px(20), UiKit.Px(18)), $"<color=#bbbbbb>{slot}</color>", small);
+                GUI.Label(new Rect(r.x + UiKit.Px(6), r.y + UiKit.Px(2), UiKit.Px(20), UiKit.Px(18)), $"<color=#bbbbbb>{(slot == 3 ? 4 : slot)}</color>", small);     // 붕대 키 4
                 string title, detail;
                 if (slot == 1) { title = sid == 0 ? "특수 무기" : GameSession.WeaponName(sid); detail = specialSub; }
                 else if (slot == 2) { title = GameSession.WeaponName(GameSession.PistolWeaponId); detail = pw1 != null ? $"재장전 {pw1.ReloadMs / 1000f:0.#}초" : ""; }
@@ -822,17 +910,17 @@ namespace Blockov.Game
                 UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(36), r.width, UiKit.Px(20)), detail, sub, new Color(0.85f, 0.85f, 0.85f));
             }
 
-            // v13 수류탄 (25장): 슬롯 바 오른쪽 작은 칸 [5] 수류탄 xN, 든 상태면 강조
+            // v13 수류탄 (25장): 슬롯 바 오른쪽 작은 칸 [3] 수류탄 xN, 든 상태면 강조 (2026-12-10: 키 5 → 3)
             if (GameSession.ThrowWeapon != null)
             {
                 bool gm = _gc.Local != null && _gc.Local.GrenadeMode;
                 var gr = new Rect(x0 + total + gap, y, UiKit.Px(96), sh);
                 UiKit.Panel(gr, gm ? 0.72f : 0.5f);
                 if (gm) Border(gr, UiKit.Px(2), new Color(1f, 0.55f, 0.3f));
-                GUI.Label(new Rect(gr.x + UiKit.Px(6), gr.y + UiKit.Px(2), UiKit.Px(20), UiKit.Px(18)), "<color=#bbbbbb>5</color>", small);
+                GUI.Label(new Rect(gr.x + UiKit.Px(6), gr.y + UiKit.Px(2), UiKit.Px(20), UiKit.Px(18)), "<color=#bbbbbb>3</color>", small);
                 UiKit.ShadowLabel(new Rect(gr.x, gr.y + UiKit.Px(8), gr.width, UiKit.Px(26)), $"수류탄 x{GameSession.Grenades}", UiKit.Sized(UiKit.LabelCenter, 15),
                                   GameSession.Grenades == 0 ? new Color(0.6f, 0.6f, 0.6f) : Color.white);
-                UiKit.ShadowLabel(new Rect(gr.x, gr.y + UiKit.Px(36), gr.width, UiKit.Px(20)), gm ? "좌클릭 투척" : "5 들기", sub, new Color(0.85f, 0.85f, 0.85f));
+                UiKit.ShadowLabel(new Rect(gr.x, gr.y + UiKit.Px(36), gr.width, UiKit.Px(20)), gm ? "꾹 눌러 궤적 · 떼면 투척" : "3 들기", sub, new Color(0.85f, 0.85f, 0.85f));
             }
 
             // 붕대 사용 게이지 (슬롯 바 위)
@@ -878,8 +966,8 @@ namespace Blockov.Game
             {
                 W = kb.wKey.isPressed; A = kb.aKey.isPressed; S = kb.sKey.isPressed; D = kb.dKey.isPressed;
                 reload = kb.rKey.isPressed; shift = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed; space = kb.spaceKey.isPressed;
-                e = kb.eKey.isPressed; k5 = kb.digit5Key.isPressed;
-                k1 = kb.digit1Key.isPressed; k2 = kb.digit2Key.isPressed; k3 = kb.digit3Key.isPressed;
+                e = kb.eKey.isPressed; k5 = kb.digit3Key.isPressed;     // 2026-12-10: 3 수류탄 · 4 붕대
+                k1 = kb.digit1Key.isPressed; k2 = kb.digit2Key.isPressed; k3 = kb.digit4Key.isPressed;
                 f = kb.fKey.isPressed; m = kb.mKey.isPressed;
             }
             var mouse = UnityEngine.InputSystem.Mouse.current;
@@ -924,10 +1012,9 @@ namespace Blockov.Game
             float x2 = x + (k + g) * 3 + UiKit.Px(14);
             Key(new Rect(x2, y, k, k), "1", k1);
             Key(new Rect(x2 + k + g, y, k, k), "2", k2);
-            Key(new Rect(x2 + (k + g) * 2, y, k, k), "3", k3);
-            Key(new Rect(x2 + (k + g) * 3, y, k, k), "5", k5);      // v13 수류탄
-            Caption(new Rect(x2 + (k + g) * 3 - UiKit.Px(8), y + k + 1, k + UiKit.Px(16), UiKit.Px(14)), "수류탄", cap);
-            Caption(new Rect(x2, y + k + 1, k * 3 + g * 2, UiKit.Px(14)), "특수무기·권총·붕대", cap);
+            Key(new Rect(x2 + (k + g) * 2, y, k, k), "3", k5);      // 2026-12-10: 3 수류탄 · 4 붕대
+            Key(new Rect(x2 + (k + g) * 3, y, k, k), "4", k3);
+            Caption(new Rect(x2, y + k + 1, k * 4 + g * 3, UiKit.Px(14)), "특수무기·권총·수류탄·붕대", cap);
             float y2 = y + k + g + UiKit.Px(14);
             Key(new Rect(x2, y2, k, k), "F", f);
             Caption(new Rect(x2 - UiKit.Px(10), y2 + k + 1, k + UiKit.Px(20), UiKit.Px(14)), "살리기·무기", cap);

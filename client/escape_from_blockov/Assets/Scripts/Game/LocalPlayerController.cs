@@ -9,7 +9,7 @@ namespace Blockov.Game
     /// <summary>
     /// 로컬 플레이어 조작 (game-spec 4, 12.2, 6): 클라 권위 이동(예측) + 서버 검증.
     ///  - WASD 8방향(정규화), Shift 누르는 동안 달리기(속도 x SprintMultiplier), 마우스 조준(지면 y=0), 좌클릭 사격(누르고 있으면 연사)
-    ///  - 1/2 무기 전환(1 특수 무기, 2 권총), 3 붕대(2초), Shift 구르기(이동 방향, 6m, 0.25초)
+    ///  - 1/2 무기 전환(1 특수 무기, 2 권총), 3 붕대(2초), Shift 구르기(이동 방향, 7.2m, 0.4초)
     ///  - v13 (game-spec 24장): Space 점프(최고 1.5m, 체공 0.63초) → 1.2m 이하 낮은 구조물 위에 올라서기. 높이는 ObstacleMap.StepMove와 같은 공식
     ///    (서버도 같은 공식으로 y를 계산해 검증). E 숄더뷰 ↔ 쿼터뷰 (CameraRig), 숄더뷰는 카메라 기준 이동·화면 가운데 조준·우클릭 정조준
     ///  - v9 스태미나 (19.8): 달리기 초당 20, 구르기 30, 0.8초 쉬면 초당 25 회복, 0이 되면 20까지 달리기 불가. 서버와 같은 규칙
@@ -47,7 +47,9 @@ namespace Blockov.Game
         ObstacleMap.VState _vs;
         // v13 곡사·투척·넉백 (game-spec 25장)
         float _lobHoldStart = -1f;      // 유탄발사기 왼쪽 버튼을 누른 시각 (-1 = 안 누름)
-        bool _grenadeMode;              // 5: 수류탄을 든 상태 (좌클릭으로 던짐)
+        bool _grenadeMode;              // 3: 수류탄을 든 상태 (좌클릭 짧게 = 커서 지점, 길게 = 유탄처럼 거리가 오가다 떼면 투척)
+        float _grenadeHoldStart = -1f;
+        float _aimTargetY = 1.3f, _aimTargetDist;       // 탄 연출: 조준 지점 높이·수평 거리
         float _lastThrowTime = -10f;
         bool _fireHeldPrev;
         LobPreview _preview;
@@ -210,8 +212,9 @@ namespace Blockov.Game
                 reloadPressed = kb.rKey.wasPressedThisFrame;
                 if (kb.digit1Key.wasPressedThisFrame || kb.numpad1Key.wasPressedThisFrame) slotPressed = 1;
                 else if (kb.digit2Key.wasPressedThisFrame || kb.numpad2Key.wasPressedThisFrame) slotPressed = 2;
-                else if (kb.digit3Key.wasPressedThisFrame || kb.numpad3Key.wasPressedThisFrame) slotPressed = 3;
-                else if (kb.digit5Key.wasPressedThisFrame || kb.numpad5Key.wasPressedThisFrame) slotPressed = 5;     // v13 수류탄
+                // 2026-12-10: 3 수류탄 · 4 붕대 (내부 코드는 그대로 5 = 수류탄, 3 = 붕대)
+                else if (kb.digit3Key.wasPressedThisFrame || kb.numpad3Key.wasPressedThisFrame) slotPressed = 5;
+                else if (kb.digit4Key.wasPressedThisFrame || kb.numpad4Key.wasPressedThisFrame) slotPressed = 3;
             }
             if (mouse != null)
             {
@@ -263,8 +266,11 @@ namespace Blockov.Game
             Vector3 aimPoint = default;     // v13: 수류탄 투척 지점 (쿼터뷰 = 커서 지면, 숄더뷰 = 가운데 레이가 닿은 곳)
             bool hasAimPoint = false;
             // 쿼터뷰: 가상 커서 레이가 처음 닿는 곳(적 몸통·윗면·벽, 없으면 지면). 숄더뷰와 같은 레이캐스트 → E 전환 때 같은 지점을 조준
-            bool hasGround = !touch && !shoulder && Rig != null && Rig.ScreenAimPoint(mouseScreen, out ground);
-            if (shoulder)
+            // 시점 전환 연출 중에는 카메라가 움직이므로 조준 방향을 그대로 둔다
+            bool transitioning = CameraRig.Transitioning;
+            bool hasGround = !touch && !shoulder && !transitioning && Rig != null && Rig.ScreenAimPoint(mouseScreen, out ground);
+            if (shoulder && transitioning) { }
+            else if (shoulder)
             {
                 // 숄더뷰·조준경 (24.1): 조준점은 화면 가운데 고정. 가운데 레이가 처음 닿는 곳을 향해 수평 방향으로 쏜다
                 Rig.ShoulderAimPoint(new Vector2(Screen.width * 0.5f, Screen.height * 0.5f), out var ap);
@@ -299,6 +305,16 @@ namespace Blockov.Game
             }
 
             if (hasGround) { aimPoint = ground; hasAimPoint = true; }
+            // v15 (game-spec 27.2): 탄은 총구(발 + 1.3m)에서 조준 지점 높이를 향한다 — 서버도 이 기울기로 바닥 정지·몸통 높이를 판정한다.
+            //  쿼터뷰: 바닥을 가리키면 그 바닥 + 1.3m (같은 높이끼리는 수평, 높은 곳에서는 커서 지점 가슴 높이로). 숄더뷰: 레이가 닿은 실제 높이
+            if (hasAimPoint)
+            {
+                float floorY = ObstacleMap.FloorAt(Mathf.FloorToInt(aimPoint.x), Mathf.FloorToInt(aimPoint.z));
+                bool onGround = aimPoint.y <= floorY + 0.15f;
+                _aimTargetY = !shoulder && onGround ? floorY + ObstacleMap.MuzzleHeight : aimPoint.y;
+                _aimTargetDist = Vector2.Distance(_pos, new Vector2(aimPoint.x, aimPoint.z));
+            }
+            else { _aimTargetY = _vs.Y + 1.3f; _aimTargetDist = 0f; }
             if (slotPressed == 1 || slotPressed == 2) { _grenadeMode = false; SwitchWeapon((byte)slotPressed); }
             else if (slotPressed == 3) { _grenadeMode = false; UseBandage(); }
             else if (slotPressed == 5) ToggleGrenade();
@@ -373,15 +389,22 @@ namespace Blockov.Game
             bool actBlocked = IsRolling || IsKnockedBack || IsDowned || Falling || !InputEnabled;
             if (_grenadeMode)
             {
-                // v13 수류탄 (25.2): 커서(숄더뷰는 가운데) 지점으로 투척. 예고선 표시
+                // 2026-12-11: 수류탄은 무기처럼 — 3으로 들고(손에 수류탄), 좌클릭을 누르는 동안 조준 방향으로 궤적이 보이며
+                // 착탄 거리가 4m ↔ 최대 거리를 오가고, 떼는 순간 그 거리로 던진다. 다 쓰면 총으로 돌아간다. 착탄 범위 원은 보여 주지 않는다
                 var gw = GameSession.ThrowWeapon;
-                if (gw == null || GameSession.Grenades == 0 || IsDowned) { _grenadeMode = false; _preview.Hide(); }
+                if (gw == null || GameSession.Grenades == 0 || IsDowned) { _grenadeMode = false; _grenadeHoldStart = -1f; _preview.Hide(); }
                 else
                 {
-                    Vector2 tgt = hasAimPoint ? new Vector2(aimPoint.x, aimPoint.z) : _pos + aimDir * gw.Range;
-                    tgt = ClampRange(tgt, gw.Range);
-                    ShowLobPreview(tgt, gw.BlastRadius);
-                    if (firePressed && !actBlocked && Time.time - _lastThrowTime >= GameSession.ThrowCooldown) ThrowGrenade(gw, tgt);
+                    if (firePressed && !actBlocked && Time.time - _lastThrowTime >= GameSession.ThrowCooldown) _grenadeHoldStart = Time.time;
+                    if (_grenadeHoldStart >= 0f)
+                    {
+                        float held = Time.time - _grenadeHoldStart + GameSession.LobHoldSeconds;     // 누르자마자 4m부터
+                        Vector2 lobTgt = _pos + aimDir * LobDistance(held, gw.Range);
+                        if (actBlocked) { _grenadeHoldStart = -1f; _preview.Hide(); }
+                        else if (fireHeld) ShowLobPreview(lobTgt, 0f);
+                        else { _grenadeHoldStart = -1f; ThrowGrenade(gw, lobTgt); }
+                    }
+                    else _preview.Hide();
                 }
             }
             else if (fw != null && fw.Kind == 1)
@@ -414,6 +437,7 @@ namespace Blockov.Game
                 else if (fireHeld && !GameSession.Reloading && CurrentAmmo() == 0 && fw != null && fw.MagazineSize > 0) StartReload();
             }
             if (!_grenadeMode && _lobHoldStart < 0f) _preview.Hide();
+            _view.HoldGrenade = _grenadeMode;
 
             UpdateAimLine(hasGround, ground, aimDir);
         }
@@ -457,25 +481,38 @@ namespace Blockov.Game
         Vector3 LobFrom() => new Vector3(_pos.x, _vs.Y + 1.3f, _pos.y);
         static Vector3 LobTo(Vector2 land) => new Vector3(land.x, ObstacleMap.FloorAt(Mathf.FloorToInt(land.x), Mathf.FloorToInt(land.y)) + 0.15f, land.y);
 
+        /// <summary>곡사 끝점 (3D): 유탄이 벽에 맞으면 맞은 높이, 그 외(수류탄은 벽 앞 바닥으로 떨어짐)는 바닥</summary>
+        Vector3 LobEnd(Vector2 tgt, bool launcher)
+        {
+            var hit = ObstacleMap.LobTrace(_pos, tgt, _vs.Y);
+            var p = LobTo(hit.Pos);
+            if (hit.Wall && launcher) p.y = hit.WallY;
+            return p;
+        }
+
         void ShowLobPreview(Vector2 tgt, float radius)
         {
-            var land = ObstacleMap.LobLanding(_pos, tgt);
-            _preview.Show(LobFrom(), LobTo(land), radius);
+            // 궤적은 벽에 맞는 자리까지 보여 준다 (유탄은 거기서 폭발, 수류탄은 거기서 바닥으로 떨어진다)
+            _preview.Show(LobFrom(), LobEnd(tgt, true), radius);
         }
 
         void ToggleGrenade()
         {
-            if (_grenadeMode) { _grenadeMode = false; return; }
+            if (_grenadeMode) return;      // 이미 들고 있음 (무기처럼: 1·2·4로 바꾼다)
             if (GameSession.ThrowWeapon == null || GameSession.Grenades == 0 || IsDowned) return;
             _grenadeMode = true;
             _lobHoldStart = -1f;
+            _grenadeHoldStart = -1f;
             StopSpin();
         }
 
         /// <summary>곡사·투척 보내기: 착탄 지점은 서버가 같은 규칙(LobLanding)으로 다시 계산한다. 내 화면은 바로 날린다 (SC_LOB은 나에게 오지 않는다)</summary>
         void SendLob(WeaponDef w, Vector2 tgt, float fuseSec)
         {
-            var land = ObstacleMap.LobLanding(_pos, tgt);
+            var end = LobEnd(tgt, w.Kind == 1);       // 유탄: 벽에 맞은 높이 / 수류탄: 벽 앞 바닥
+            var land = new Vector2(end.x, end.z);
+            var trace = ObstacleMap.LobTrace(_pos, tgt, _vs.Y);
+            Vector3? wallHit = trace.Wall && w.Kind == 2 ? new Vector3(land.x, trace.WallY, land.y) : (Vector3?)null;    // 수류탄: 벽에 맞고 툭
             float flight = GameSession.LobFlightMs(Vector2.Distance(_pos, land), w.Range) / 1000f;
             _shotSeq++;
             NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_LOB)
@@ -483,7 +520,9 @@ namespace Blockov.Game
                 .WriteFloat(_pos.x).WriteFloat(_pos.y)
                 .WriteFloat(tgt.x).WriteFloat(tgt.y)
                 .WriteUInt32(SendTimeMs()));
-            Explosives.SpawnLob(LobFrom(), LobTo(land), flight, fuseSec, w.Kind == 2);
+            Explosives.SpawnLob(LobFrom(), end, flight, fuseSec, w.Kind == 2, 0f, wallHit);     // 2026-12-11: 착탄 범위 원 없음
+            if (GameSession.Practice && PracticeRange.Instance != null)     // 연습장: 서버 대신 착탄(+지연) 뒤 폭발 (유탄 벽 맞음 = 그 높이)
+                PracticeRange.Instance.ScheduleExplosion(end.y > LobTo(land).y + 0.05f ? end : end + Vector3.up * 0.15f, w, flight + fuseSec);
             CancelBandage();
             LastFireTime = Time.time;
             GameSession.MilitiaStart = -100f; GameSession.MilitiaStartMs = -1; _view.MilitiaStart = -100f;
@@ -505,7 +544,7 @@ namespace Blockov.Game
             if (GameSession.Grenades > 0) GameSession.Grenades--;
             SendLob(gw, tgt, GameSession.GrenadeFuseSeconds);
             SoundManager.Play(SoundManager.Step, 0.8f);
-            _grenadeMode = false;
+            if (GameSession.Grenades == 0) _grenadeMode = false;     // 다 쓰면 총으로
             _preview.Hide();
         }
 
@@ -557,7 +596,7 @@ namespace Blockov.Game
             GameSession.Reloading = false;      // v10.2: 구르면 재장전이 끊긴다 (서버와 같음, 20.15)
             // 서버와 같은 계산: 0.25m 단위 직진, 엄폐물(반지름 그대로)에 닿으면 그 앞에서 멈춤
             StopSpin();
-            float dist = GameSession.RollDistance;      // v10: 거리 6m 고정
+            float dist = GameSession.RollDistance;      // 거리 고정 (GameSession.RollDistance, 서버 roll_distance)
             int steps = Mathf.Max(1, Mathf.CeilToInt(dist / 0.25f));
             float stepLen = dist / steps;
             Vector2 c = _pos;
@@ -689,6 +728,11 @@ namespace Blockov.Game
                 dir = new Vector2(aimDir.x * c - aimDir.y * s, aimDir.x * s + aimDir.y * c);
             }
             byte seed = (byte)Random.Range(0, 256);
+            // v15 기울기 (27.1·27.2): (조준 높이 − 총구 높이) / 조준 거리, 1.5m 안이면 수평. 0.01 단위 int8로 보내고 같은 값으로 그린다
+            float muzzleY = _vs.Y + ObstacleMap.MuzzleHeight;
+            int slopeRaw = _aimTargetDist > 1.5f ? Mathf.RoundToInt((_aimTargetY - muzzleY) / _aimTargetDist * 100f) : 0;
+            slopeRaw = Mathf.Clamp(slopeRaw, -ObstacleMap.SlopeMax, ObstacleMap.SlopeMax);
+            float slope = slopeRaw / 100f;
 
             net.Send(new PacketWriter(PacketType.CS_FIRE)
                 .WriteUInt32(_shotSeq)
@@ -696,10 +740,13 @@ namespace Blockov.Game
                 .WriteFloat(_pos.x).WriteFloat(_pos.y)
                 .WriteFloat(dir.x).WriteFloat(dir.y)
                 .WriteUInt32(viewTime)
-                .WriteByte(seed).WriteByte(0));
+                .WriteByte(seed).WriteByte((byte)(sbyte)slopeRaw));
 
             for (byte i = 0; i < w.Pellets; i++)
-                Projectile.Spawn(GameSession.MyPlayerId, _shotSeq, i, true, _pos, GameSession.PelletDir(dir, seed, i, w.SpreadDeg), w, _vs.Y);
+            {
+                var p = Projectile.Spawn(GameSession.MyPlayerId, _shotSeq, i, true, _pos, GameSession.PelletDir(dir, seed, i, w.SpreadDeg), w, _vs.Y);
+                p.SetVisualStart(_view.MuzzlePos, slope);
+            }
             SoundManager.Play(SoundManager.FireClip(w), 0.9f);
             if (w.MagazineSize > 0 && GameSession.Ammo[GameSession.AmmoSlot] == 0) StartReload();     // 다 쓰면 자동 재장전
 

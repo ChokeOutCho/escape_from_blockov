@@ -388,7 +388,7 @@ namespace Blockov.Game
         static readonly string[,] Controls =
         {
             { "WASD", "이동" }, { "마우스 / 좌클릭", "조준 / 사격 (유탄: 길게 누르면 곡사)" }, { "Space · Shift", "점프 · 구르기" }, { "E", "시점 전환 (쿼터뷰 ↔ 숄더뷰 · 저격총 조준경)" },
-            { "R", "재장전" }, { "1 · 2 · 3 · 5", "특수 무기 · 권총 · 붕대 · 수류탄" }, { "F", "비행기에서 뛰어내리기 · 살리기 · 무기 들기" },
+            { "R", "재장전" }, { "1 · 2 · 3 · 4", "특수 무기 · 권총 · 수류탄(꾹 눌러 던지기) · 붕대" }, { "F", "비행기에서 뛰어내리기 · 살리기 · 무기 들기" },
             { "Q · Z", "쿼터뷰 회전 (우클릭 끌기도 가능)" }, { "M", "전체 지도 (자기장·비행 경로)" }, { "← →", "사망 중 관전 대상 바꾸기" },
         };
 
@@ -402,7 +402,7 @@ namespace Blockov.Game
                 // 짧은 화면: 조작법 한 줄 (터치면 트윈 스틱 설명)
                 string tip = Application.isMobilePlatform
                     ? "<b>조작</b>  왼쪽 화면 끌기 이동(끝까지 = 달리기) · 오른쪽 화면 끌기 조준·사격 · 오른쪽 버튼 구르기·F·무기·붕대·지도"
-                    : "<b>조작</b>  WASD 이동 · Space 점프 · Shift 구르기 · E 시점 · 좌클릭 사격 · 1·2 무기 · 3 붕대 · 5 수류탄 · F 뛰어내리기 · M 지도";
+                    : "<b>조작</b>  WASD 이동 · Space 점프 · Shift 구르기 · E 시점 · 좌클릭 사격 · 1·2 무기 · 3 수류탄 · 4 붕대 · F 뛰어내리기 · M 지도";
                 GUI.Label(new Rect(x - UiKit.Px(120), y, fw + UiKit.Px(240), UiKit.Px(48)), tip, new GUIStyle(UiKit.Sized(UiKit.LabelCenter, 15)) { wordWrap = true });
                 y += UiKit.Px(56);
                 DrawNameAndButtons(x, y, fw);
@@ -454,6 +454,18 @@ namespace Blockov.Game
             if (TipButton(new Rect(x + half + UiKit.Px(10), y, half, UiKit.Px(50)), "진영전 파티", "최대 4명. 파티를 만들어 코드를 나눠 주거나, 받은 코드로 참가합니다. 빈 칸에는 봇을 넣을 수 있습니다.", UiKit.Sized(UiKit.Button, 20)))
                 _screen = Screen_.PartyMenu;
             GUI.enabled = true;
+            // 오프라인 연습장: 서버 연결 없이도 들어간다
+            y += UiKit.Px(60);
+            if (TipButton(new Rect(x, y, fw, UiKit.Px(44)), "연습장", "서버 없이 혼자 연습합니다. 과녁 5개(고정·이동)에 피해·DPS가 표시되고, 진열대에서 무기를 바꿉니다.", UiKit.Sized(UiKit.Button, 20))) StartPractice();
+        }
+
+        void StartPractice()
+        {
+            if (_loading) return;
+            GameSession.TitleMessage = null;
+            GameSession.StartPractice(CleanName());
+            _loading = true;
+            SceneManager.LoadSceneAsync(ArenaScene);
         }
 
         ////////////////////////////////////////////////////////////////

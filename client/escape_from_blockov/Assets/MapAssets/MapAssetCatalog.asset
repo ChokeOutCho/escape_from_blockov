@@ -292,4 +292,4 @@ MonoBehaviour:
     material: {fileID: 2100000, guid: 2efce5c5acec31a428df535d40d066af, type: 2}
   water: {fileID: 2100000, guid: 74ac4cf768ecf5a40bb287337e7675f2, type: 2}
   cliff: {fileID: 2100000, guid: 5ecbccc769632f84abed9d719be1d32d, type: 2}
-  coastCliffHeight: 2.5
+  coastCliffHeight: 7

@@ -28,6 +28,8 @@ namespace Blockov.Game
         static readonly Dictionary<string, AudioClip> _clips = new Dictionary<string, AudioClip>();
         static readonly Dictionary<string, int> _lastFrame = new Dictionary<string, int>();
 
+        internal static void ResetStatics() { _root = null; _voices = null; _lastFrame.Clear(); }
+
         static void Ensure()
         {
             if (_root != null) return;

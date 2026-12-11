@@ -37,6 +37,7 @@ namespace Blockov.EditorTools
         public static void BuildWebGL()
         {
             ApplyPlayerSettings();
+            Debug.Log(WeaponTableSync.Sync(true));     // 연습장 무기 표 사본 (Resources/Data/weapons.txt)
             var scenes = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray();
             Debug.Log("[BlockovBuild] scenes: " + string.Join(", ", scenes));
             var opts = new BuildPlayerOptions { scenes = scenes, locationPathName = OutputDir, target = BuildTarget.WebGL, options = BuildOptions.None };

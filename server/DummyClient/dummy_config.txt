@@ -49,7 +49,8 @@
     "stamina_regen_delay_ms": 0,
     "stamina_resume": 0,
     "revive_ms": 5000,
-    "roll_distance": 6.0,
+    "roll_distance": 7.2,
+    "roll_ms": 400,
     "view_cone_deg": 160,
 
     "obstacle_map": "../../map/v11/out/obstacles.bmp"

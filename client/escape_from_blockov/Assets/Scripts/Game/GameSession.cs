@@ -29,6 +29,8 @@ namespace Blockov.Game
         /// <summary>v13 (game-spec 25장): 0 직사 / 1 유탄(짧게 = 직사 후 폭발, 길게 = 곡사) / 2 투척(수류탄). 폭발 반경(m)</summary>
         public byte Kind;
         public float BlastRadius;
+        /// <summary>착탄 뒤 폭발까지(ms, 수류탄). 연습장 사본에서만 채운다 (서버는 SC_LOB.FuseMs로 보냄)</summary>
+        public ushort FuseMs;
         public bool Explosive => Kind != 0;
         public string Name;
     }
@@ -108,11 +110,117 @@ namespace Blockov.Game
         /// <summary>타이틀에 표시할 메시지 (입장 실패, 연결 끊김 사유 등)</summary>
         public static string TitleMessage;
 
-        public static bool InGame => NetworkManager.Instance != null && NetworkManager.Instance.CurrentState == NetworkManager.State.InGame;
+        public static bool InGame => Practice || (NetworkManager.Instance != null && NetworkManager.Instance.CurrentState == NetworkManager.State.InGame);
+
+        ////////////////////////////////////////////////////////////////
+        // 오프라인 연습장 (PracticeRange): 서버 없이 클라만으로. 무기 표는 Resources/Data/weapons.txt(서버 weapons.txt 사본)
+        ////////////////////////////////////////////////////////////////
+        public static bool Practice;
+        public const byte ModePractice = 255;
+        public const string BundledWeaponsPath = "Data/weapons";
+        /// <summary>서버 game_config.txt blast_min_mult (폭발 반경 끝 피해 배율)</summary>
+        public const float BlastMinMult = 0.3f;
+
+        /// <summary>타이틀 [연습장]: 서버 입장 대신 로컬 상태를 채운다. 맵은 PracticeRange.LoadMap</summary>
+        public static void StartPractice(string name)
+        {
+            Practice = true;
+            Mode = ModePractice;
+            MyPlayerId = 1;
+            MyName = string.IsNullOrEmpty(name) ? "연습생" : name;
+            RoomNo = 0;
+            MyTeam = TeamL;
+            MaxHp = 100; Hp = 100;          // 서버 max_hp
+            MoveSpeed = 9f;                 // 서버 move_speed
+            CharacterRadius = 0.5f;         // 서버 character_radius
+            SprintMultiplier = 1f;
+            Score = 0; Kills = 0; OnlineCount = 0;
+            Death = null;
+            Top3.Clear();
+            LoadBundledWeapons();
+            PistolWeaponId = 1;
+            foreach (var w in Weapons.Values) if (w.Slot == SlotPistol) { PistolWeaponId = w.Id; break; }
+            WeaponId = PistolWeaponId;
+            Equipped = SlotPistol;
+            SpecialWeaponId = 0;
+            SpecialDurability = 0;
+            Bandages = MaxBandages;
+            Grenades = MaxGrenades;
+            MilitiaStart = -100f; MilitiaStartMs = -1;
+            WarSession.Reset();
+            BrSession.Reset();
+            RefillAmmo();
+            EnterRealtime = UnityEngine.Time.realtimeSinceStartup;
+            PracticeRange.LoadMap();
+            SpawnX = PracticeRange.SpawnPos.x; SpawnZ = PracticeRange.SpawnPos.y;
+        }
+
+        /// <summary>플레이 시작마다 (PlaySessionReset): 이전 플레이의 연습장·방 상태를 지운다</summary>
+        internal static void ResetStatics()
+        {
+            Practice = false;
+            Mode = 0;
+            Death = null;
+            TitleMessage = null;
+            Reloading = false;
+            Weapons.Clear();
+            Top3.Clear();
+        }
+
+        public static void EndPractice()
+        {
+            if (!Practice) return;
+            Practice = false;
+            Mode = 0;
+            ObstacleMap.ResetToDefault();
+        }
+
+        /// <summary>서버 weapons.txt 형식: id name damage range speed intervalMs radius magazine reloadMs spreadDeg pellets pierce jitterDeg durability slot movePct spinUpMs [kind blastRadius fuseMs]</summary>
+        public static void LoadBundledWeapons()
+        {
+            Weapons.Clear();
+            var ta = UnityEngine.Resources.Load<UnityEngine.TextAsset>(BundledWeaponsPath);
+            if (ta == null) { UnityEngine.Debug.LogWarning("[Practice] Resources/" + BundledWeaponsPath + ".txt 없음"); return; }
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            foreach (var raw in ta.text.Split('\n'))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line[0] == '#') continue;
+                var t = line.Split(new[] { ' ', '\t' }, System.StringSplitOptions.RemoveEmptyEntries);
+                if (t.Length < 17) continue;
+                float F(int i) => float.Parse(t[i], inv);
+                int I(int i) => int.Parse(t[i], inv);
+                var d = new WeaponDef
+                {
+                    Id = (byte)I(0),
+                    Damage = (ushort)I(2),
+                    Range = F(3),
+                    ProjectileSpeed = F(4),
+                    FireIntervalMs = (ushort)I(5),
+                    ProjectileRadius = F(6),
+                    MagazineSize = (ushort)I(7),
+                    ReloadMs = (ushort)I(8),
+                    SpreadDeg = F(9),
+                    Pellets = (byte)UnityEngine.Mathf.Max(1, I(10)),
+                    Pierce = (byte)I(11),
+                    JitterDeg = F(12),
+                    Durability = 0,                 // 연습장: 내구도 없음 (서버도 v10부터 쓰지 않음)
+                    Slot = (byte)I(14),
+                    MoveMult = 1f + F(15) / 100f,
+                    SpinUpMs = (ushort)I(16),
+                };
+                if (t.Length >= 19) { d.Kind = (byte)I(17); d.BlastRadius = F(18); }
+                if (t.Length >= 20) d.FuseMs = (ushort)I(19);
+                d.Name = WeaponName(d.Id);
+                Weapons[d.Id] = d;
+            }
+            UnityEngine.Debug.Log($"[Practice] 무기 {Weapons.Count}종 (클라 사본)");
+        }
 
         /// <summary>SC_ENTER_GAME(Result=OK) 본문 파싱. Type·Result는 이미 읽힌 상태.</summary>
         public static void ReadEnter(PacketReader r)
         {
+            EndPractice();      // 실제 방에 들어가면 연습장 상태는 끝 (게임 맵을 다시 읽는다)
             MyPlayerId = r.ReadUInt32();
             RoomNo = r.ReadByte();
             SpawnX = r.ReadFloat();
@@ -239,7 +347,7 @@ namespace Blockov.Game
         // v13 곡사·투척 (game-spec 25장)
         public static byte Grenades;
         public const int MaxGrenades = 3;
-        public const float LobMinDist = 4f, LobCycleSeconds = 1.2f, LobHoldSeconds = 0.2f, ThrowCooldown = 0.8f;
+        public const float LobMinDist = 4f, LobCycleSeconds = 2.4f, LobHoldSeconds = 0.2f, ThrowCooldown = 0.8f;
         public const float GrenadeFuseSeconds = 1.2f;     // weapons.txt 수류탄 fuseMs (내 화면 연출용, 다른 사람 것은 SC_LOB.FuseMs)
         /// <summary>투척 무기 정의 (kind 2, 수류탄). 없으면 null</summary>
         public static WeaponDef ThrowWeapon { get { foreach (var w in Weapons.Values) if (w.Kind == 2) return w; return null; } }
@@ -253,7 +361,7 @@ namespace Blockov.Game
         public const float BandageSeconds = 3f;       // v10 서버 bandage_ms
         public const int BandageHeal = 30;            // 서버 bandage_heal (22.3)
         public const float BandageMoveMult = 0.5f;     // 붕대 사용 중 걷기 속도 배율 (21.4)
-        public const float RollSeconds = 0.25f, RollSpeedMult = 3f, RollDistance = 6f;   // v10: 거리 고정 6m (서버 roll_distance)      // v9: 구르기 쿨타임 없음 → 스태미나 (19.8)
+        public const float RollSeconds = 0.4f, RollSpeedMult = 2f, RollDistance = 7.2f;   // 팡팡 영상 기준(2026-12-10): 0.4초·7.2m = 걷기의 2배 속도 (서버 roll_ms·roll_distance)      // v9: 구르기 쿨타임 없음 → 스태미나 (19.8)
         // v9 스태미나 (서버 stamina_* 기본값과 같아야 한다, 19.8)
         // v10 (20.1): 달리기 없음. 구르기 게이지 2칸 = 스태미나 200, 1회 100, 한 칸 3초 회복 (서버 stamina_*)
         public const float StaminaMax = 200f, StaminaSprintPerSec = 0f, StaminaRoll = 100f, StaminaRegenPerSec = 33.34f, StaminaResume = 0f, StaminaRegenDelay = 0f;

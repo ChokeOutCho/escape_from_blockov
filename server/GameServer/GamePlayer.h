@@ -13,14 +13,14 @@ class PositionHistory
 public:
 	static const int CAPACITY = 64;
 
-	struct Entry { uint32_t t; float x, z, vx, vz; };
+	struct Entry { uint32_t t; float x, z, vx, vz, y; };     // v15: y = 발 높이 (탄 높이 판정, game-spec 27.4)
 
 	void Clear() { m_head = 0; m_count = 0; }
 	int Count() const { return m_count; }
 
-	void Add(uint32_t t, float x, float z, float vx, float vz)
+	void Add(uint32_t t, float x, float z, float vx, float vz, float y)
 	{
-		m_buf[m_head] = { t, x, z, vx, vz };
+		m_buf[m_head] = { t, x, z, vx, vz, y };
 		m_head = (m_head + 1) % CAPACITY;
 		if (m_count < CAPACITY) m_count++;
 	}
@@ -31,6 +31,28 @@ public:
 	}
 
 	uint32_t LastTime() const { return m_count ? At(m_count - 1).t : 0; }
+
+	// v15: 시각 t의 발 높이 (앞뒤 기록 사이 보간, 마지막 기록 뒤는 그 값). 기록이 없으면 false
+	bool YAt(uint32_t t, float& outY) const
+	{
+		if (m_count == 0) return false;
+		const Entry& newest = At(m_count - 1);
+		if ((int32_t)(t - newest.t) >= 0) { outY = newest.y; return true; }
+		for (int i = m_count - 2; i >= 0; i--)
+		{
+			const Entry& a = At(i);
+			if ((int32_t)(t - a.t) >= 0)
+			{
+				const Entry& b = At(i + 1);
+				int32_t span = (int32_t)(b.t - a.t);
+				float k = span > 0 ? (float)(int32_t)(t - a.t) / (float)span : 0.0f;
+				outY = a.y + (b.y - a.y) * k;
+				return true;
+			}
+		}
+		outY = At(0).y;
+		return true;
+	}
 
 	// 시각 t의 위치. 가장 오래된 기록 이전이면 false (판정 불가)
 	bool PosAt(uint32_t t, float& outX, float& outZ) const
@@ -81,6 +103,8 @@ struct ShotRecord
 	uint32_t seq;
 	uint8_t weaponId;
 	float ox, oz, dx, dz;
+	float y0, slope;        // v15: 탄 출발 높이(발 + 1.3)·기울기 (game-spec 27.1)
+	float groundStop;       // v15: 바닥·낮은 엄폐물에서 멈추는 수평 거리 (멈추지 않으면 사거리)
 	uint32_t viewTime;      // 클램프 후
 	uint32_t recvTime;
 	uint8_t hitCount[MAX_PELLETS];
@@ -288,5 +312,5 @@ public:
 		return (r.valid && r.seq == seq) ? &r : nullptr;
 	}
 
-	void RecordHistory(uint32_t now) { history.Add(now, x, z, vx, vz); }
+	void RecordHistory(uint32_t now) { history.Add(now, x, z, vx, vz, y); }
 };

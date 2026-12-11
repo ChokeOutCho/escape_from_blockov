@@ -21,6 +21,8 @@ namespace Blockov.Game
         public const byte TerrainHill = 1, TerrainRiver = 2, TerrainBridge = 3;
         public const byte Empty = 0, Low = 1, Wall = 2, Dest = 3;
         public const ushort NoCover = 0xFFFF;
+        /// <summary>올라설 수 없는 벽(벽·숲·고지 절벽)의 화면 높이 최소값 (2026-12-11: 낮은 구조물과 헷갈리지 않게, 5 → 7m). 곡사 벽 판정 높이도 이 값 (서버 ObstacleMap::LobWallHeight)</summary>
+        public const float BlockingWallMinHeight = 7f;
         public const string ResourcePath = "Map/obstacle_map";
 
         public struct RectCell
@@ -66,9 +68,45 @@ namespace Blockov.Game
             catch (Exception e) { Debug.LogException(e); }
         }
 
+        /// <summary>연습장 등 코드로 만든 맵 (게임 맵 대신). 타이틀로 돌아가면 ResetToDefault로 게임 맵을 다시 읽게 한다</summary>
+        public static bool Custom { get; private set; }
+
+        public static void LoadCustom(List<RectCell> rects, byte[] floor, uint hash)
+        {
+            _loadTried = true;
+            Custom = true;
+            Apply(rects, hash, new byte[0], new List<RectCell>());
+            LoadFloor(floor);
+        }
+
+        /// <summary>플레이 시작마다: 다음 EnsureLoaded에서 처음부터 다시 읽는다 (PlaySessionReset)</summary>
+        internal static void ResetStatics()
+        {
+            Custom = false;
+            _loadTried = false;
+            Loaded = false;
+            _floor = null;
+        }
+
+        /// <summary>코드로 만든 맵을 버리고 다음 EnsureLoaded에서 게임 맵을 다시 읽는다</summary>
+        public static void ResetToDefault()
+        {
+            if (!Custom) return;
+            Custom = false;
+            _loadTried = false;
+            Loaded = false;
+            _floor = null;
+        }
+
         public static void Load(byte[] data)
         {
             var rects = ReadRects(data, out uint hash, out byte[] coverHp, out var terrainRects);
+            Custom = false;
+            Apply(rects, hash, coverHp, terrainRects);
+        }
+
+        static void Apply(List<RectCell> rects, uint hash, byte[] coverHp, List<RectCell> terrainRects)
+        {
             TerrainRects.Clear();
             TerrainRects.AddRange(terrainRects);
             int words = (SizeX * SizeZ + 63) / 64;
@@ -265,20 +303,68 @@ namespace Blockov.Game
         }
 
         /// <summary>v13 곡사 착탄 (서버 LobLanding과 같음): a→b를 0.25m 간격으로 따라가다 벽(Wall) 칸에 닿으면 그 앞 지점. 낮은 엄폐물·파괴 가능·물은 넘어간다</summary>
-        public static Vector2 LobLanding(Vector2 a, Vector2 b)
+        /// <summary>곡사 포물선: 시작 = 발 + 1.3m, 끝 = 착탄 칸 바닥 + 0.15m, 꼭대기 높이 = max(2, 거리 × 0.35) (서버와 같음)</summary>
+        public const float LobStartHeight = 1.3f, LobEndHeight = 0.15f;
+        public static float LobArcHeight(float dist) => Mathf.Max(2f, dist * 0.35f);
+
+        public struct LobHit
+        {
+            public Vector2 Pos;     // 착탄 2D (벽에 맞았으면 벽면 바로 앞)
+            public bool Wall;       // 벽에 맞음
+            public float WallY;     // 맞은 높이 (Wall일 때)
+        }
+
+        /// <summary>
+        /// 곡사 착탄 (2026-12-11, 서버 ObstacleMap::LobLanding과 같은 식): a(발 높이 ay) → b 포물선을 0.25m 간격으로 따라가며
+        /// 벽 칸을 BlockingWallMinHeight(7m)보다 낮게 지나면 벽에 맞음(그 앞 지점·맞은 높이), 높게 지나면 넘어간다. 끝까지 가면 마지막 빈 지점.
+        /// 유탄은 벽에 맞은 높이에서 폭발, 수류탄은 벽 앞 바닥으로 떨어진다
+        /// </summary>
+        public static LobHit LobTrace(Vector2 a, Vector2 b, float ay)
         {
             float dx = b.x - a.x, dz = b.y - a.y;
             float len = Mathf.Sqrt(dx * dx + dz * dz);
             int n = Mathf.Min(4000, Mathf.CeilToInt(len / 0.25f));
-            Vector2 l = a;
+            var hit = new LobHit { Pos = a };
+            if (n <= 0) return hit;
+            float y0 = ay + LobStartHeight;
+            float y1 = FloorAt(Mathf.FloorToInt(b.x), Mathf.FloorToInt(b.y)) + LobEndHeight;
+            float arc = LobArcHeight(len);
             for (int i = 1; i <= n; i++)
             {
                 float t = (float)i / n;
                 float px = a.x + dx * t, pz = a.y + dz * t;
-                if (Loaded && BlocksBullet(Mathf.FloorToInt(px), Mathf.FloorToInt(pz))) break;     // _bullet = Wall만
-                l = new Vector2(px, pz);
+                if (Loaded && BlocksBullet(Mathf.FloorToInt(px), Mathf.FloorToInt(pz)))     // _bullet = Wall만
+                {
+                    float y = y0 + (y1 - y0) * t + 4f * arc * t * (1f - t);
+                    if (y < BlockingWallMinHeight) { hit.Wall = true; hit.WallY = y; return hit; }     // 벽에 맞음
+                    continue;                                                                       // 넘어감
+                }
+                hit.Pos = new Vector2(px, pz);
             }
-            return l;
+            return hit;
+        }
+
+        public static Vector2 LobLanding(Vector2 a, Vector2 b, float ay) => LobTrace(a, b, ay).Pos;
+
+        // ---- v15 탄 높이 (game-spec 27장, 서버 ObstacleMap과 같은 값·식) ----
+        public const float MuzzleHeight = 1.3f;                     // 탄 출발 = 발 + 1.3m
+        public const float BodyBelow = 0.3f, BodyAbove = 2.3f;      // 몸통 판정 = [발 - 0.3, 발 + 2.3]
+        public const int SlopeMax = 60;                             // Slope(int8, tan × 100) 범위 ±60
+
+        /// <summary>
+        /// 탄 높이(y0 + slope × d)가 칸 윗면(올라설 수 있는 낮은 칸 = 바닥 높이, 그 밖 0)보다 낮아지는 첫 수평 거리 (0.1m 단위).
+        /// 벽·파괴 가능 엄폐물은 보지 않는다(RaycastBullet). 멈추지 않으면 maxDist. 서버 ObstacleMap::BulletGroundStop과 같은 식
+        /// </summary>
+        public static float BulletGroundStop(Vector2 a, Vector2 dir, float y0, float slope, float maxDist)
+        {
+            if (!Loaded) return maxDist;
+            for (float d = 0.1f; d < maxDist; d += 0.1f)
+            {
+                float y = y0 + slope * d;
+                float top = FloorAt(Mathf.FloorToInt(a.x + dir.x * d), Mathf.FloorToInt(a.y + dir.y * d));
+                if (y < top) return d;
+            }
+            return maxDist;
         }
 
         /// <summary>셀의 엄폐물 id (없으면 -1)</summary>

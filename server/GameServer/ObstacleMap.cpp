@@ -366,18 +366,30 @@ bool ObstacleMap::StepMove(VState& s, float ax, float az, float bx, float bz, fl
 	return ok;
 }
 
-void ObstacleMap::LobLanding(float ax, float az, float bx, float bz, float& lx, float& lz) const
+void ObstacleMap::LobLanding(float ax, float az, float ay, float bx, float bz, float& lx, float& lz, float& hitY, bool& hitWall) const
 {
+	hitY = 0; hitWall = false;
 	float dx = bx - ax, dz = bz - az;
 	float len = sqrtf(dx * dx + dz * dz);
 	int n = (int)ceilf(len / 0.25f);
 	if (n > 4000) n = 4000;
 	lx = ax; lz = az;
+	if (n <= 0) return;
+	// 2026-12-11: 포물선 높이로 벽을 넘거나 벽에 맞는다
+	float y0 = ay + LobStartHeight;
+	float y1 = FloorAt((int)floorf(bx), (int)floorf(bz)) + LobEndHeight;
+	float arc = len * 0.35f;
+	if (arc < 2.0f) arc = 2.0f;
 	for (int i = 1; i <= n; i++)
 	{
 		float t = (float)i / (float)n;
 		float px = ax + dx * t, pz = az + dz * t;
-		if (At((int)floorf(px), (int)floorf(pz)) == WALL) break;
+		if (At((int)floorf(px), (int)floorf(pz)) == WALL)
+		{
+			float y = y0 + (y1 - y0) * t + 4.0f * arc * t * (1.0f - t);
+			if (y < LobWallHeight) { hitWall = true; hitY = y; return; }      // 벽에 맞음 → 마지막 빈 지점(벽면 바로 앞), 맞은 높이 y
+			continue;                            // 벽 위로 넘어감
+		}
 		lx = px; lz = pz;
 	}
 }
@@ -395,6 +407,19 @@ float ObstacleMap::BulletDistance(float ax, float az, float dx, float dz, float 
 			int id = CoverAt(cx, cz);
 			if (!(destroyed && id >= 0 && destroyed[id])) return d;
 		}
+	}
+	return maxDist;
+}
+
+float ObstacleMap::BulletGroundStop(float ax, float az, float y0, float slope, float dx, float dz, float maxDist) const
+{
+	if (!m_loaded) return maxDist;
+	for (float d = 0.1f; d < maxDist; d += 0.1f)
+	{
+		float y = y0 + slope * d;
+		int cx = (int)floorf(ax + dx * d), cz = (int)floorf(az + dz * d);
+		float top = At(cx, cz) == LOW ? FloorAt(cx, cz) : 0.0f;
+		if (y < top) return d;
 	}
 	return maxDist;
 }

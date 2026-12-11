@@ -38,8 +38,9 @@ escape_from_blockov 게임 서버 (명세 `GAME_SPEC.md`). NetLib(`../ContentEch
 | `test/v11` 10513 | `node test/v11_test.js 127.0.0.1 10513` — v11 실제 맵: 영토 13거점·깃발·부활 거점, 연결표 인접, 점령, 승리·초기화 |
 | `test/v11` 10513 | `node test/v12_test.js 127.0.0.1 10513` — v12 송신 시각 검증: `SC_MOVE.TimeMs`·`SC_ROLL.StartTimeMs` (game-spec 23장) |
 | `test/v13` 10514 | `node test/v13_test.js 127.0.0.1 10514` — v13 높이 필드·점프 (game-spec 24장): 바닥 해시, 점프 없이 막힘, 점프로 모래주머니 위 착지, 윗면 걷기·제자리 점프, 공중 점프 거부, 떨어지기, 구르기 |
-| `test/v13` 10514 | `node test/v13_blast_test.js 127.0.0.1 10514` — v13 유탄발사기(직사·곡사)·수류탄·폭발·아군/본인 피해·넉백 (game-spec 25장). `test/v13` 설정은 기본 무기 = 유탄발사기, 수류탄 3 |
+| `test/v13` 10514 | `node test/v13_blast_test.js 127.0.0.1 10514` — v13 유탄발사기(직사·곡사)·수류탄·폭발·아군/본인 피해·넉백·곡사 벽 넘기 (game-spec 25장). `test/v13` 설정은 기본 무기 = 유탄발사기, 수류탄 3 |
 | (서버 없음) | 높이 공통 벡터: `g++ -std=c++20 -I. test/height_vectors_gen.cpp ObstacleMap.cpp -o hvgen` → `./hvgen ../../map/v11/out/obstacles.bmp ../../map/v11/out/floor.raw > test/height_vectors.json`. 클라는 Unity 메뉴 `Blockov/Test/Height Vectors`로 같은 결과인지 확인 |
+| `test/v15` 10517 | `node test/v15_test.js 127.0.0.1 10517` — v15 탄 높이 판정 (game-spec 27장): Slope 전달·자르기, 머리 위로 지나간 탄·바닥에서 멈춘 탄의 명중 보고 무시(위반 아님), 높은 곳(모래주머니 1.0m)에서 쏘기. `test/v13`과 같고 기본 무기 = 권총 |
 | `test/br` 10515 | `node test/br_test.js 127.0.0.1 10515` — v14 생존전 뼈대 (game-spec 26장): 모드 입장·더미 허브 빈자리 요청·대기실 피해 없음·비행기·낙하·착지·자기장·순위·대기실 복귀. 정원 4·빠른 비행기·자기장 1단계 |
 | `test/br_dummy` 10516 | 더미만으로 생존전 판 반복 (`br_min_humans` 0, 정원 12): `../DummyClient/test/linux_harness.cpp`를 `<port> 70 fill 0 blockov-dummy <map> 0`으로 |
 | ~~`test/war` 10505 · `test/war_win` 10508~~ | v10 구역 격자(7×5) 전용 — v11에서 폐기, `v11_test.js`로 대체 |

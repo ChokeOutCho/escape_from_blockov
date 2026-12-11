@@ -66,6 +66,7 @@ namespace Blockov.Game
                 Debug.LogWarning($"[CoverManager] Resources/{MaterialPath} 없음 → 공용 Lit 머티리얼 사용");
                 mat = RuntimeMaterials.Lit;
             }
+            mat = OccluderFade.Convert(mat);      // 팡팡식 벽 반투명 (캐릭터를 가리면 디더 구멍)
             _mpbIntact = new MaterialPropertyBlock();
             _mpbBroken = new MaterialPropertyBlock();
             var broken = new Color(0.36f, 0.2f, 0.16f);

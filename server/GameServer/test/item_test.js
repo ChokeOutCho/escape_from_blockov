@@ -89,7 +89,7 @@ class Bot {
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
   async enter(name, team = nextTeam()) {
     this.team = team;
-    this.send(new W(T.CS_ENTER_GAME).u32(14).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0).u16(0));
+    this.send(new W(T.CS_ENTER_GAME).u32(15).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0).u16(0));
     this.me = await this.wait(T.SC_ENTER_GAME);
     this.x = this.me.x; this.z = this.me.z; this.id = this.me.id;
     const sent = this.now(); this.send(new W(T.CS_PING).u32(sent));

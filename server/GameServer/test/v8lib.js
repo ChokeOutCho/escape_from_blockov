@@ -56,7 +56,7 @@ function parse(p) {
     case T.SC_KNOCKBACK: Object.assign(m, { id: p.readUInt32LE(2), sx: p.readFloatLE(6), sz: p.readFloatLE(10), ex: p.readFloatLE(14), ez: p.readFloatLE(18), t: p.readUInt32LE(22), dur: p.readUInt16LE(26), y: p[28] / 10 }); break;
     case T.SC_ROLL: Object.assign(m, { id: p.readUInt32LE(2), sx: p.readFloatLE(6), sz: p.readFloatLE(10), ex: p.readFloatLE(14), ez: p.readFloatLE(18), t: p.length >= 26 ? p.readUInt32LE(22) : null }); break;
     case T.SC_CORRECT: Object.assign(m, { x: p.readFloatLE(2), z: p.readFloatLE(6), seq: p.readUInt16LE(10) }); break;
-    case T.SC_FIRE: Object.assign(m, { shooter: p.readUInt32LE(2), seq: p.readUInt32LE(6) }); break;
+    case T.SC_FIRE: Object.assign(m, { shooter: p.readUInt32LE(2), seq: p.readUInt32LE(6), weapon: p[10], slope: p.length >= 29 ? p.readInt8(28) : 0 }); break;   // v15 + Slope
     case T.SC_DAMAGE: Object.assign(m, { attacker: p.readUInt32LE(2), victim: p.readUInt32LE(6), seq: p.readUInt32LE(10), dmg: p.readUInt16LE(14), hp: p.readUInt16LE(16) }); break;
     case T.SC_DIE: Object.assign(m, { victim: p.readUInt32LE(2), killer: p.readUInt32LE(6) }); break;
     case T.SC_SCORE: Object.assign(m, { score: p.readUInt32LE(2), kills: p.readUInt16LE(6) }); break;
@@ -106,6 +106,8 @@ class Bot {
   connect() {
     return new Promise((res, rej) => {
       this.s = net.connect(this.port, this.host, res); this.s.on('error', rej);
+      // Nagle 끔: 켜져 있으면 Windows 지연 ACK(약 200ms) 동안 핑이 묶여 시계 추정이 미래로 어긋난다 (CS_FIRE 미래 시각 거부)
+      this.s.setNoDelay(true);
       this.s.on('data', d => {
         this.buf = Buffer.concat([this.buf, d]);
         while (this.buf.length >= 5) {
@@ -133,20 +135,31 @@ class Bot {
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
   last(type, pred = () => true) { for (let i = this.all.length - 1; i >= 0; i--) if (this.all[i].type === type && pred(this.all[i])) return this.all[i]; return null; }
   // v8 입장: team 0 L / 1 R, mode 0 혼자 / 1 생성 / 2 참가, code 6자, token 16자
-  enterPacket(name, team = 0, mode = 0, code = '', token = '', version = 14, gameMode = 0, squad = 0) {
+  enterPacket(name, team = 0, mode = 0, code = '', token = '', version = 15, gameMode = 0, squad = 0) {
     return new W(T.CS_ENTER_GAME).u32(version).name(name).u8(team).u8(mode).ascii(code, 6).ascii(token, 16).u8(gameMode).u8(squad);   // v14 + Mode, Squad
   }
   async enter(name, team = 0, mode = 0, code = '', token = '', gameMode = 0) {
-    this.send(this.enterPacket(name, team, mode, code, token, 14, gameMode));
+    this.send(this.enterPacket(name, team, mode, code, token, 15, gameMode));
     this.me = await this.wait(T.SC_ENTER_GAME);
     if (!this.me || this.me.result !== 0) return this.me;
     this.x = this.me.x; this.z = this.me.z; this.id = this.me.id; this.team = this.me.team;
-    const sent = this.now(); this.send(new W(T.CS_PING).u32(sent));
-    const pg = await this.wait(T.SC_PONG);
-    this.offset = pg.server + (this.now() - sent) / 2 - this.now();
+    await this.syncClock();
     return this.me;
   }
   now() { return Date.now() - this.t0; }
+  // 서버 시각 추정: 핑 4번 중 왕복이 가장 짧은 것 (서버 Content 틱 대기·네트워크 지연이 가장 적은 표본)
+  async syncClock(n = 4) {
+    let best = null;
+    for (let i = 0; i < n; i++) {
+      const sent = this.now(); this.send(new W(T.CS_PING).u32(sent));
+      const pg = await this.wait(T.SC_PONG, m => m.client === (sent >>> 0), 1000);
+      if (!pg) continue;
+      const rtt = this.now() - sent;
+      if (!best || rtt < best.rtt) best = { rtt, offset: pg.server + rtt / 2 - this.now() };
+      await sleep(20);
+    }
+    if (best) { this.offset = best.offset; this.rtt = best.rtt; }
+  }
   serverNow() { return Math.floor(this.now() + this.offset); }
   move(x, z, vx, vz) { this.x = x; this.z = z; this.send(new W(T.CS_MOVE).f(x).f(z).f(vx).f(vz).f(0).u16(++this.moveSeq).u32(0)); }
   async walkTo(tx, tz, stopDist = 0.3) {
@@ -162,14 +175,12 @@ class Bot {
   }
   capture(regionNo, begin = 1) { this.send(new W(T.CS_CAPTURE).u8(begin).u8(regionNo)); }
   // v9 로비 (입장 전)
-  lobbyCreate(name, version = 14) { this.send(new W(T.CS_LOBBY_CREATE).u32(version).name(name)); }
-  lobbyJoin(name, code, version = 14) { this.send(new W(T.CS_LOBBY_JOIN).u32(version).name(name).ascii(code, 6)); }
+  lobbyCreate(name, version = 15) { this.send(new W(T.CS_LOBBY_CREATE).u32(version).name(name)); }
+  lobbyJoin(name, code, version = 15) { this.send(new W(T.CS_LOBBY_JOIN).u32(version).name(name).ascii(code, 6)); }
   // 입장 시퀀스 뒤 위치·id 채우기 (로비 시작으로 들어간 경우)
   async adopt(me) {
     this.me = me; this.x = me.x; this.z = me.z; this.id = me.id; this.team = me.team;
-    const sent = this.now(); this.send(new W(T.CS_PING).u32(sent));
-    const pg = await this.wait(T.SC_PONG);
-    if (pg) this.offset = pg.server + (this.now() - sent) / 2 - this.now();
+    await this.syncClock();
   }
   fire(tx, tz) {
     const dx = tx - this.x, dz = tz - this.z, d = Math.hypot(dx, dz) || 1;
