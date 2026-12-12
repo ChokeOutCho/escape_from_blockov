@@ -56,12 +56,9 @@ void BattleContent::BrLoadout(GamePlayer* p, uint32_t now)
 {
 	int wid = m_cfg.brWeaponId >= 0 ? m_cfg.brWeaponId : m_cfg.defaultWeaponId;
 	if (!m_weapons.Find((uint8_t)wid)) wid = m_cfg.defaultWeaponId;
-	p->weaponId = (uint8_t)wid;
-	p->equipped = SLOT_PISTOL;
-	p->specialWeaponId = 0;
-	p->specialDurability = 0;
+	GiveBrLoadout(p);         // v16 (29장): 장비·인벤토리 초기화 + 붕대·br_grenades·br_start_items
+	if (p->specialWeaponId == 0) { p->weaponId = (uint8_t)wid; p->equipped = SLOT_PISTOL; }
 	RefillAmmo(p);
-	p->grenades = m_weapons.Throwable() ? (uint8_t)std::clamp(m_cfg.brGrenades, 0, std::max(0, m_cfg.maxGrenades)) : 0;
 	p->brStage = BR_STAGE_NONE;
 	p->fallUntil = 0;
 	p->autoDropAt = 0;

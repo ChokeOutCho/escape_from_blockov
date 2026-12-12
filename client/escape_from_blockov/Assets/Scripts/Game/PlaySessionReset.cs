@@ -18,6 +18,7 @@ namespace Blockov.Game
             VirtualCursor.ResetStatics();
             SoundManager.ResetStatics();
             OccluderFade.ResetStatics();
+            SmokeCloud.ResetStatics();
             WarSession.Reset();
             BrSession.Reset();
         }

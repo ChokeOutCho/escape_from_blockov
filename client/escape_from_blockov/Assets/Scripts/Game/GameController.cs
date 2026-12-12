@@ -52,6 +52,8 @@ namespace Blockov.Game
         public bool Disconnected { get; private set; }
         /// <summary>M 키로 전체 맵 표시 토글</summary>
         public bool ShowMinimap { get; set; }
+        /// <summary>v16 Tab 장비창·인벤토리 (game-spec 29.2). 열려 있으면 마우스 잠금을 풀고 사격하지 않는다 (이동은 된다)</summary>
+        public bool ShowInventory { get; set; }
 
         readonly Dictionary<uint, RemoteCharacter> _remotes = new Dictionary<uint, RemoteCharacter>();
         readonly List<Projectile> _observerShots = new List<Projectile>();
@@ -149,6 +151,24 @@ namespace Blockov.Game
             net.StateChanged -= OnStateChanged;
         }
 
+        /// <summary>
+        /// v16 (29.1): 서버는 60m 섹터 3x3(최소 60m)을 보내지만 화면 구석은 그보다 멀리 보인다 → 다른 캐릭터는
+        /// 카메라 기준점(내 캐릭터·관전 대상)에서 수평 58m 밖이면 숨기고 56m 안에 들어오면 보인다. 섹터 경계에서 갑자기 생기는 것이 보이지 않게
+        /// </summary>
+        public const float CullHide = 58f, CullShow = 56f;
+        void UpdateDistanceCull()
+        {
+            Vector3 c = Rig != null && Rig.Target != null ? Rig.Target.position : (LocalView != null ? LocalView.transform.position : Vector3.zero);
+            var me = new Vector2(c.x, c.z);
+            foreach (var rc in _remotes.Values)
+            {
+                if (rc == null) continue;
+                float d2 = (rc.PosXZ - me).sqrMagnitude;
+                float lim = rc.FogVisible ? CullHide : CullShow;
+                rc.SetFogVisible(d2 <= lim * lim);
+            }
+        }
+
         void Update()
         {
 #if ENABLE_INPUT_SYSTEM
@@ -158,9 +178,12 @@ namespace Blockov.Game
             // v10.2: 디버그 키는 Alt (20.15)
             bool alt = kb != null && (kb.leftAltKey.isPressed || kb.rightAltKey.isPressed);
             if (alt && kb.pKey.wasPressedThisFrame && Rig != null) Rig.ResetView();            // 카메라 기본값
-            if (kb != null && kb.escapeKey.wasPressedThisFrame) ShowMinimap = false;   // Esc로 맵 닫기 (21.3)
+            if (kb != null && kb.escapeKey.wasPressedThisFrame) { ShowMinimap = false; ShowInventory = false; }   // Esc로 맵·장비창 닫기 (21.3)
+            if (kb != null && kb.tabKey.wasPressedThisFrame && !LocalDead && !WebTextInput.IsOpen) ShowInventory = !ShowInventory;     // v16 (29.2)
+            if (LocalDead) ShowInventory = false;
 #endif
             if (TouchControls.Active && TouchControls.Instance.ConsumeMap() && !GameSession.Practice) ShowMinimap = !ShowMinimap;
+            UpdateDistanceCull();
             _hits.Update();
             _observerShots.RemoveAll(p => p == null);
             if (LocalDead) UpdateSpectate();
@@ -260,6 +283,9 @@ namespace Blockov.Game
                     GameSession.ReadInventory(r);
                     if (Local != null) Local.OnInventory();
                     break;
+                case PacketType.SC_ITEM_DEFS: GameSession.ReadItemDefs(r); break;      // v16 (29장)
+                case PacketType.SC_EQUIP_DUR: GameSession.ReadEquipDur(r); break;
+                case PacketType.SC_SMOKE: OnSmoke(r); break;
                 case PacketType.SC_ROLL: OnRoll(r); break;
                 case PacketType.SC_JUMP: OnJump(r); break;
                 case PacketType.SC_LOB: OnLob(r); break;
@@ -364,9 +390,23 @@ namespace Blockov.Game
             float tx = r.ReadFloat(), tz = r.ReadFloat(), ty = r.ReadByte() * 0.1f;
             r.ReadUInt32();                         // start (서버 시각)
             float flight = r.ReadUInt16() / 1000f, fuse = r.ReadUInt16() / 1000f;
-            bool grenade = GameSession.Weapons.TryGetValue(weapon, out var w) && w.Kind == 2;
+            bool grenade = GameSession.Weapons.TryGetValue(weapon, out var w) && (w.Kind == 2 || w.Kind == 3);     // v16 연막탄도 던지는 것
             Explosives.SpawnLob(new Vector3(ox, oy + 1.3f, oz), new Vector3(tx, ty + 0.15f, tz), flight, fuse, grenade, 0f);     // 2026-12-11: 착탄 범위 원 없음
             SoundManager.PlayAt(grenade ? SoundManager.Step : SoundManager.Shotgun, new Vector2(ox, oz));
+        }
+
+        /// <summary>v16 SC_SMOKE (29.5): 연막 (방 전체, 시작·끝은 서버 시각)</summary>
+        void OnSmoke(PacketReader r)
+        {
+            r.ReadUInt32();
+            float x = r.ReadFloat(), z = r.ReadFloat(), y = r.ReadByte() * 0.1f;
+            float radius = r.ReadByte() * 0.1f;
+            double start = r.ReadUInt32(), end = r.ReadUInt32();
+            var net = NetworkManager.Instance;
+            double now = net != null ? net.EstServerNow : start;
+            float left = (float)((end - now) / 1000.0);
+            if (left <= 0.2f) return;
+            SmokeCloud.Spawn(new Vector3(x, y, z), radius, left, (float)((now - start) / 1000.0));
         }
 
         /// <summary>v13 SC_EXPLOSION (25.3): 폭발 연출·소리. 피해·넉백은 SC_DAMAGE·SC_KNOCKBACK</summary>

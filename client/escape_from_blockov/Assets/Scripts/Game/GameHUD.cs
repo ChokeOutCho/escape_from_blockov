@@ -144,6 +144,7 @@ namespace Blockov.Game
             foreach (var rc in _gc.RemoteCharacters)
             {
                 if (rc == null || rc.IsDying || !rc.FogVisible || rc.IsAlly) continue;
+                if (_gc.LocalView != null && SmokeCloud.Blocks(_gc.LocalView.PosXZ, rc.PosXZ)) continue;     // v16 연막 너머는 조준선이 빨개지지 않음
                 Vector3 b = cam.WorldToScreenPoint(rc.transform.position + Vector3.up * 1.0f);
                 if (b.z >= 0 && (new Vector2(b.x, b.y) - mouse.Value).sqrMagnitude <= hr * hr) { hover = true; break; }
             }
@@ -231,6 +232,7 @@ namespace Blockov.Game
         static readonly bool[] s_pipWasReady = { true, true };
         void DrawRollPips(float x, float y)
         {
+            if (GameSession.StaminaRoll <= 0f) return;   // 2026-12-12: 구르기 횟수·쿨타임 없음 → 게이지 숨김
             var lp = _gc.Local;
             if (lp == null || _gc.LocalView == null || _gc.LocalView.IsDowned) return;
             float r = UiKit.Px(5), gapX = UiKit.Px(15);
@@ -470,6 +472,7 @@ namespace Blockov.Game
             void Plate(CharacterView v, bool local)
             {
                 if (v == null || v.IsDying || !v.FogVisible) return;     // v10: 시야 밖이면 이름·체력 없음
+                if (!local && !v.IsAlly && _gc.LocalView != null && SmokeCloud.Blocks(_gc.LocalView.PosXZ, v.PosXZ)) return;     // v16 연막 너머
                 Vector3 sp = cam.WorldToScreenPoint(v.transform.position + Vector3.up * (v.IsDowned ? 1.4f : 2.4f));
                 if (sp.z < 0 || sp.x < -100 || sp.x > Screen.width + 100 || sp.y < -100 || sp.y > Screen.height + 100) return;
                 float x = sp.x, y = Screen.height - sp.y;
@@ -1085,12 +1088,22 @@ namespace Blockov.Game
             var bar = new Rect(r.x + UiKit.Px(104), r.y + (h - UiKit.Px(24)) * 0.5f, w - UiKit.Px(104) - rightW - UiKit.Px(22), UiKit.Px(24));
             Color col = t > 0.5f ? UiKit.Mint : t > 0.25f ? UiKit.Gold : Color.Lerp(UiKit.Danger, Color.white, 0.25f * (0.5f + 0.5f * Mathf.Sin(Time.time * 8f)));
             UiKit.PillBar(bar, t, col, UiKit.Track);
+            // v16 (29.3): 방탄복 = HP 바 위 얇은 파랑 막대 (남은 내구도) + "방탄복 Lv2"
+            var vd = GameSession.VestDef;
+            if (vd != null && vd.V2 > 0)
+            {
+                float vt = Mathf.Clamp01(GameSession.Equip[Blockov.Net.NetConst.EquipVest].Dur / (float)vd.V2);
+                var vb = new Rect(bar.x + UiKit.Px(70), bar.y - UiKit.Px(11), bar.width - UiKit.Px(70), UiKit.Px(7));
+                UiKit.PillBar(vb, vt, vt > 0f ? new Color(0.35f, 0.6f, 1f) : UiKit.InkSoft, UiKit.Track);
+                var vs = UiKit.InkStyle(11, TextAnchor.MiddleLeft, false);
+                GUI.Label(new Rect(bar.x, vb.y - UiKit.Px(5), UiKit.Px(70), UiKit.Px(16)), $"방탄복 Lv{vd.Level}", vs);
+            }
             UiKit.Rect(new Rect(r.xMax - rightW - UiKit.Px(6), r.y + UiKit.Px(14), Mathf.Max(2f, UiKit.Px(3)), h - UiKit.Px(28)), UiKit.InkSoft);
 
             // 오른쪽: 지금 손에 든 것 + 쿨타임
             var lp = _gc.Local;
             string name, sub;
-            if (lp != null && lp.GrenadeMode) { name = GameSession.ThrowWeapon != null ? GameSession.WeaponName(GameSession.ThrowWeapon.Id) : "수류탄"; sub = $"남은 {GameSession.Grenades}개"; }
+            if (lp != null && lp.GrenadeMode) { name = GameSession.ThrowWeapon != null ? GameSession.WeaponName(GameSession.ThrowWeapon.Id) : "투척"; sub = $"남은 {GameSession.Grenades}개"; }
             else
             {
                 byte wid = GameSession.Equipped == GameSession.SlotSpecial ? GameSession.SpecialWeaponId : GameSession.PistolWeaponId;
@@ -1154,7 +1167,7 @@ namespace Blockov.Game
                         break;
                     case 2:
                         selected = gm; empty = GameSession.ThrowWeapon == null || GameSession.Grenades == 0;
-                        title = GameSession.ThrowWeapon != null ? GameSession.WeaponName(GameSession.ThrowWeapon.Id) : "수류탄";
+                        title = GameSession.ThrowWeapon != null ? GameSession.WeaponName(GameSession.ThrowWeapon.Id) : "투척";
                         detail = gm ? "누르고 떼서 투척" : "";
                         badge = GameSession.Grenades.ToString();
                         break;
@@ -1418,66 +1431,10 @@ namespace Blockov.Game
             UiKit.ShadowLabel(r, text, UiKit.Sized(UiKit.LabelCenter, 17));
         }
 
+        /// <summary>v16 (29.2): 장비창·인벤토리(Tab) + 가방·에어드랍 창 (InventoryUI)</summary>
         void DrawLoot()
         {
-            var cm = _gc.Containers;
-            s_lootVisible = cm != null && cm.OpenContainer != null;
-            if (!s_lootVisible) return;
-            var info = cm.OpenContainer;
-            var c = cm.OpenContents;
-            float w = UiKit.Px(380), h = UiKit.Px(250);
-            var r = new Rect(Screen.width * 0.5f + UiKit.Px(80), Screen.height * 0.5f - h * 0.5f, w, h);
-            if (r.xMax > Screen.width - 4) r.x = Screen.width - 4 - w;
-            s_lootRect = r;
-            UiKit.Panel(r, 0.82f);
-            Border(r, UiKit.Px(2), info.Type == ContainerManager.TypeAirdrop ? new Color(1f, 0.55f, 0.1f) : new Color(0.7f, 0.5f, 0.3f));
-            string title = info.Type == ContainerManager.TypeAirdrop ? $"에어드랍  <color=#aaaaaa>{GameSession.RegionLabel(info.SectorX, info.SectorY)}</color>" : "가방";
-            GUI.Label(new Rect(r.x + UiKit.Px(14), r.y + UiKit.Px(8), w, UiKit.Px(30)), $"<b>{title}</b>", UiKit.Sized(UiKit.Label, 20));
-            if (GUI.Button(new Rect(r.xMax - UiKit.Px(40), r.y + UiKit.Px(8), UiKit.Px(30), UiKit.Px(28)), "X", UiKit.Sized(UiKit.Button, 16)))
-                cm.CloseLoot();
-
-            var style = UiKit.Sized(UiKit.Label, 18);
-            var btn = UiKit.Sized(UiKit.Button, 17);
-            float y = r.y + UiKit.Px(50), rowH = UiKit.Px(52);
-
-            // 특수 무기
-            var row1 = new Rect(r.x + UiKit.Px(12), y, w - UiKit.Px(24), rowH - UiKit.Px(6));
-            UiKit.Rect(row1, new Color(1, 1, 1, 0.06f));
-            string gun;
-            if (c.SpecialWeaponId == 0) gun = "<color=#888888>특수 무기 없음</color>";
-            else
-            {
-                GameSession.Weapons.TryGetValue(c.SpecialWeaponId, out var wd);
-                gun = $"{GameSession.WeaponName(c.SpecialWeaponId)}  <color=#bbbbbb>내구도 {c.Durability}{(wd != null && wd.Durability > 0 ? " / " + wd.Durability : "")}</color>";
-            }
-            GUI.Label(new Rect(row1.x + UiKit.Px(10), row1.y, row1.width, row1.height), gun, style);
-            GUI.enabled = c.SpecialWeaponId != 0;
-            if (GUI.Button(new Rect(row1.xMax - UiKit.Px(90), row1.y + UiKit.Px(6), UiKit.Px(82), row1.height - UiKit.Px(12)), "획득", btn))
-                cm.Take(ContainerManager.ItemSpecial);
-            GUI.enabled = true;
-            y += rowH;
-
-            // 붕대
-            var row2 = new Rect(r.x + UiKit.Px(12), y, w - UiKit.Px(24), rowH - UiKit.Px(6));
-            UiKit.Rect(row2, new Color(1, 1, 1, 0.06f));
-            string band = c.Bandages == 0 ? "<color=#888888>붕대 없음</color>" : $"붕대  x{c.Bandages}  <color=#bbbbbb>(보유 {GameSession.Bandages}/{GameSession.MaxBandages})</color>";
-            GUI.Label(new Rect(row2.x + UiKit.Px(10), row2.y, row2.width, row2.height), band, style);
-            GUI.enabled = c.Bandages != 0 && GameSession.Bandages < GameSession.MaxBandages;
-            if (GUI.Button(new Rect(row2.xMax - UiKit.Px(90), row2.y + UiKit.Px(6), UiKit.Px(82), row2.height - UiKit.Px(12)), "획득", btn))
-                cm.Take(ContainerManager.ItemBandage);
-            GUI.enabled = true;
-
-            y += rowH;
-
-            // v9 모두 갖기 (19.6): 특수 무기 + 붕대 (총은 1번 슬롯으로 바로 든다)
-            bool anyItem = c.SpecialWeaponId != 0 || (c.Bandages != 0 && GameSession.Bandages < GameSession.MaxBandages);
-            GUI.enabled = anyItem;
-            if (GUI.Button(new Rect(r.x + UiKit.Px(12), y, w - UiKit.Px(24), UiKit.Px(40)), "모두 갖기", btn))
-                cm.Take(ContainerManager.ItemAll);
-            GUI.enabled = true;
-
-            var hint = UiKit.Sized(UiKit.LabelCenter, 12);
-            Caption(new Rect(r.x, r.yMax - UiKit.Px(24), w, UiKit.Px(18)), "특수 무기는 덮어쓰고 바로 듭니다 · 붕대는 최대 5개 · F/Esc 닫기 · 3m 벗어나면 닫힘", hint);
+            s_lootVisible = InventoryUI.Draw(_gc, out s_lootRect);
         }
 
         ////////////////////////////////////////////////////////////////

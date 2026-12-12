@@ -12,10 +12,10 @@
 
 namespace MapConst
 {
-	// v11 (game-spec 22장): 섬 맵 가로 960 x 세로 480m = 섹터 40m x 24 x 12 (v0.20은 840 x 600)
-	const float SectorSize = 40.0f;
-	const int SectorCountX = 24;                // 가로(X) 섹터 수
-	const int SectorCountY = 12;                // 세로(Z) 섹터 수
+	// v11 (game-spec 22장): 섬 맵 가로 960 x 세로 480m. v16 (29.1): 섹터 40m x 24 x 12 → 60m x 16 x 8 (시야 보장 60m = 총 사거리)
+	const float SectorSize = 60.0f;
+	const int SectorCountX = 16;                // 가로(X) 섹터 수
+	const int SectorCountY = 8;                 // 세로(Z) 섹터 수
 	const int SectorCells = SectorCountX * SectorCountY;
 	const float WorldW = SectorSize * SectorCountX;     // 960
 	const float WorldH = SectorSize * SectorCountY;     // 480

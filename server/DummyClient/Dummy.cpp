@@ -554,11 +554,14 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 	}
 	case PT_SC_INVENTORY:
 	{
+		// v16 (game-spec 29장): Equipped, Capacity, 장비 5칸 {Id, Count, Dur, Acc[4]}, 인벤토리 (더미는 W1만 본다)
 		uint8_t prevSpecial = m_specialId;
 		m_equipped = r.U8();
+		r.U8();     // capacity
 		m_specialId = r.U8();
+		r.U8();
 		m_specialDur = r.U16();
-		r.U8();     // bandages (더미는 붕대를 쓰지 않음)
+		if (!r.Ok()) return;
 		if (m_specialId == 0) m_switchSent = false;
 		EquipFromInventory();
 		if (m_specialId != prevSpecial)
@@ -583,6 +586,18 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 		}
 		return;
 	}
+	case PT_SC_SMOKE:
+	{
+		r.U32();
+		SmokeInfo s;
+		s.x = r.F(); s.z = r.F(); r.U8();
+		s.r = r.U8() * 0.1f;
+		uint32_t st = r.U32(), en = r.U32();
+		if (!r.Ok()) return;
+		s.start = st - (uint32_t)m_clockOffset; s.end = en - (uint32_t)m_clockOffset;
+		m_smokes.push_back(s);
+		return;
+	}
 	case PT_SC_AIRDROP:
 	{
 		AirdropInfo a;
@@ -605,8 +620,16 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 	}
 	case PT_SC_CONTAINER_CONTENTS:
 	{
+		// v16: Id, N, {Id, Count, Dur}[N] → 특수 무기(slot 1)가 있는지만 본다
 		uint32_t id = r.U32();
-		uint8_t special = r.U8();
+		int n = r.U8();
+		uint8_t special = 0;
+		for (int i = 0; i < n && r.Ok(); i++)
+		{
+			uint8_t iid = r.U8(); r.U8(); r.U16();
+			const WeaponInfo* wi = FindDef(iid);
+			if (!special && wi && wi->slot == 1) special = iid;
+		}
 		if (!r.Ok() || id != m_lootId) return;
 		if (special != 0 && m_specialId == 0)
 		{
@@ -1135,6 +1158,25 @@ bool Dummy::UpdateRoll(uint32_t now)
 	return true;
 }
 
+// v16 연막: 선분 a→b가 연기 원(반지름 r)을 지나면 true. 끝난 연기는 지운다
+bool Dummy::SmokeBlocks(float ax, float az, float bx, float bz, uint32_t now)
+{
+	bool blocked = false;
+	for (size_t i = 0; i < m_smokes.size();)
+	{
+		const SmokeInfo& s = m_smokes[i];
+		if (TimeDiff(now, s.end) >= 0) { m_smokes[i] = m_smokes.back(); m_smokes.pop_back(); continue; }
+		i++;
+		if (blocked || TimeDiff(now, s.start) < 0) continue;
+		float dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz;
+		float t = len2 > 1e-6f ? ((s.x - ax) * dx + (s.z - az) * dz) / len2 : 0.0f;
+		t = t < 0 ? 0 : (t > 1 ? 1 : t);
+		float cx = ax + dx * t - s.x, cz = az + dz * t - s.z;
+		if (cx * cx + cz * cz < s.r * s.r) blocked = true;
+	}
+	return blocked;
+}
+
 void Dummy::SelectTarget(uint32_t now)
 {
 	float range = std::min(g_cfg.engageRange, m_weapon.range - 2.0f);
@@ -1188,7 +1230,7 @@ void Dummy::SelectTarget(uint32_t now)
 	for (int i = 0; i < checks; i++)
 	{
 		if (keepDowned && best[i].key >= 1.0e7f) return;      // 빈사 아닌 적이 없으면 지금 대상 유지
-		if (!g_map.SegmentBlocked(m_x, m_z, best[i].x, best[i].z, true))
+		if (!g_map.SegmentBlocked(m_x, m_z, best[i].x, best[i].z, true) && !SmokeBlocks(m_x, m_z, best[i].x, best[i].z, now))
 		{
 			m_targetId = best[i].id;
 			return;
@@ -1208,6 +1250,7 @@ void Dummy::Fire(uint32_t now, float tx, float tz, float tvx, float tvz)
 	float dist = sqrtf(dx * dx + dz * dz);
 	if (dist < 0.01f || dist > m_weapon.range) return;
 	if (g_map.SegmentBlocked(m_x, m_z, ax, az, true)) return;     // 벽에 막힘: 대상은 유지하고 쏘지 않음 (v10)
+	if (SmokeBlocks(m_x, m_z, ax, az, now)) return;               // v16 연막 너머는 보이지 않음
 
 	// 조준 오차 ±aim_error_max_deg × 약함
 	float err = (Rand01() * 2.0f - 1.0f) * g_cfg.aimErrorMaxDeg * m_weak * PI_F / 180.0f;

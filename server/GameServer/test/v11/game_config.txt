@@ -37,6 +37,8 @@
     "obstacle_map": "../../../../map/v11/out/obstacles.bmp",
     "test_spawn_sector_x": 12,
     "test_spawn_sector_y": 6,
+    "test_spawn_x": 500.0,
+    "test_spawn_z": 260.0,
     "test_spawn_radius": 0,
     "test_territory": "LRLRNLNNLRLRN",
     "test_mode": true,

@@ -36,6 +36,13 @@ struct GameConfig
 	int defaultWeaponId = 1;
 
 	std::string weaponsFile = "weapons.txt";
+	// v16 인벤토리·장비 (game-spec 29장)
+	std::string itemsFile = "items.txt";
+	int inventoryBaseSlots = 6;        // 가방 없이 인벤토리 칸 수 (+ 가방 v1)
+	int smokeMs = 20000;               // 연막 지속
+	std::string startItems;            // 진영전 입장·부활 때 더 주는 아이템 "id:개수,..." (붕대·수류탄은 start_bandages·respawn_grenades)
+	std::string brStartItems;          // 생존전 시작 아이템 "id:개수,..."
+	int brBagLifetimeMs = 0;           // 생존전 사망 가방 수명 (0 = 판 끝까지)
 	std::string obstacleMapFile = "../../map/obstacles.bmp";
 	std::string floorMapFile;          // v13 바닥 높이 (비우면 obstacle_map과 같은 폴더의 floor.raw)
 	// v13 높이·점프 (game-spec 24장). 클라 GameSession 상수와 같게 유지
@@ -147,6 +154,7 @@ struct GameConfig
 	bool testMode = false;
 	int testSpawnSectorX = 0;
 	int testSpawnSectorY = 0;
+	float testSpawnX = -1.0f, testSpawnZ = -1.0f;     // v16: 테스트 스폰 중심 월드 좌표 (0 이상이면 섹터 대신, 섹터 크기가 바뀌어도 테스트 위치 유지)
 	int testSpawnRadius = -1;         // 테스트 모드 스폰 범위: -1 = 섹터 전체, 0 = 섹터 중심, >0 = 중심에서 반경 (m)
 	std::string testTerritory;        // 테스트 모드 시작 영토: 13글자 'L'/'R'/'N' (거점 순서 WarMapData::Points, 본진은 무시)
 
@@ -240,6 +248,12 @@ private:
 		else if (k == "hit_tolerance") hitTolerance = fl;
 		else if (k == "default_weapon_id") defaultWeaponId = n;
 		else if (k == "weapons_file") weaponsFile = v;
+		else if (k == "items_file") itemsFile = v;
+		else if (k == "inventory_base_slots") inventoryBaseSlots = n;
+		else if (k == "smoke_ms") smokeMs = n;
+		else if (k == "start_items") startItems = v;
+		else if (k == "br_start_items") brStartItems = v;
+		else if (k == "br_bag_lifetime_ms") brBagLifetimeMs = n;
 		else if (k == "obstacle_map") obstacleMapFile = v;
 		else if (k == "floor_map") floorMapFile = v;
 		else if (k == "jump_velocity") jumpVelocity = fl;
@@ -314,7 +328,8 @@ private:
 		else if (k == "zone_heal_per_sec") zoneHealPerSec = n;
 		else if (k == "rack_range") rackRange = fl;
 		else if (k == "party_spawn_radius") partySpawnRadius = fl;
-		else if (k == "br_room_count") brRoomCount = n;
+		// MSVC는 else-if 사슬이 128단을 넘으면 C1061 → 사슬을 둘로 나눈다 (키가 겹치지 않으므로 같은 동작)
+		if (k == "br_room_count") brRoomCount = n;
 		else if (k == "br_capacity") brCapacity = n;
 		else if (k == "br_lobby_ms") brLobbyMs = n;
 		else if (k == "br_full_start_ms") brFullStartMs = n;
@@ -336,6 +351,8 @@ private:
 		else if (k == "test_mode") testMode = ToBool(v);
 		else if (k == "test_spawn_sector_x") testSpawnSectorX = n;
 		else if (k == "test_spawn_sector_y") testSpawnSectorY = n;
+		else if (k == "test_spawn_x") testSpawnX = fl;
+		else if (k == "test_spawn_z") testSpawnZ = fl;
 		else if (k == "test_spawn_radius") testSpawnRadius = n;
 		else if (k == "test_territory") testTerritory = v;
 	}

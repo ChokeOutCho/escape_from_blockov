@@ -8,7 +8,7 @@
 ////////////////////////////////////////////////////////////////////////
 #include <cstdint>
 
-const uint32_t GAME_PROTOCOL_VERSION = 15;  // v15: 탄 높이 판정 - CS_FIRE 예약 바이트 = Slope(int8, tan×100), SC_FIRE + Slope (29B), 바닥·낮은 엄폐물 정지·몸통 높이 명중 검증 (game-spec 27장).   // v14: 생존전(배틀로얄) 뼈대 - 모드 선택·대기실·비행기·낙하·자기장·탈락 결과 (CS_ENTER_GAME +Mode·Squad, SC_ENTER_GAME +Mode, game-spec 26장).   // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS에 발 높이, SC_ENTER_GAME에 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 추정값 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (패킷 형식은 v10과 같음, game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·무작위 관전·모두 갖기 (game-spec 18장)
+const uint32_t GAME_PROTOCOL_VERSION = 16;  // v16: 인벤토리·장비창(방탄복·가방·투척 칸·악세서리 칸 자리)·사망 가방 전 소지품·연막탄 (CS_ITEM_MOVE, SC_ITEM_DEFS, SC_INVENTORY·SC_CONTAINER_CONTENTS 새 형식, SC_EQUIP_DUR, SC_SMOKE, game-spec 29장).   // v15: 탄 높이 판정 - CS_FIRE 예약 바이트 = Slope(int8, tan×100), SC_FIRE + Slope (29B), 바닥·낮은 엄폐물 정지·몸통 높이 명중 검증 (game-spec 27장).   // v14: 생존전(배틀로얄) 뼈대 - 모드 선택·대기실·비행기·낙하·자기장·탈락 결과 (CS_ENTER_GAME +Mode·Squad, SC_ENTER_GAME +Mode, game-spec 26장).   // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS에 발 높이, SC_ENTER_GAME에 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 추정값 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (패킷 형식은 v10과 같음, game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·무작위 관전·모두 갖기 (game-spec 18장)
 const int NAME_LEN = 12;                // WCHAR Name[12] (UTF-16LE, 24B)
 
 // 접두사 PT_: windows.h의 SC_MOVE/SC_CLOSE 등(WM_SYSCOMMAND) 매크로와 충돌을 피하기 위함
@@ -53,6 +53,7 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	PT_CS_LOB = 3031,          // 곡사·투척 (game-spec 25장): UINT32 ShotSeq, BYTE WeaponId, float OX,OZ, float TX,TZ, UINT32 SendTimeMs (27B)
 	// v14 생존전 (game-spec 26장)
 	PT_CS_BR_DROP = 3032,      // 비행기에서 뛰어내리기 (F)                                                 (2B)
+	PT_CS_ITEM_MOVE = 3034,    // v16 (29장): BYTE From, BYTE To, BYTE Count(0 = 전부), UINT32 ContainerId(열어 둔 가방, 없으면 0) (9B). 위치는 ITEM_LOC_*
 	PT_CS_DUMMY_HUB = 3033,    // 입장 전: BYTE DummyToken[16] → 더미 프로세스의 요청 창구로 등록 (생존전 빈자리 채우기) (18B)
 
 	// S -> C
@@ -71,12 +72,12 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	PT_SC_KICK = 3112,
 	PT_SC_PONG = 3113,
 	PT_SC_PLAYER_COUNT = 3114,  // UINT32 TotalPlayers (서버 전체 접속 인원)                            (6B)
-	PT_SC_INVENTORY = 3115,     // BYTE Equipped, BYTE SpecialWeaponId, WORD Durability, BYTE Bandages, BYTE Grenades(v13) (8B)
+	PT_SC_INVENTORY = 3115,     // v16 (29장): BYTE Equipped, BYTE Capacity, {BYTE Id, BYTE Count, WORD Dur, BYTE Acc[4]}[EQUIP_COUNT=5], BYTE N, {BYTE Slot, BYTE Id, BYTE Count, WORD Dur}[N] (최대 205B)
 	PT_SC_ROLL = 3116,          // UINT32 PlayerId, float StartX,StartZ,EndX,EndZ, UINT32 StartTimeMs      (26B)  v12
 	PT_SC_HP = 3117,            // UINT32 PlayerId, WORD Hp                                                (8B)
 	PT_SC_CONTAINER_CREATE = 3118, // BYTE Count, {UINT32 Id, BYTE Type, float X,Z}[n]                     (3+13n)
 	PT_SC_CONTAINER_DELETE = 3119, // BYTE Count, UINT32 Id[n]                                             (3+4n)
-	PT_SC_CONTAINER_CONTENTS = 3120, // UINT32 Id, BYTE SpecialWeaponId, WORD Durability, BYTE Bandages    (10B)
+	PT_SC_CONTAINER_CONTENTS = 3120, // v16: UINT32 Id, BYTE N, {BYTE Id, BYTE Count, WORD Dur}[N] (N ≤ MAX_CONTAINER_ITEMS, 최대 167B)
 	PT_SC_AIRDROP = 3121,       // UINT32 Id, float X,Z, BYTE SectorX,SectorY, BYTE IsNew                  (17B)
 	PT_SC_COVER_HP = 3122,      // WORD CoverId, BYTE Hp                                                   (5B)
 	PT_SC_COVER_STATE = 3123,   // BYTE Count, {WORD CoverId, BYTE Destroyed, UINT32 DestroyedAtMs, WORD RegenSec}[n] (3+9n)
@@ -116,6 +117,9 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	PT_SC_BR_LAND = 3155,       // UINT32 PlayerId, float X,Z, BYTE Y (3x3, 본인 포함. 착지 위치 보정 겸) (15B)
 	PT_SC_ZONE = 3156,          // BYTE Stage(255 없음), float CX,CZ,CR, float NX,NZ,NR, UINT32 ShrinkStartMs, UINT32 ShrinkEndMs, WORD DpsX10 (방 전체) (37B)
 	PT_SC_BR_RESULT = 3157,     // BYTE Rank, BYTE Total, WORD Kills, UINT32 Damage, UINT32 SurviveMs, UINT32 KillerId, WCHAR KillerName[12] (본인) (42B)
+	PT_SC_ITEM_DEFS = 3159,     // v16 (29장): BYTE Count, {BYTE Id, BYTE Cat, BYTE Stack, BYTE Level, WORD V1, WORD V2}[n] (3+8n, 입장 때)
+	PT_SC_EQUIP_DUR = 3160,     // v16: BYTE EquipSlot, BYTE Id, WORD Dur (본인, 방탄복 내구도가 줄 때) (6B)
+	PT_SC_SMOKE = 3161,         // v16: UINT32 Id, float X,Z, BYTE Y, BYTE Radius(0.1m), UINT32 StartMs, UINT32 EndMs (방 전체, 입장 때 진행 중인 것) (24B)
 	PT_SC_BR_FILL_REQUEST = 3158, // 더미 허브에게: BYTE Room, BYTE Count → 그 생존전 방으로 더미 접속 (4B)
 	PT_SC_WAR_STATS = 3146,     // UINT32 Kills[2], UINT32 Captures[2], BYTE N[2], {WCHAR Name[12], WORD Kills, WORD Caps, UINT32 Damage}[N0+N1], WORD MyKills, WORD MyCaps, UINT32 MyDamage (최대 352B)
 };
@@ -157,6 +161,7 @@ const int LEN_CS_JUMP = 14;            // v13
 const int LEN_CS_LOB = 27;             // v13 (25장)
 const int LEN_CS_BR_DROP = 2;          // v14 (26장)
 const int LEN_CS_DUMMY_HUB = 18;       // v14
+const int LEN_CS_ITEM_MOVE = 9;        // v16 (29장)
 // v14 생존전 (26장)
 const uint8_t GAME_MODE_WAR = 0, GAME_MODE_BR = 1;
 const uint8_t BR_PHASE_LOBBY = 0, BR_PHASE_PLANE = 1, BR_PHASE_RUNNING = 2, BR_PHASE_END = 3;
@@ -186,6 +191,16 @@ const int MAX_WEAPON_DEFS_PER_PACKET = 12;   // 3 + 42*12 = 507 (v10 항목 42B: +
 const int MAX_CONTAINER_CREATE_PER_PACKET = 39;  // 3 + 13*39 = 510
 const int MAX_CONTAINER_DELETE_PER_PACKET = 127;
 const int MAX_COVER_STATE_PER_PACKET = 56;          // 3 + 9*56 = 507
+const int MAX_ITEM_DEFS_PER_PACKET = 60;            // 3 + 8*60 = 483 (v16)
+// v16 인벤토리·장비 (game-spec 29장)
+const int EQUIP_W1 = 0, EQUIP_W2 = 1, EQUIP_THROW = 2, EQUIP_VEST = 3, EQUIP_BAG = 4, EQUIP_COUNT = 5;
+const int ACC_SLOTS = 4;                            // 장비마다 악세서리 칸 (목록이 정해지기 전까지 모두 0)
+const int MAX_INV_SLOTS = 32;                       // 인벤토리 칸 상한 (기본 + 가방)
+const int MAX_CONTAINER_ITEMS = 40;                 // 가방 한 개에 담기는 묶음 수 (7 + 4*40 = 167)
+// CS_ITEM_MOVE 위치: 0..31 인벤토리 칸, 0x3F 인벤토리 아무 곳(합치고 빈 칸), 0x40+e 장비 칸, 0x80+i 가방 i번째, 0xFE 가방(합치거나 뒤에), 0xFF 알아서
+const uint8_t ITEM_LOC_INV_ANY = 0x3F, ITEM_LOC_EQUIP = 0x40, ITEM_LOC_CONTAINER = 0x80, ITEM_LOC_CONT_ANY = 0xFE, ITEM_LOC_AUTO = 0xFF;
+// items.txt 종류
+const uint8_t ITEM_CAT_GUN = 1, ITEM_CAT_THROW = 2, ITEM_CAT_HEAL = 3, ITEM_CAT_VEST = 4, ITEM_CAT_BAG = 5, ITEM_CAT_ACC = 6;
 const uint32_t HIT_TARGET_COVER = 0x80000000u;      // CS_HIT_REPORT TargetID 최상위 비트 = 파괴 가능 엄폐물
 const uint8_t CREATE_FLAG_SPAWN = 0x01;             // SC_CREATE_CHARACTERS Flags: 방금 스폰
 const uint8_t CREATE_FLAG_TEAM_R = 0x02;            // SC_CREATE_CHARACTERS Flags: 진영 (0 L, 1 R) (v8)

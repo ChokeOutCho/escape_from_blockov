@@ -130,6 +130,17 @@ struct ViolationCounter
 	}
 };
 
+// v16 아이템 묶음 (game-spec 29장): 인벤토리 칸·장비 칸·가방 안 한 묶음
+struct ItemStack
+{
+	uint8_t id = 0;             // 0 = 빈 칸
+	uint8_t count = 0;
+	uint16_t dur = 0;           // 방탄복 내구도
+	uint8_t acc[ACC_SLOTS] = {};    // 악세서리 (목록 미정, 지금은 0)
+	bool Empty() const { return id == 0 || count == 0; }
+	void Clear() { *this = ItemStack(); }
+};
+
 enum class PlayerState : uint8_t { Alive, Downed, Dead };     // v9 Downed = 빈사 (19.15)
 // v14 생존전 (26장): 비행기(Dead 상태 관전자) → 낙하(Alive, 판정 없음) → 땅 → 탈락(Dead 관전)
 enum BrStage : uint8_t { BR_STAGE_NONE = 0, BR_STAGE_PLANE = 1, BR_STAGE_FALLING = 2, BR_STAGE_OUT = 3 };
@@ -225,12 +236,15 @@ public:
 	// 2026-12-12 무기별 쿨타임 (탄창 대신): 슬롯(0 특수 / 1 기본)마다 다음 사격 가능 시각. 쿨타임 400ms 이상 무기만 본다
 	uint32_t slotReadyAt[2] = { 0, 0 };
 
-	// v6 인벤토리 (game-spec 6.1)
+	// v6 인벤토리 (game-spec 6.1) → v16 장비·인벤토리 (29장)
 	uint8_t equipped = SLOT_PISTOL;     // 1 특수 무기, 2 권총
-	uint8_t specialWeaponId = 0;        // 0 = 없음
+	uint8_t specialWeaponId = 0;        // 장비 칸 W1 (0 = 없음)
 	uint16_t specialDurability = 0;     // v10: 쓰지 않음
-	uint8_t bandages = 0;
-	uint8_t grenades = 0;               // v13 수류탄 (25장)
+	uint8_t accW1[ACC_SLOTS] = {}, accW2[ACC_SLOTS] = {};     // 총 악세서리 (목록 미정)
+	ItemStack throwStack;               // 장비 칸 투척 (수류탄·연막탄 한 묶음)
+	ItemStack vest;                     // 장비 칸 방탄복
+	ItemStack bag;                      // 장비 칸 가방
+	ItemStack inv[MAX_INV_SLOTS];       // 인벤토리 (앞에서 Capacity칸까지 사용)
 	uint32_t lastThrowAt = 0;
 
 	// v10 탄창 (game-spec 20.2): [0] 특수 무기, [1] 권총. 서버 권위 + 클라 예측

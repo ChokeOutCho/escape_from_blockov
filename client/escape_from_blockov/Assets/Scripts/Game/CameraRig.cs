@@ -165,7 +165,7 @@ namespace Blockov.Game
         public float MouseSensitivity = 0.12f;
         [Tooltip("쿼터뷰 오른쪽 버튼 끌기 회전 (도 / 픽셀)")]
         public float RotateSensitivity = 0.25f;
-        public const float FogStart = 40f, FogEnd = 55f;     // 캐릭터 기준 (카메라 거리 = + ShoulderDistance)
+        public const float FogStart = 45f, FogEnd = 60f;     // 캐릭터 기준 (카메라 거리 = + ShoulderDistance). v16: 섹터 60m → 45~60m (캐릭터는 DistanceFade로 52~58m에서 사라짐)
         bool _fogSaved, _fogWas;
         FogMode _fogModeWas;
         float _fogStartWas, _fogEndWas;
@@ -186,8 +186,9 @@ namespace Blockov.Game
             PlayerPrefs.SetInt(PrefKey, on ? 1 : 0);
         }
 
-        /// <summary>조준경 무기 = 사거리 35m 이상 (지금은 저격총)</summary>
-        public static bool IsScopeWeapon(WeaponDef w) => w != null && w.Range >= 35f;
+        /// <summary>조준경 무기 = 저격총 (2026-12-12: 사거리가 모두 60m라 사거리로 고르지 않고 무기 id로)</summary>
+        public const byte SniperWeaponId = 3;
+        public static bool IsScopeWeapon(WeaponDef w) => w != null && w.Id == SniperWeaponId;
 
         void Awake()
         {
@@ -343,7 +344,7 @@ namespace Blockov.Game
         {
             var gc = GameController.Instance;
             if (TouchControls.Active || !GameSession.InGame || gc == null || gc.Disconnected) return false;
-            if (gc.LocalDead || gc.ShowMinimap || GameHUD.LootVisible || WebTextInputFocused() || WebTextInput.IsOpen) return false;
+            if (gc.LocalDead || gc.ShowMinimap || gc.ShowInventory || GameHUD.LootVisible || WebTextInputFocused() || WebTextInput.IsOpen) return false;
             if (gc.Br != null && (BrSession.InPlane || (BrSession.HasResult && BrSession.ResultPanelOpen))) return false;
             return true;
         }

@@ -62,10 +62,8 @@ private:
 		uint8_t type;           // CONTAINER_BAG / CONTAINER_AIRDROP
 		float x, z;
 		int sx, sy;
-		uint8_t specialId;
-		uint16_t durability;
-		uint8_t bandages;
-		uint32_t expireAt;      // 가방만 (에어드랍은 비면 제거)
+		std::vector<ItemStack> items;     // v16: 묶음 목록 (최대 MAX_CONTAINER_ITEMS)
+		uint32_t expireAt;      // 가방만 (0 = 만료 없음, 에어드랍은 비면 제거)
 	};
 
 	// 수신 처리
@@ -104,6 +102,37 @@ private:
 	void HandleBandage(GamePlayer* p, uint32_t now);
 	void HandleOpen(GamePlayer* p, uint32_t id, uint32_t now);
 	void HandleTake(GamePlayer* p, uint32_t id, uint8_t item, uint32_t now);
+	// v16 인벤토리·장비 (BattleItems.cpp, game-spec 29장)
+	void HandleItemMove(GamePlayer* p, uint8_t from, uint8_t to, uint8_t count, uint32_t containerId, uint32_t now);
+	Container* OpenContainerOf(GamePlayer* p, uint32_t id, float extra);     // 열어 둔 가방 (범위 밖이면 닫고 nullptr)
+	int DoItemMove(GamePlayer* p, Container* c, uint8_t from, uint8_t to, uint8_t count);     // 1 성공 0 실패 (실패하면 상태 그대로)
+	uint8_t AutoTarget(GamePlayer* p, Container* c, uint8_t from, const ItemDef* d) const;
+	bool ReadLoc(GamePlayer* p, Container* c, uint8_t loc, ItemStack& out) const;
+	void WriteLoc(GamePlayer* p, Container* c, uint8_t loc, const ItemStack& s);
+	bool FitsEquip(const ItemDef* d, int e) const;
+	const ItemDef* Item(uint8_t id) const { return m_weapons.Items().Find(id); }
+	int InvCapacity(const GamePlayer* p) const;
+	int CountItem(const GamePlayer* p, uint8_t id) const;            // 인벤토리 + 투척 칸
+	int AddToInventory(GamePlayer* p, uint8_t id, int count, uint16_t dur = 0);    // 남은 개수 (못 넣은 것)
+	bool RemoveItem(GamePlayer* p, uint8_t id, int count);           // 인벤토리 뒤쪽 묶음부터 (모자라면 그대로 false)
+	void EnsureItem(GamePlayer* p, uint8_t id, int count);           // count개가 되도록 채움
+	void ClearInventory(GamePlayer* p);
+	void GiveStartItems(GamePlayer* p, const std::string& spec);
+	void GiveSpawnLoadout(GamePlayer* p);                            // 진영전 입장·부활: 초기화 + 붕대·수류탄·start_items
+	void GiveBrLoadout(GamePlayer* p);                               // 생존전 대기실: 초기화 + 붕대·br_grenades·br_start_items
+	void SetThrow(GamePlayer* p, uint8_t id, int count);             // 투척 칸 (다른 종류가 있으면 인벤토리로)
+	void RefillThrow(GamePlayer* p);                                 // 투척 칸이 비면 인벤토리의 같은 종류로
+	void ApplyWeaponChange(GamePlayer* p, uint8_t prevSpecial);      // W1이 바뀐 뒤 장착 무기 정리
+	void CompactInventory(GamePlayer* p);
+	uint16_t ArmorReduce(GamePlayer* victim, uint16_t damage);       // 방탄복 피해 감소 + 내구도 (본인에게 SC_EQUIP_DUR)
+	static void ContainerAdd(Container& c, const ItemStack& s, const ItemTable& items);   // 합치고 뒤에 (가득이면 버림)
+	void SendItemDefs(GamePlayer* p);
+	// v16 연막 (29.5)
+	struct Smoke { uint32_t id; float x, z, y, r; uint32_t start, end; };
+	std::vector<Smoke> m_smokes;
+	uint32_t m_nextSmokeId = 1;
+	void CreateSmoke(float x, float z, float y, float r, uint32_t now);
+	void SendSmoke(const std::vector<unsigned long long>& hs, const Smoke& s);
 	// v10 (game-spec 20장)
 	void HandleReload(GamePlayer* p, uint8_t weaponId, uint32_t now);
 	void HandleSpin(GamePlayer* p, uint8_t on, uint32_t now);

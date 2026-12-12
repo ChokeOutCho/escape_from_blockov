@@ -250,8 +250,12 @@ namespace Blockov.Game
             var ids = new List<byte>();
             foreach (var kv in GameSession.Weapons) if (kv.Value.Slot == GameSession.SlotSpecial) ids.Add(kv.Key);
             ids.Sort();
-            var thrower = GameSession.ThrowWeapon;
-            int n = ids.Count + (thrower != null ? 1 : 0);
+            // v16 (29.6): 투척(수류탄·연막탄)·방탄복3·가방3 상자
+            var gear = new List<byte>();
+            foreach (var kv in GameSession.Weapons) if (kv.Value.Kind == 2 || kv.Value.Kind == 3) gear.Add(kv.Key);
+            gear.Sort();
+            foreach (byte gid in new byte[] { 32, 42 }) if (GameSession.Item(gid) != null) gear.Add(gid);
+            int n = ids.Count + gear.Count;
             if (n == 0) return;
             // 스폰 바로 앞, 가운데 맞춤
             float step = 1.8f, w = n * step;
@@ -262,10 +266,19 @@ namespace Blockov.Game
                 bool crate = i >= ids.Count;
                 var p = new Vector2(start.x + i * step, start.y);
                 var model = crate
-                    ? Box("GrenadeCrate", new Vector3(p.x, 0.95f, p.y), new Vector3(0.7f, 0.5f, 0.5f), new Color(0.3f, 0.42f, 0.22f), false, null)
+                    ? Box("GearCrate", new Vector3(p.x, 0.95f, p.y), new Vector3(0.7f, 0.5f, 0.5f), CrateColor(gear[i - ids.Count]), false, null)
                     : Box("RackGun", new Vector3(p.x, 1.05f, p.y), GunScale(ids[i]), new Color(0.2f, 0.22f, 0.25f), false, null);
-                _rack.Add(new RackItem { Pos = p, WeaponId = crate ? thrower.Id : ids[i], Model = model.transform, Crate = crate });
+                _rack.Add(new RackItem { Pos = p, WeaponId = crate ? gear[i - ids.Count] : ids[i], Model = model.transform, Crate = crate });
             }
+        }
+
+        static Color CrateColor(byte id)
+        {
+            var d = GameSession.Item(id);
+            if (d == null) return new Color(0.3f, 0.42f, 0.22f);
+            if (d.Cat == Blockov.Net.NetConst.CatVest) return new Color(0.25f, 0.3f, 0.45f);
+            if (d.Cat == Blockov.Net.NetConst.CatBag) return new Color(0.5f, 0.36f, 0.2f);
+            return id == 8 ? new Color(0.6f, 0.6f, 0.62f) : new Color(0.3f, 0.42f, 0.22f);
         }
 
         static Vector3 GunScale(byte id)
@@ -347,7 +360,16 @@ namespace Blockov.Game
             GameSession.Bandages = GameSession.MaxBandages;
             if (item.Crate)
             {
-                GameSession.Grenades = GameSession.MaxGrenades;
+                var d = GameSession.Item(item.WeaponId);
+                if (d != null && d.Cat == Blockov.Net.NetConst.CatVest) GameSession.SetEquipLocal(Blockov.Net.NetConst.EquipVest, d.Id, d.V2);
+                else if (d != null && d.Cat == Blockov.Net.NetConst.CatBag) GameSession.SetEquipLocal(Blockov.Net.NetConst.EquipBag, d.Id, 0);
+                else
+                {
+                    // 투척 칸: 다른 종류가 들어 있으면 인벤토리로
+                    var cur = GameSession.Equip[Blockov.Net.NetConst.EquipThrow];
+                    if (!cur.Empty && cur.Id != item.WeaponId) GameSession.AddLocal(cur.Id, cur.Count);
+                    GameSession.SetThrowSlot(item.WeaponId, d != null ? d.Stack : GameSession.MaxGrenades);
+                }
             }
             else if (GameSession.Weapons.TryGetValue(item.WeaponId, out var w))
             {
@@ -386,6 +408,7 @@ namespace Blockov.Game
         {
             if (w == null) return;
             float radius = Mathf.Max(0.5f, w.BlastRadius);
+            if (w.Kind == 3) { SmokeCloud.Spawn(new Vector3(pos.x, Mathf.Max(0f, pos.y - 0.15f), pos.z), radius, 20f); return; }     // v16 연막: 피해 없음
             Explosives.SpawnExplosion(pos, radius, w.Kind == 2);
             SoundManager.PlayAt(SoundManager.CoverBreak, new Vector2(pos.x, pos.z));
             var p2 = new Vector2(pos.x, pos.z);
@@ -447,7 +470,7 @@ namespace Blockov.Game
                     var sp = cam.WorldToScreenPoint(new Vector3(it.Pos.x, 1.6f, it.Pos.y));
                     if (sp.z > 0)
                     {
-                        string what = it.Crate ? $"수류탄 {GameSession.MaxGrenades}개" : GameSession.WeaponName(it.WeaponId);
+                        string what = GameSession.ItemName(it.WeaponId);
                         var r = new Rect(sp.x - UiKit.Px(120), Screen.height - sp.y - UiKit.Px(36), UiKit.Px(240), UiKit.Px(30));
                         UiKit.Panel(r, 0.6f);
                         UiKit.ShadowLabel(r, $"<b>F</b>  {what}", new GUIStyle(UiKit.Sized(UiKit.LabelCenter, 16)) { richText = true });

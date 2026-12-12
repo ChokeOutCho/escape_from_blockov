@@ -28,6 +28,8 @@
     "test_mode": true,
     "test_spawn_sector_x": 5,
     "test_spawn_sector_y": 9,
+    "test_spawn_x": 220.0,
+    "test_spawn_z": 380.0,
     "test_spawn_radius": 6,
 
     "br_room_count": 1,

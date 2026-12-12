@@ -25,6 +25,8 @@
     "test_mode": true,
     "test_spawn_sector_x": 11,
     "test_spawn_sector_y": 10,
+    "test_spawn_x": 460.0,
+    "test_spawn_z": 420.0,
     "test_spawn_radius": 12,
     "downed_decay_per_sec": 1000
 }

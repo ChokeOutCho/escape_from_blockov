@@ -32,12 +32,11 @@ namespace Blockov.Game
             public float Spawned;
         }
 
-        public struct Contents
+        /// <summary>v16 (29.4): 가방·에어드랍 안 묶음 목록 (SC_CONTAINER_CONTENTS)</summary>
+        public sealed class Contents
         {
             public uint Id;
-            public byte SpecialWeaponId;
-            public ushort Durability;
-            public byte Bandages;
+            public readonly List<GameSession.ItemStack> Items = new List<GameSession.ItemStack>();
         }
 
         public struct Notice { public string Text; public float Time; }
@@ -227,7 +226,9 @@ namespace Blockov.Game
 
         public void OnContents(PacketReader r)
         {
-            var c = new Contents { Id = r.ReadUInt32(), SpecialWeaponId = r.ReadByte(), Durability = r.ReadUInt16(), Bandages = r.ReadByte() };
+            var c = new Contents { Id = r.ReadUInt32() };
+            int n = r.ReadByte();
+            for (int i = 0; i < n; i++) c.Items.Add(new GameSession.ItemStack { Id = r.ReadByte(), Count = r.ReadByte(), Dur = r.ReadUInt16() });
             if (!_items.TryGetValue(c.Id, out var info)) return;
             // 기다리던 열기 응답이거나, 이미 열어 둔 창의 갱신
             if ((WaitingOpen && _holdId == c.Id) || (OpenContainer != null && OpenContainer.Id == c.Id))

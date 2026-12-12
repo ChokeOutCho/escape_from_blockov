@@ -36,6 +36,8 @@
     "obstacle_map": "war_map.bmp",
     "test_spawn_sector_x": 12,
     "test_spawn_sector_y": 8,
+    "test_spawn_x": 500.0,
+    "test_spawn_z": 340.0,
     "test_spawn_radius": 0,
     "test_territory": "LLLNRRRLLLLLRRLLLLLRRLLLNRRRLLLNRRR",
     "test_mode": true,

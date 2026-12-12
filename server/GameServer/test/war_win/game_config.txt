@@ -37,6 +37,8 @@
     "test_territory": "LLLNRRRLLLNRRRLLLLLRRLLLNRRRLLLNRRR",
     "test_spawn_sector_x": 16,
     "test_spawn_sector_y": 8,
+    "test_spawn_x": 660.0,
+    "test_spawn_z": 340.0,
     "test_spawn_radius": 0,
     "test_mode": true,
     "downed_decay_per_sec": 1000

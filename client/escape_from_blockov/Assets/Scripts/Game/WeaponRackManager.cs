@@ -26,6 +26,8 @@ namespace Blockov.Game
             var ids = new List<byte>();
             foreach (var kv in GameSession.Weapons) if (kv.Value.Slot == GameSession.SlotSpecial) ids.Add(kv.Key);
             ids.Sort();
+            // v16 (29.6): 연막탄·방탄복3·가방3도 진열 (서버 CS_TAKE_RACK이 아이템 id를 받는다)
+            foreach (byte gid in new byte[] { 8, 32, 42 }) if (GameSession.Item(gid) != null && (gid != 8 || GameSession.Weapons.ContainsKey(gid))) ids.Add(gid);
             if (ids.Count == 0) return;
             int basePoint = WarSession.BasePoint(GameSession.MyTeam);
             var mpbTable = new MaterialPropertyBlock();
@@ -122,7 +124,7 @@ namespace Blockov.Game
                 if (sp.z < 0) continue;
                 float x = sp.x, y = Screen.height - sp.y;
                 bool near = i == _near;
-                UiKit.ShadowLabel(new Rect(x - 60, y - UiKit.Px(18), 120, UiKit.Px(18)), GameSession.WeaponName(_items[i].WeaponId), small,
+                UiKit.ShadowLabel(new Rect(x - 60, y - UiKit.Px(18), 120, UiKit.Px(18)), GameSession.ItemName(_items[i].WeaponId), small,
                     near ? new Color(1f, 0.9f, 0.4f) : new Color(1, 1, 1, 0.7f));
                 if (near)
                 {

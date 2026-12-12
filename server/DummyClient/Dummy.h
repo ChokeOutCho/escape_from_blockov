@@ -66,6 +66,13 @@ struct AirdropInfo
 	float x, z;
 };
 
+// v16 연막 (game-spec 29.5): 연기를 지나는 시선은 막힌 것으로 본다 (서버 판정은 없음)
+struct SmokeInfo
+{
+	float x, z, r;
+	uint32_t start, end;        // 더미 로컬 시각
+};
+
 class Dummy
 {
 public:
@@ -251,6 +258,8 @@ private:
 
 	// 에어드랍 특수 무기 획득 (game-spec 17.5)
 	std::vector<AirdropInfo> m_airdrops;
+	std::vector<SmokeInfo> m_smokes;
+	bool SmokeBlocks(float ax, float az, float bx, float bz, uint32_t now);
 	std::vector<uint32_t> m_lootIgnore;
 	uint32_t m_lootId = 0;
 	int m_lootStage = 0;                // 0 없음, 1 이동, 2 정지 후 열기 대기

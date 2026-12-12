@@ -144,8 +144,11 @@ namespace Blockov.Game
             Equipped = SlotPistol;
             SpecialWeaponId = 0;
             SpecialDurability = 0;
+            ResetInventory();
+            LoadDefaultItems();
+            Capacity = (byte)InventoryBaseSlots;
             Bandages = MaxBandages;
-            Grenades = MaxGrenades;
+            SetThrowSlot(7, MaxGrenades);
             MilitiaStart = -100f; MilitiaStartMs = -1;
             WarSession.Reset();
             BrSession.Reset();
@@ -251,8 +254,8 @@ namespace Blockov.Game
             Equipped = SlotPistol;
             SpecialWeaponId = 0;
             SpecialDurability = 0;
-            Bandages = 0;
-            Grenades = 0;
+            ResetInventory();
+            LoadDefaultItems();      // SC_ITEM_DEFS가 오면 덮어쓴다
             WarSession.Reset();
             BrSession.Reset();
         }
@@ -335,6 +338,7 @@ namespace Blockov.Game
                 case 5: return "소총";
                 case 6: return "유탄발사기";
                 case 7: return "수류탄";
+                case 8: return "연막탄";
                 default: return id == 0 ? "없음" : $"무기 {id}";
             }
         }
@@ -345,12 +349,14 @@ namespace Blockov.Game
         public const byte SlotSpecial = 1, SlotPistol = 2, SlotBandage = 3;
         public const int MaxBandages = 5;
         // v13 곡사·투척 (game-spec 25장)
-        public static byte Grenades;
+        /// <summary>v16: 투척 칸 개수 (수류탄·연막탄, 예전 이름 그대로)</summary>
+        public static byte Grenades { get => Equip[NetConst.EquipThrow].Count; set { Equip[NetConst.EquipThrow].Count = value; if (value == 0) Equip[NetConst.EquipThrow].Id = 0; InventoryVersion++; } }
         public const int MaxGrenades = 3;
         public const float LobMinDist = 4f, LobCycleSeconds = 2.4f, LobHoldSeconds = 0.2f, ThrowCooldown = 0.8f;
         public const float GrenadeFuseSeconds = 1.2f;     // weapons.txt 수류탄 fuseMs (내 화면 연출용, 다른 사람 것은 SC_LOB.FuseMs)
-        /// <summary>투척 무기 정의 (kind 2, 수류탄). 없으면 null</summary>
-        public static WeaponDef ThrowWeapon { get { foreach (var w in Weapons.Values) if (w.Kind == 2) return w; return null; } }
+        /// <summary>v16: 투척 칸의 무기 (수류탄 kind 2·연막탄 kind 3). 비었으면 null</summary>
+        public static WeaponDef ThrowWeapon => Equip[NetConst.EquipThrow].Id != 0 && Weapons.TryGetValue(Equip[NetConst.EquipThrow].Id, out var w) ? w : null;
+        public const float SmokeFuseSeconds = 0.5f;       // weapons.txt 연막탄 fuseMs
         /// <summary>곡사·투척 비행 시간 (서버 LobFlightMs와 같음): 0.6초 + 0.8초 × 거리/사거리</summary>
         public static int LobFlightMs(float dist, float range)
         {
@@ -364,7 +370,7 @@ namespace Blockov.Game
         public const float RollSeconds = 0.4f, RollSpeedMult = 2f, RollDistance = 7.2f;   // 팡팡 영상 기준(2026-12-10): 0.4초·7.2m = 걷기의 2배 속도 (서버 roll_ms·roll_distance)      // v9: 구르기 쿨타임 없음 → 스태미나 (19.8)
         // v9 스태미나 (서버 stamina_* 기본값과 같아야 한다, 19.8)
         // v10 (20.1): 달리기 없음. 구르기 게이지 2칸 = 스태미나 200, 1회 100, 한 칸 3초 회복 (서버 stamina_*)
-        public const float StaminaMax = 200f, StaminaSprintPerSec = 0f, StaminaRoll = 100f, StaminaRegenPerSec = 33.34f, StaminaResume = 0f, StaminaRegenDelay = 0f;
+        public const float StaminaMax = 200f, StaminaSprintPerSec = 0f, StaminaRoll = 0f, StaminaRegenPerSec = 33.34f, StaminaResume = 0f, StaminaRegenDelay = 0f;
         // v10 민병대 (20.5): 본진 열에 들어가면 +200%에서 10초 동안 0으로
         public const float MilitiaSeconds = 10f, MilitiaBonus = 2f;
         /// <summary>내 민병대 시작 (Time.time, 서버 SC_MILITIA 기준. 음수 = 없음)</summary>
@@ -401,24 +407,164 @@ namespace Blockov.Game
         public static byte Equipped = SlotPistol;
         public static byte SpecialWeaponId;
         public static ushort SpecialDurability;
-        public static byte Bandages;
+        /// <summary>v16: 인벤토리의 붕대 합 (설정은 연습장만)</summary>
+        public static byte Bandages
+        {
+            get { int n = 0; byte id = BandageItemId; for (int i = 0; i < Inv.Length; i++) if (Inv[i].Id == id) n += Inv[i].Count; return (byte)Mathf255(n); }
+            set { byte id = BandageItemId; for (int i = 0; i < Inv.Length; i++) if (Inv[i].Id == id) Inv[i] = default; if (value > 0) AddLocal(id, value); }
+        }
+        static int Mathf255(int v) => v > 255 ? 255 : v;
         public static byte PistolWeaponId = 1;
+
+        ////////////////////////////////////////////////////////////////
+        // v16 인벤토리·장비 (SC_ITEM_DEFS, SC_INVENTORY, game-spec 29장)
+        ////////////////////////////////////////////////////////////////
+        public struct ItemStack
+        {
+            public byte Id, Count;
+            public ushort Dur;
+            public byte[] Acc;          // 장비 칸만 (악세서리 4칸, 목록 미정)
+            public bool Empty => Id == 0 || Count == 0;
+        }
+        public sealed class ItemDef
+        {
+            public byte Id, Cat, Stack, Level;
+            public ushort V1, V2;
+        }
+        public const int InventoryBaseSlots = 6;      // 서버 inventory_base_slots (연습장용, 온라인은 SC_INVENTORY.Capacity)
+        public static readonly Dictionary<byte, ItemDef> Items = new Dictionary<byte, ItemDef>();
+        public static readonly ItemStack[] Equip = new ItemStack[NetConst.EquipCount];
+        public static readonly ItemStack[] Inv = new ItemStack[NetConst.MaxInvSlots];
+        public static byte Capacity = InventoryBaseSlots;
+        /// <summary>인벤토리가 바뀔 때마다 1씩 (UI 갱신용)</summary>
+        public static int InventoryVersion;
+        public static byte BandageItemId { get { foreach (var d in Items.Values) if (d.Cat == NetConst.CatHeal) return d.Id; return 20; } }
+        public static ItemDef Item(byte id) => Items.TryGetValue(id, out var d) ? d : null;
+
+        public static string ItemName(byte id)
+        {
+            var d = Item(id);
+            if (d == null) return id == 0 ? "" : (Weapons.ContainsKey(id) ? WeaponName(id) : $"아이템 {id}");
+            switch (d.Cat)
+            {
+                case NetConst.CatHeal: return "붕대";
+                case NetConst.CatVest: return $"방탄복 Lv{d.Level}";
+                case NetConst.CatBag: return $"가방 Lv{d.Level}";
+                case NetConst.CatAcc: return $"악세서리 {id}";
+                default: return WeaponName(id);
+            }
+        }
+
+        static void ResetInventory()
+        {
+            for (int i = 0; i < Equip.Length; i++) Equip[i] = default;
+            for (int i = 0; i < Inv.Length; i++) Inv[i] = default;
+            Capacity = InventoryBaseSlots;
+            InventoryVersion++;
+        }
+
+        /// <summary>서버 items.txt 기본값 (연습장·SC_ITEM_DEFS 전)</summary>
+        static void LoadDefaultItems()
+        {
+            Items.Clear();
+            void A(byte id, byte cat, byte stack, byte lv = 0, ushort v1 = 0, ushort v2 = 0) => Items[id] = new ItemDef { Id = id, Cat = cat, Stack = stack, Level = lv, V1 = v1, V2 = v2 };
+            for (byte g = 1; g <= 6; g++) A(g, NetConst.CatGun, 1);
+            A(7, NetConst.CatThrow, 3); A(8, NetConst.CatThrow, 3);
+            A(20, NetConst.CatHeal, 5);
+            A(30, NetConst.CatVest, 1, 1, 20, 100); A(31, NetConst.CatVest, 1, 2, 30, 150); A(32, NetConst.CatVest, 1, 3, 40, 200);
+            A(40, NetConst.CatBag, 1, 1, 4); A(41, NetConst.CatBag, 1, 2, 8); A(42, NetConst.CatBag, 1, 3, 12);
+        }
+
+        public static void ReadItemDefs(PacketReader r)
+        {
+            int n = r.ReadByte();
+            for (int i = 0; i < n; i++)
+            {
+                var d = new ItemDef { Id = r.ReadByte(), Cat = r.ReadByte(), Stack = r.ReadByte(), Level = r.ReadByte(), V1 = r.ReadUInt16(), V2 = r.ReadUInt16() };
+                Items[d.Id] = d;
+            }
+            InventoryVersion++;
+        }
 
         public static void ReadInventory(PacketReader r)
         {
             byte prevSpecial = SpecialWeaponId;
             Equipped = r.ReadByte();
-            SpecialWeaponId = r.ReadByte();
+            Capacity = r.ReadByte();
+            for (int e = 0; e < NetConst.EquipCount; e++)
+            {
+                var s = new ItemStack { Id = r.ReadByte(), Count = r.ReadByte(), Dur = r.ReadUInt16(), Acc = new byte[NetConst.AccSlots] };
+                for (int a = 0; a < NetConst.AccSlots; a++) s.Acc[a] = r.ReadByte();
+                Equip[e] = s;
+            }
+            for (int i = 0; i < Inv.Length; i++) Inv[i] = default;
+            int n = r.ReadByte();
+            for (int i = 0; i < n; i++)
+            {
+                byte slot = r.ReadByte();
+                var s = new ItemStack { Id = r.ReadByte(), Count = r.ReadByte(), Dur = r.ReadUInt16() };
+                if (slot < Inv.Length) Inv[slot] = s;
+            }
+            SpecialWeaponId = Equip[NetConst.EquipW1].Id;
+            SpecialDurability = Equip[NetConst.EquipW1].Dur;
+            if (Equip[NetConst.EquipW2].Id != 0) PistolWeaponId = Equip[NetConst.EquipW2].Id;
             if (SpecialWeaponId != prevSpecial)
             {
                 Ammo[0] = SpecialWeaponId != 0 && Weapons.TryGetValue(SpecialWeaponId, out var sw) ? sw.MagazineSize : (ushort)0;
                 if (AmmoSlot == 0 || Equipped == SlotSpecial) Reloading = false;
             }
-            SpecialDurability = r.ReadUInt16();
-            Bandages = r.ReadByte();
-            Grenades = r.Remaining >= 1 ? r.ReadByte() : (byte)0;     // v13 (25장)
             if (Equipped == SlotSpecial && SpecialWeaponId == 0) Equipped = SlotPistol;
             WeaponId = Equipped == SlotSpecial ? SpecialWeaponId : PistolWeaponId;
+            InventoryVersion++;
+        }
+
+        /// <summary>SC_EQUIP_DUR: 방탄복 내구도</summary>
+        public static void ReadEquipDur(PacketReader r)
+        {
+            int e = r.ReadByte();
+            byte id = r.ReadByte();
+            ushort dur = r.ReadUInt16();
+            if (e >= 0 && e < Equip.Length && Equip[e].Id == id) { Equip[e].Dur = dur; InventoryVersion++; }
+        }
+
+        /// <summary>입고 있는 방탄복 정의 (없으면 null)</summary>
+        public static ItemDef VestDef => Equip[NetConst.EquipVest].Empty ? null : Item(Equip[NetConst.EquipVest].Id);
+
+        /// <summary>연습장(서버 없음): 투척 칸·장비·인벤토리를 직접 바꾼다</summary>
+        public static void SetThrowSlot(byte id, int count)
+        {
+            Equip[NetConst.EquipThrow] = count > 0 ? new ItemStack { Id = id, Count = (byte)count, Acc = new byte[NetConst.AccSlots] } : default;
+            InventoryVersion++;
+        }
+        public static void SetEquipLocal(int e, byte id, ushort dur)
+        {
+            Equip[e] = id != 0 ? new ItemStack { Id = id, Count = 1, Dur = dur, Acc = new byte[NetConst.AccSlots] } : default;
+            if (e == NetConst.EquipBag) { var d = Item(id); Capacity = (byte)(InventoryBaseSlots + (d != null && d.Cat == NetConst.CatBag ? d.V1 : 0)); }
+            InventoryVersion++;
+        }
+        public static void AddLocal(byte id, int count)
+        {
+            var d = Item(id);
+            int stack = d != null ? Mathf255(d.Stack) : 1;
+            for (int i = 0; i < Capacity && count > 0; i++)
+                if (Inv[i].Id == id && Inv[i].Count < stack) { int m = System.Math.Min(count, stack - Inv[i].Count); Inv[i].Count += (byte)m; count -= m; }
+            for (int i = 0; i < Capacity && count > 0; i++)
+                if (Inv[i].Empty) { int m = System.Math.Min(count, stack); Inv[i] = new ItemStack { Id = id, Count = (byte)m }; count -= m; }
+            InventoryVersion++;
+        }
+        public static bool RemoveLocal(byte id, int count)
+        {
+            for (int i = Inv.Length - 1; i >= 0 && count > 0; i--)
+                if (Inv[i].Id == id) { int m = System.Math.Min(count, Inv[i].Count); Inv[i].Count -= (byte)m; count -= m; if (Inv[i].Count == 0) Inv[i] = default; }
+            InventoryVersion++;
+            return count == 0;
+        }
+
+        /// <summary>CS_ITEM_MOVE (온라인만, 결과는 서버 SC_INVENTORY)</summary>
+        public static void SendItemMove(byte from, byte to, byte count = 0, uint containerId = 0)
+        {
+            if (Practice || NetworkManager.Instance == null) return;
+            NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_ITEM_MOVE).WriteByte(from).WriteByte(to).WriteByte(count).WriteUInt32(containerId));
         }
 
         /// <summary>산탄 i의 [0,1) 난수 (시드 공유 → 사수·관찰자 같은 각도, game-spec 5.3)</summary>

@@ -91,6 +91,13 @@ int main()
 		printf("default_weapon_id %d not in %s\n", cfg.defaultWeaponId, cfg.weaponsFile.c_str());
 		return -1;
 	}
+	{
+		// v16 아이템 표 (game-spec 29장). 없으면 무기표 + 붕대로 기본 표
+		std::string ilog;
+		weapons.Items().Load(cfg.itemsFile.c_str(), weapons, ilog);
+		if (!ilog.empty()) { printf("%s", ilog.c_str()); GameLog("%s", ilog.c_str()); }
+		printf("items %d (%s)\n", (int)weapons.Items().All().size(), cfg.itemsFile.c_str());
+	}
 	ObstacleMap obstacles;
 	{
 		std::string err;

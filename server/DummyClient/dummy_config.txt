@@ -44,7 +44,7 @@
     "quit_on_death_chance": 0.02,
     "stamina_max": 200,
     "stamina_sprint_per_sec": 0,
-    "stamina_roll": 100,
+    "stamina_roll": 0,
     "stamina_regen_per_sec": 33.34,
     "stamina_regen_delay_ms": 0,
     "stamina_resume": 0,

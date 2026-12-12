@@ -46,12 +46,12 @@ function parse(p) {
     case T.SC_DAMAGE: Object.assign(m, { attacker: p.readUInt32LE(2), victim: p.readUInt32LE(6), seq: p.readUInt32LE(10), dmg: p.readUInt16LE(14), hp: p.readUInt16LE(16) }); break;
     case T.SC_DIE: Object.assign(m, { victim: p.readUInt32LE(2), killer: p.readUInt32LE(6) }); break;
     case T.SC_PONG: Object.assign(m, { client: p.readUInt32LE(2), server: p.readUInt32LE(6) }); break;
-    case T.SC_INVENTORY: Object.assign(m, { equipped: p[2], special: p[3], durability: p.readUInt16LE(4), bandages: p[6] }); break;
+    case T.SC_INVENTORY: Object.assign(m, require('./v8lib').parseInv16(p)); break;     // v16
     case T.SC_ROLL: Object.assign(m, { id: p.readUInt32LE(2), sx: p.readFloatLE(6), sz: p.readFloatLE(10), ex: p.readFloatLE(14), ez: p.readFloatLE(18) }); break;
     case T.SC_HP: Object.assign(m, { id: p.readUInt32LE(2), hp: p.readUInt16LE(6) }); break;
     case T.SC_C_CREATE: m.list = []; for (let i = 0; i < p[2]; i++) { const o = 3 + i * 13; m.list.push({ id: p.readUInt32LE(o), ctype: p[o + 4], x: p.readFloatLE(o + 5), z: p.readFloatLE(o + 9) }); } break;
     case T.SC_C_DELETE: m.ids = []; for (let i = 0; i < p[2]; i++) m.ids.push(p.readUInt32LE(3 + i * 4)); break;
-    case T.SC_CONTENTS: Object.assign(m, { id: p.readUInt32LE(2), special: p[6], durability: p.readUInt16LE(7), bandages: p[9] }); break;
+    case T.SC_CONTENTS: Object.assign(m, require('./v8lib').parseContents16(p)); break;     // v16
     case T.SC_RESPAWN: Object.assign(m, { x: p.readFloatLE(2), z: p.readFloatLE(6) }); break;
     case T.SC_AIRDROP: Object.assign(m, { id: p.readUInt32LE(2), x: p.readFloatLE(6), z: p.readFloatLE(10), sx: p[14], sy: p[15], isNew: p[16] }); break;
   }
@@ -89,7 +89,7 @@ class Bot {
   drop(type) { this.msgs = this.msgs.filter(m => m.type !== type); }
   async enter(name, team = nextTeam()) {
     this.team = team;
-    this.send(new W(T.CS_ENTER_GAME).u32(15).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0).u16(0));
+    this.send(new W(T.CS_ENTER_GAME).u32(16).name(name).u8(team).u8(0).u32(0).u16(0).u32(0).u32(0).u32(0).u32(0).u16(0));
     this.me = await this.wait(T.SC_ENTER_GAME);
     this.x = this.me.x; this.z = this.me.z; this.id = this.me.id;
     const sent = this.now(); this.send(new W(T.CS_PING).u32(sent));
@@ -259,8 +259,8 @@ class Bot {
 
   console.log('== 에어드랍');
   const ad1 = adImm;
-  check(ad1 && ad1.sx === Math.floor(ad1.x / 40) && ad1.sy === Math.floor(ad1.z / 40), '섹터 번호가 위치와 일치');
-  const asx = Math.floor(a.x / 40), asy = Math.floor(a.z / 40);
+  check(ad1 && ad1.sx === Math.floor(ad1.x / 60) && ad1.sy === Math.floor(ad1.z / 60), '섹터 번호가 위치와 일치 (v16 섹터 60m)');
+  const asx = Math.floor(a.x / 60), asy = Math.floor(a.z / 60);
   check(ad1 && Math.floor(ad1.sx / 3) === 3 && Math.max(Math.abs(ad1.sx - asx), Math.abs(ad1.sy - asy)) <= 2, `첫 에어드랍은 인원이 있는 접전 구역(가운데 중립 열) 깃발 근처 (A 섹터 ${asx},${asy})`);
   // test/item: 주기 3초, 인원 1명당 1개(airdrop_players_per 1), 최대 2 → 지금쯤 2개
   const ad2 = await a.wait(T.SC_AIRDROP, m => m.isNew === 1 && m.id !== ad1.id, 4000);
@@ -287,20 +287,18 @@ class Bot {
   const maxDur = special === 2 ? 40 : 30;
   check(ac && (special === 2 || special === 3) && ac.durability === maxDur && ac.bandages === 5, `에어드랍 내용물: 특수 무기 ${special} (내구도 ${ac && ac.durability}), 붕대 5`);
   check(dc !== null, '여러 명이 동시에 열 수 있음 (D)');
-  a.send(new W(T.CS_TAKE).u32(ad1.id).u8(3));
-  const invA3 = await a.wait(T.SC_INVENTORY, m => m.bandages === 5, 800);
-  check(invA3 !== null, 'A 붕대 3 → 5 (최대 5, 2개만 가져감)');
-  const left = await d.wait(T.SC_CONTENTS, m => m.id === ad1.id && m.bandages === 3, 800);
-  check(left !== null, '열어 둔 D에게 내용 갱신: 최대를 넘는 붕대 3개는 남음');
+  // v16 (29장): 붕대는 최대 5개 제한 대신 인벤토리 칸(묶음 5개)만큼 가져간다
   d.send(new W(T.CS_TAKE).u32(ad1.id).u8(1));
   const invD = await d.wait(T.SC_INVENTORY, m => m.special === special, 800);
   check(invD && invD.durability === maxDur && invD.equipped === 1, `v9: D 특수 무기 획득 → 1번 자동 장착 ${invD && JSON.stringify(invD)}`);
+  const left = await a.wait(T.SC_CONTENTS, m => m.id === ad1.id && m.special === 0 && m.bandages === 5, 800);
+  check(left !== null, '열어 둔 A에게 내용 갱신: 특수 무기 없음, 붕대 5');
   a.send(new W(T.CS_TAKE).u32(ad1.id).u8(1));
   check((await a.wait(T.SC_INVENTORY, m => m.special !== 0, 500)) === null, '늦게 온 요청(A)은 실패');
   check((await a.wait(T.SC_C_DELETE, m => m.ids.includes(ad1.id), 600)) === null, 'v9: 특수 무기를 가져가도 붕대가 남으면 에어드랍 유지');
-  d.send(new W(T.CS_TAKE).u32(ad1.id).u8(4));
-  const invD2 = await d.wait(T.SC_INVENTORY, m => m.bandages === 5, 800);
-  check(invD2 !== null, 'v9: [모두 갖기](Item 4) → D 붕대 2 → 5');
+  a.send(new W(T.CS_TAKE).u32(ad1.id).u8(3));
+  const invA3 = await a.wait(T.SC_INVENTORY, m => m.bandages === 8, 800);
+  check(invA3 !== null && invA3.inv.length === 2, `v16: A 붕대 3 → 8 (묶음 5 + 3) ${invA3 && JSON.stringify(invA3.inv)}`);
   const delA = await a.wait(T.SC_C_DELETE, m => m.ids.includes(ad1.id), 1000);
   const delC = await c.wait(T.SC_C_DELETE, m => m.ids.includes(ad1.id), 1000);
   check(delA !== null && delC !== null, '모두 비면 즉시 제거 (방 전체 SC_CONTAINER_DELETE)');

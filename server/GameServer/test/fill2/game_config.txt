@@ -39,6 +39,8 @@
     "team_hard_max": 5,
     "test_spawn_sector_x": 12,
     "test_spawn_sector_y": 13,
+    "test_spawn_x": 500.0,
+    "test_spawn_z": 460.0,
     "test_spawn_radius": 2,
     "test_mode": true,
     "downed_decay_per_sec": 1000

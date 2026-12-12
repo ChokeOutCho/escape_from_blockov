@@ -237,7 +237,7 @@ namespace Blockov.Game
                 mouseScreen = VirtualCursor.Position;     // 2026-12-10: 쿼터뷰도 잠금 + 가상 커서
                 var gcx = GameController.Instance;
                 fireHeld = InputEnabled && mouse.leftButton.isPressed && !GameHUD.IsPointerOverUi(mouseScreen) && !PartyManager.IsPointerOverUi(mouseScreen)
-                           && !(gcx != null && gcx.ShowMinimap);     // 전체 맵이 열려 있으면 사격 안 함 (휠 줌·드래그)
+                           && !(gcx != null && (gcx.ShowMinimap || gcx.ShowInventory)) && !GameHUD.LootVisible;     // 전체 맵·장비창·가방 창이 열려 있으면 사격 안 함
             }
 #endif
             // 모바일 트윈 스틱 (19.10): 왼쪽 = 이동(끝까지 밀면 달리기), 오른쪽 = 조준(밀고 있으면 사격)
@@ -266,6 +266,8 @@ namespace Blockov.Game
             // 2026-12-12: 기관총은 쏘는 동안 제자리 (이동·구르기 불가, 점프는 가능)
             var stw = GameSession.MyWeapon;
             StationaryFiring = fireHeld && !_grenadeMode && stw != null && stw.SpinUpMs > 0;
+            // 2026-12-12 (29.7): 유탄 곡사를 누르고 있는 동안(짧은 직사 판정 시간 이후)은 이동·구르기 불가
+            if (!_grenadeMode && _lobHoldStart >= 0f && Time.time - _lobHoldStart >= GameSession.LobHoldSeconds) StationaryFiring = true;
             if (StationaryFiring) { input = Vector2.zero; rollPressed = false; }
             // v13: 이동 입력은 지금 시점의 방향 기준 (W = 카메라 앞). 쿼터뷰를 오른쪽 버튼으로 돌리면 그 방향 (24.1)
             if (input.sqrMagnitude > 0f && Mathf.Abs(Mathf.DeltaAngle(CameraRig.MoveYaw, 0f)) > 0.01f)
@@ -276,7 +278,7 @@ namespace Blockov.Game
                 input = right * input.x + fwd * input.y;
             }
             CameraRig.Ads = adsHeld;
-            CameraRig.AdsSniper = adsHeld && GameSession.MyWeapon != null && GameSession.MyWeapon.Range >= 35f;
+            CameraRig.AdsSniper = adsHeld && CameraRig.IsScopeWeapon(GameSession.MyWeapon);
             UpdateReload(reloadPressed);
             HasMoveInput = input.sqrMagnitude > 0.0025f;
 
@@ -541,7 +543,7 @@ namespace Blockov.Game
             var end = LobEnd(tgt, w.Kind == 1);       // 유탄: 벽에 맞은 높이 / 수류탄: 벽 앞 바닥
             var land = new Vector2(end.x, end.z);
             var trace = ObstacleMap.LobTrace(_pos, tgt, _vs.Y);
-            Vector3? wallHit = trace.Wall && w.Kind == 2 ? new Vector3(land.x, trace.WallY, land.y) : (Vector3?)null;    // 수류탄: 벽에 맞고 툭
+            Vector3? wallHit = trace.Wall && (w.Kind == 2 || w.Kind == 3) ? new Vector3(land.x, trace.WallY, land.y) : (Vector3?)null;    // 수류탄: 벽에 맞고 툭
             float flight = GameSession.LobFlightMs(Vector2.Distance(_pos, land), w.Range) / 1000f;
             _shotSeq++;
             NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_LOB)
@@ -549,7 +551,7 @@ namespace Blockov.Game
                 .WriteFloat(_pos.x).WriteFloat(_pos.y)
                 .WriteFloat(tgt.x).WriteFloat(tgt.y)
                 .WriteUInt32(SendTimeMs()));
-            Explosives.SpawnLob(LobFrom(), end, flight, fuseSec, w.Kind == 2, 0f, wallHit);     // 2026-12-11: 착탄 범위 원 없음
+            Explosives.SpawnLob(LobFrom(), end, flight, fuseSec, w.Kind == 2 || w.Kind == 3, 0f, wallHit);     // 2026-12-11: 착탄 범위 원 없음
             if (GameSession.Practice && PracticeRange.Instance != null)     // 연습장: 서버 대신 착탄(+지연) 뒤 폭발 (유탄 벽 맞음 = 그 높이)
                 PracticeRange.Instance.ScheduleExplosion(end.y > LobTo(land).y + 0.05f ? end : end + Vector3.up * 0.15f, w, flight + fuseSec);
             CancelBandage();
@@ -570,8 +572,17 @@ namespace Blockov.Game
         void ThrowGrenade(WeaponDef gw, Vector2 tgt)
         {
             _lastThrowTime = Time.time;
+            byte throwId = gw.Id;
             if (GameSession.Grenades > 0) GameSession.Grenades--;
-            SendLob(gw, tgt, GameSession.GrenadeFuseSeconds);
+            // 연습장: 칸이 비면 인벤토리의 같은 종류로 채운다 (온라인은 서버 SC_INVENTORY)
+            if (GameSession.Practice && GameSession.Grenades == 0)
+            {
+                int have = 0; foreach (var s in GameSession.Inv) if (s.Id == throwId) have += s.Count;
+                var td = GameSession.Item(throwId);
+                int take = System.Math.Min(have, td != null ? td.Stack : 3);
+                if (take > 0 && GameSession.RemoveLocal(throwId, take)) GameSession.SetThrowSlot(throwId, take);
+            }
+            SendLob(gw, tgt, gw.Kind == 3 ? GameSession.SmokeFuseSeconds : GameSession.GrenadeFuseSeconds);
             SoundManager.Play(SoundManager.Step, 0.8f);
             if (GameSession.Grenades == 0) _grenadeMode = false;     // 다 쓰면 총으로
             _preview.Hide();

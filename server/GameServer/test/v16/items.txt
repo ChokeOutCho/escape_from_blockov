@@ -1,0 +1,12 @@
+# v16 test items
+1  Pistol   1 1 0 0 0
+2  Shotgun  1 1 0 0 0
+3  Sniper   1 1 0 0 0
+6  Launcher 1 1 0 0 0
+7  Grenade  2 3 0 0 0
+8  Smoke    2 3 0 0 0
+20 Bandage  3 5 0 0 0
+30 Vest1    4 1 1 20 100
+31 Vest2    4 1 2 30 150
+40 Bag1     5 1 1 4 0
+41 Bag2     5 1 2 8 0

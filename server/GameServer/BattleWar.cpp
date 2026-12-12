@@ -649,17 +649,12 @@ void BattleContent::ResetForRespawn(GamePlayer* p, uint32_t now)
 	p->y = 0; p->vy = 0; p->air = false; p->vClock = 0; p->lastJumpAt = 0;     // v13
 	p->maxHp = (uint16_t)m_cfg.maxHp;
 	p->hp = p->maxHp;
-	p->weaponId = (uint8_t)m_cfg.defaultWeaponId;
-	p->equipped = SLOT_PISTOL;
-	p->specialWeaponId = 0;
-	p->specialDurability = 0;
+	GiveSpawnLoadout(p);      // v16 (29장): 장비·인벤토리 초기화 (사망 가방에 이미 넘어감) + 붕대·수류탄·start_items
 	RefillAmmo(p);
 	p->spinning = false;
 	p->militiaStart = 0;
 	p->inBaseCol = false;
 	p->nextHealAt = 0;
-	p->bandages = (uint8_t)std::clamp(m_cfg.startBandages, 0, std::max(0, m_cfg.maxBandages));
-	p->grenades = m_weapons.Throwable() ? (uint8_t)std::clamp(m_cfg.respawnGrenades, 0, std::max(0, m_cfg.maxGrenades)) : 0;     // v13 (25장)
 	p->lastThrowAt = 0;
 	p->rolling = p->rollCheckPending = false;
 	p->rollUntil = now;
