@@ -28,7 +28,7 @@ namespace Blockov.Game
         /// <summary>IMGUI 좌표 (위가 0)</summary>
         public static Vector2 GuiPosition { get { Tick(); return new Vector2(_pos.x, Screen.height - _pos.y); } }
 
-        public static bool Locked => Cursor.lockState == CursorLockMode.Locked;
+        public static bool Locked => CameraRig.PointerLocked;     // 2026-12-17: Web은 브라우저의 실제 잠금
 
         public static float Sensitivity
         {

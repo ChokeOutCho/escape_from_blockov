@@ -52,19 +52,50 @@ namespace Blockov.Game
         public static float MoveYaw => Shoulder ? Yaw : QuarterYaw;
         /// <summary>쿼터뷰에서 마우스 오른쪽 버튼으로 시점을 돌리는 중</summary>
         public static bool Rotating { get; private set; }
-        /// <summary>마우스가 잠겨 있다 (숄더뷰·쿼터뷰 공통)</summary>
+        /// <summary>마우스가 잠겨 있다 (숄더뷰·쿼터뷰 공통). Web은 브라우저의 실제 잠금(document.pointerLockElement)까지 본다 —
+        /// stickyCursorLock 때문에 브라우저가 풀어도 Cursor.lockState는 Locked로 남아, 숄더뷰 회전이 화면 끝에서 멈추던 문제 (2026-12-17)</summary>
+#if UNITY_WEBGL && !UNITY_EDITOR
+        [System.Runtime.InteropServices.DllImport("__Internal")] static extern int BlockovPointer_IsLocked();
+        [System.Runtime.InteropServices.DllImport("__Internal")] static extern void BlockovPointer_RequestOnNextInput();
+        static int _lockFrame = -1;
+        static bool _lockCached;
+        public static bool PointerLocked
+        {
+            get
+            {
+                if (_lockFrame != Time.frameCount) { _lockFrame = Time.frameCount; _lockCached = Cursor.lockState == CursorLockMode.Locked && BlockovPointer_IsLocked() != 0; }
+                return _lockCached;
+            }
+        }
+        static void RequestLock()
+        {
+            Cursor.lockState = CursorLockMode.Locked;
+            BlockovPointer_RequestOnNextInput();      // Unity가 이미 Locked라고 알고 있으면 스스로 다시 요청하지 않으므로 직접
+        }
+#else
         public static bool PointerLocked => Cursor.lockState == CursorLockMode.Locked;
+        static void RequestLock() => Cursor.lockState = CursorLockMode.Locked;
+#endif
         /// <summary>지금 마우스를 잠그고 싶은 상태 (게임 중, 지도·사망·결과·상자 창·글자 입력·비행기가 아님). 잠겨 있지 않으면 "클릭하여 계속"</summary>
         public static bool WantLock { get; private set; }
         [Tooltip("쿼터뷰 Z/C 회전 (도/초)")]
         public float KeyRotateSpeed = 90f;
         // 호환용 (쓰지 않음)
         public static bool Ads, AdsSniper;
+        /// <summary>v17 슬라이딩 중 (game-spec 30장): E 설정과 관계없이 숄더뷰. 쿼터뷰에서 들어가면 진행 방향(SlideYaw) 뒤에서 시작하고,
+        /// 그 뒤로는 마우스로 자유롭게 둘러본다 (진행 방향은 A/D로만 바뀐다). 카메라는 어깨 옆이 아니라 캐릭터 바로 뒤·조금 멀리. 조준경은 쓰지 않는다</summary>
+        public static bool ForceShoulder;
+        public static float SlideYaw;
+        const float SlideCamExtraDist = 1.5f;   // 슬라이딩 중 카메라를 더 뒤로 (m)
+        float _slideCamW;                       // 0 = 숄더뷰 자리, 1 = 슬라이딩 둘러보기 자리 (0.3초에 걸쳐 바뀜)
+        float SideNow => ShoulderSide * (1f - _slideCamW);
+        float DistNow => ShoulderDistance + SlideCamExtraDist * _slideCamW;
 
         /// <summary>플레이 시작마다 (에디터 도메인 리로드 꺼짐 → 정적 값이 이전 플레이에서 남는다, PlaySessionReset)</summary>
         internal static void ResetStatics()
         {
             Shoulder = false; Scope = false; Rotating = false; WantLock = false; Transitioning = false;
+            ForceShoulder = false; SlideYaw = 0f;
             Yaw = 0f; ViewPitch = 3f; QuarterYaw = 0f;
         }
         // ---- 숄더뷰 ↔ 쿼터뷰 전환 연출 (2026-12-10) ----
@@ -84,7 +115,7 @@ namespace Blockov.Game
             if (Shoulder && Target != null)
             {
                 if (Scope) return new CamPose { Pivot = Target.position + Vector3.up * 1.6f, Yaw = Yaw, Pitch = ViewPitch, Dist = -0.55f, Side = 0f, Fov = _fov };
-                return new CamPose { Pivot = Target.position + Vector3.up * ShoulderHeight, Yaw = Yaw, Pitch = ViewPitch, Dist = ShoulderDistance, Side = ShoulderSide, Fov = _fov };
+                return new CamPose { Pivot = Target.position + Vector3.up * ShoulderHeight, Yaw = Yaw, Pitch = ViewPitch, Dist = DistNow, Side = SideNow, Fov = _fov };
             }
             return new CamPose { Pivot = _focus + Vector3.up * QuarterLookHeight, Yaw = QuarterYaw, Pitch = Pitch, Dist = Distance, Side = 0f, Fov = QuarterFov };
         }
@@ -135,7 +166,8 @@ namespace Blockov.Game
             Place(_tLast);
             _cam.nearClipPlane = 0.1f;
             _cam.farClipPlane = Distance + FogEnd + 20f;
-            RenderSettings.fog = false;     // 움직이는 동안은 안개 없이 (도착하면 각 시점이 다시 켠다)
+            // 2026-12-12: 전환 중에도 안개를 끄지 않고 지금 거리·피치로 맞춘다 (예전엔 꺼서 0.3초 동안 먼 곳이 깜빡였다)
+            SetFogFor(Mathf.Max(0f, _tLast.Dist), _tLast.Pitch);
         }
 
         /// <summary>선형 안개 (카메라 기준 거리). 처음 부를 때 씬 원래 값을 저장해 두고 OnDisable에서 되돌린다</summary>
@@ -151,8 +183,11 @@ namespace Blockov.Game
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogStartDistance = start;
             RenderSettings.fogEndDistance = end;
-            RenderSettings.fogColor = _cam.backgroundColor;
+            RenderSettings.fogColor = FogColor;
         }
+
+        /// <summary>2026-12-12: 안개 색 = 배경색 #D9D9D9. skybox 대신 단색으로 지워 먼 곳이 배경에 그대로 녹아든다</summary>
+        public static readonly Color FogColor = new Color(0xD9 / 255f, 0xD9 / 255f, 0xD9 / 255f, 1f);
 
         // 2026-12-12: 사용자 설정 (5 / 1.8 / 1.2)
         public float ShoulderDistance = 5f, ShoulderHeight = 1.8f, ShoulderSide = 1.2f;
@@ -165,7 +200,17 @@ namespace Blockov.Game
         public float MouseSensitivity = 0.12f;
         [Tooltip("쿼터뷰 오른쪽 버튼 끌기 회전 (도 / 픽셀)")]
         public float RotateSensitivity = 0.25f;
-        public const float FogStart = 45f, FogEnd = 60f;     // 캐릭터 기준 (카메라 거리 = + ShoulderDistance). v16: 섹터 60m → 45~60m (캐릭터는 DistanceFade로 52~58m에서 사라짐)
+        /// <summary>
+        /// 안개: 캐릭터 앞 수평 거리 기준 40m부터 짙어져 58m(= 다른 캐릭터를 숨기는 거리 GameController.CullHide)에서 다 가린다.
+        /// 사거리 60m·서버 시야 보장 60m 안쪽이라 '흐릿하게라도 보이는 적은 맞는다'. 카메라 깊이 = 카메라 거리 + 앞 거리 × cos(피치)
+        /// </summary>
+        public const float FogStart = 40f, FogEnd = 58f;
+
+        void SetFogFor(float camDist, float pitchDeg)
+        {
+            float c = Mathf.Cos(Mathf.Clamp(pitchDeg, -60f, 60f) * Mathf.Deg2Rad);
+            SetFog(camDist + FogStart * c, camDist + FogEnd * c);
+        }
         bool _fogSaved, _fogWas;
         FogMode _fogModeWas;
         float _fogStartWas, _fogEndWas;
@@ -193,6 +238,8 @@ namespace Blockov.Game
         void Awake()
         {
             _cam = GetComponent<Camera>();
+            _cam.clearFlags = CameraClearFlags.SolidColor;     // 안개와 같은 단색 배경 (skybox 쓰지 않음)
+            _cam.backgroundColor = FogColor;
             _cam.orthographic = false;
             _cam.nearClipPlane = 0.3f;
             _cam.farClipPlane = Distance + FogEnd + 20f;
@@ -232,10 +279,16 @@ namespace Blockov.Game
             }
 #endif
             UpdatePointerLock();
-            bool shoulder = _wantShoulder && CanShoulder() && Target != null;
-            if (shoulder && !Shoulder) { BeginTransition(); EnterShoulder(); }
+            bool shoulder = (_wantShoulder || ForceShoulder) && CanShoulder() && Target != null;
+            if (shoulder && !Shoulder)
+            {
+                // v17: 슬라이딩으로 들어가면 진행 방향 뒤에서 본다
+                if (ForceShoulder && !_wantShoulder) { Yaw = SlideYaw; ViewPitch = ShoulderEnterPitch; }
+                BeginTransition(); EnterShoulder();
+            }
             else if (!shoulder && Shoulder) { BeginTransition(); ExitShoulder(); }
-            Scope = Shoulder && IsScopeWeapon(GameSession.MyWeapon);
+            Scope = Shoulder && !ForceShoulder && IsScopeWeapon(GameSession.MyWeapon);
+            _slideCamW = Mathf.MoveTowards(_slideCamW, ForceShoulder && Shoulder ? 1f : 0f, Time.unscaledDeltaTime / 0.3f);
             if (Shoulder) { UpdateLook(); UpdateShoulder(); ApplyTransition(); return; }
             UpdateRotateInput();
 #if ENABLE_INPUT_SYSTEM
@@ -273,7 +326,7 @@ namespace Blockov.Game
             var rot = Quaternion.Euler(Pitch, QuarterYaw, 0);      // v13: 오른쪽 버튼으로 돌린 방향
             transform.rotation = rot;
             transform.position = _focus + Vector3.up * QuarterLookHeight - rot * Vector3.forward * dist;
-            SetFog(dist + FogStart, dist + FogEnd);
+            SetFogFor(dist, Pitch);
         }
 
         static bool WebTextInputFocused() => GUIUtility.keyboardControl != 0;
@@ -285,7 +338,7 @@ namespace Blockov.Game
             if (scope) return Target.position + Vector3.up * 1.6f + new Vector3(Mathf.Sin(yr), 0, Mathf.Cos(yr)) * 0.55f;
             var rot = Quaternion.Euler(pitch, yaw, 0);
             Vector3 pivot = Target.position + Vector3.up * ShoulderHeight;
-            Vector3 want = pivot + rot * new Vector3(ShoulderSide, 0, -ShoulderDistance);
+            Vector3 want = pivot + rot * new Vector3(SideNow, 0, -DistNow);
             // 스프링 암: 캐릭터 → 카메라 사이에 벽(총알이 막히는 칸)이 있으면 그 앞으로 당긴다 (여유 0.3m)
             Vector2 a = new Vector2(pivot.x, pivot.z), b = new Vector2(want.x, want.z);
             float t = ObstacleMap.RaycastBullet(a, b);
@@ -316,9 +369,9 @@ namespace Blockov.Game
             _cam.farClipPlane = FogEnd + ShoulderDistance + 12f;
             _fov = ShoulderFov;
             _cam.fieldOfView = _fov;
-            SetFog(FogStart + ShoulderDistance, FogEnd + ShoulderDistance);
+            SetFogFor(Scope ? 0f : ShoulderDistance, ViewPitch);
             // FPS처럼 마우스를 잠근다 (WebGL은 E 키·클릭 같은 사용자 입력 안에서 잠긴다)
-            Cursor.lockState = CursorLockMode.Locked;
+            RequestLock();
         }
 
         void ExitShoulder()
@@ -368,7 +421,7 @@ namespace Blockov.Game
             if (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame)
             {
                 var mp = VirtualCursor.Position;
-                if (!GameHUD.IsPointerOverUi(mp) && !PartyManager.IsPointerOverUi(mp)) Cursor.lockState = CursorLockMode.Locked;
+                if (!GameHUD.IsPointerOverUi(mp) && !PartyManager.IsPointerOverUi(mp)) RequestLock();
             }
 #endif
         }
@@ -422,7 +475,7 @@ namespace Blockov.Game
             _cam.fieldOfView = _fov;
             _cam.nearClipPlane = 0.1f;
             _cam.farClipPlane = FogEnd + ShoulderDistance + 12f;
-            SetFog(FogStart + ShoulderDistance, FogEnd + ShoulderDistance);
+            SetFogFor(Scope ? 0f : ShoulderDistance, ViewPitch);
 
             // 1인칭 조준경: 눈 높이(1.6m)·몸 앞 0.55m, 숄더뷰: 오른쪽 어깨 뒤 + 스프링 암 (ShoulderCamPos)
             transform.SetPositionAndRotation(ShoulderCamPos(Yaw, ViewPitch, Scope), Quaternion.Euler(ViewPitch, Yaw, 0));

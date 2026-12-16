@@ -15,14 +15,14 @@ int main(int argc, char** argv)
 	std::string err;
 	if (!m.LoadBmp(argv[1], err)) { fprintf(stderr, "bmp: %s\n", err.c_str()); return 1; }
 	if (!m.LoadFloor(argv[2], err)) { fprintf(stderr, "floor: %s\n", err.c_str()); return 1; }
-	ObstacleMap::HeightParams hp;   // 9.5 / 30 / 0.4
+	ObstacleMap::HeightParams hp;   // v17: 7 / 16.33 / 0.4 (game-spec 30장)
 	const float r = 0.4f;           // characterRadius 0.5 - 0.1
 	// 모래주머니 (229,375) 6x4: x 226~232, z 373~377, 윗면 1.0
 	std::vector<Case> cs = {
 		{ "ground walk free",            0, 0, 0, 220, 375, 224, 375, 0.4f, 0 },
 		{ "ground into sandbag",         0, 0, 0, 225, 375, 226.3f, 375, 0.1f, 0 },
 		{ "ground into sandbag tol",     0, 0, 0, 225, 375, 226.3f, 375, 0.1f, 0.3f },
-		{ "jump start in place",         0, 9.5f, 1, 224, 375, 224, 375, 0.1f, 0 },
+		{ "jump start in place",         0, 7.0f, 1, 224, 375, 224, 375, 0.1f, 0 },
 		{ "rising onto sandbag",         0.8f, 6.5f, 1, 225, 375, 226.5f, 375, 0.1f, 0 },
 		{ "over sandbag",                1.3f, 3.5f, 1, 226.5f, 375, 228, 375, 0.1f, 0 },
 		{ "land on sandbag",             1.4f, -2.5f, 1, 229, 375, 229.5f, 375, 0.2f, 0 },

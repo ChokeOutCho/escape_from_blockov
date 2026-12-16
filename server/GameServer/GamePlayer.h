@@ -287,6 +287,7 @@ public:
 	float stamina = 100.0f;
 	bool exhausted = false;             // 지침: 회복해서 stamina_resume이 될 때까지 걷기 속도 예산
 	bool sprinting = false;             // 마지막 CS_MOVE 속도가 걷기보다 빠름
+	float lastMoveSpeed = 0;            // v17 마지막 CS_MOVE 속도 (슬라이딩 중 사격 거부, game-spec 30장)
 	uint32_t staminaUsedAt = 0;         // 마지막으로 쓴 시각 (회복 지연 기준)
 
 	// v9 빈사 (19.15)

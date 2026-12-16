@@ -1341,7 +1341,7 @@ namespace Blockov.Game
             bool canRoll = _gc.Local == null || _gc.Local.CanRoll;
             Key(shiftR, "Shift", shift);
             if (!canRoll) UiKit.Rect(shiftR, new Color(0, 0, 0, 0.45f));
-            Caption(new Rect(shiftR.x - UiKit.Px(8), row3 + k + 1, shiftR.width + UiKit.Px(16), UiKit.Px(14)), "구르기 (1칸)", cap);
+            Caption(new Rect(shiftR.x - UiKit.Px(8), row3 + k + 1, shiftR.width + UiKit.Px(16), UiKit.Px(14)), "구르기·슬라이딩", cap);
             var spaceR = new Rect(shiftR.xMax + g, row3, UiKit.Px(84), k);
             bool canJump = _gc.Local == null || _gc.Local.CanJump;
             Key(spaceR, "Space", space);

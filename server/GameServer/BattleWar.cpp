@@ -660,6 +660,7 @@ void BattleContent::ResetForRespawn(GamePlayer* p, uint32_t now)
 	p->rollUntil = now;
 	p->stamina = m_cfg.staminaMax;
 	p->exhausted = p->sprinting = false;
+	p->lastMoveSpeed = 0;
 	p->downedHp = 0; p->downedBy = 0; p->reviverId = 0; p->reviveEndMs = 0; p->revivingTarget = 0;
 	p->respawnAt = 0;
 	CancelBandage(p);

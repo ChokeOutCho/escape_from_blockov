@@ -46,8 +46,8 @@ struct GameConfig
 	std::string obstacleMapFile = "../../map/obstacles.bmp";
 	std::string floorMapFile;          // v13 바닥 높이 (비우면 obstacle_map과 같은 폴더의 floor.raw)
 	// v13 높이·점프 (game-spec 24장). 클라 GameSession 상수와 같게 유지
-	float jumpVelocity = 9.5f;         // 최고 높이 v²/2g = 1.5m, 체공 2v/g = 0.63초
-	float gravity = 30.0f;
+	float jumpVelocity = 7.0f;         // v17: 최고 높이 v²/2g = 1.5m 그대로, 체공 2v/g = 0.86초 (v13 9.5 / 30)
+	float gravity = 16.33f;
 	float stepHeight = 0.4f;
 	int jumpCooldownMs = 600;
 	float heightTolerance = 0.3f;

@@ -91,7 +91,17 @@ namespace Blockov.Game
         public static uint MapHash;
         public static uint FloorHash;          // v13 서버 바닥 높이 해시 (클라 ObstacleMap.FloorHash와 비교)
         // v13 높이·점프 (game-spec 24장). 서버 game_config.txt jump_velocity/gravity/step_height/jump_cooldown_ms와 같게
-        public const float JumpVelocity = 9.5f, Gravity = 30f, StepHeight = 0.4f, JumpCooldown = 0.6f;
+        //  v17 (game-spec 30장): 9.5 / 30 → 7 / 16.33 (최고 높이 1.5m 그대로, 체공 0.63 → 0.86초로 느리게)
+        public const float JumpVelocity = 7f, Gravity = 16.33f, StepHeight = 0.4f, JumpCooldown = 0.6f;
+        // v17 슬라이딩 (game-spec 30장, 클라 전용 수치. 서버는 최대 속도 = move_speed × sprint_multiplier만 검사)
+        //  Shift를 누르고 있으면 배로 미끄러진다. 자동차처럼 W 가속 · S 브레이크 · A/D 방향 전환, 아무것도 안 누르면 천천히 느려진다
+        public const float SlideStartSpeed = 4f;       // 슬라이딩 시작 속도 (걷기 6보다 느리게 엎드려 출발)
+        public const float SlideAccel = 2.5f;          // W: 4 → 최대 14 m/s까지 4초
+        public const float SlideCoastDecel = 1.5f;     // 손을 떼고 미끄러질 때 감속
+        public const float SlideBrakeDecel = 14f;      // S 브레이크
+        public const float SlideExitDecel = 20f;       // Shift를 떼면 걷기 속도까지 빠르게 줄어든다 (그동안 사격 불가)
+        public const float SlideTurnDegPerSec = 120f;  // A/D 회전 (최대)
+        public const float SlideFullTurnSpeed = 4f;    // 이 속도 이상에서 최대 회전 (멈춰 있으면 돌지 않음)
         public const float BrFallSpeed = 18f;     // v14 생존전 낙하 중 수평 속도 (서버 br_fall_speed와 같게)
         /// <summary>Shift 달리기 속도 배율 (서버 설정 sprint_multiplier)</summary>
         public static float SprintMultiplier = 1.2f;
@@ -131,9 +141,9 @@ namespace Blockov.Game
             RoomNo = 0;
             MyTeam = TeamL;
             MaxHp = 100; Hp = 100;          // 서버 max_hp
-            MoveSpeed = 9f;                 // 서버 move_speed
+            MoveSpeed = 6f;                 // 서버 move_speed (v17)
             CharacterRadius = 0.5f;         // 서버 character_radius
-            SprintMultiplier = 1f;
+            SprintMultiplier = 2.3334f;     // 서버 sprint_multiplier (v17 슬라이딩 최대 6 × 2.3334 = 14 m/s)
             Score = 0; Kills = 0; OnlineCount = 0;
             Death = null;
             Top3.Clear();

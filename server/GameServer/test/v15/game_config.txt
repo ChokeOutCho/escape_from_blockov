@@ -15,6 +15,8 @@
     "heartbeat_timeout_ms": 180000,
     "move_speed": 12.0,
     "sprint_multiplier": 1.2,
+    "jump_velocity": 9.5,
+    "gravity": 30.0,
     "character_radius": 0.5,
     "max_hp": 100,
     "max_rewind_ms": 500,

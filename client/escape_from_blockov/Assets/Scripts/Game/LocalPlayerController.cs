@@ -78,6 +78,16 @@ namespace Blockov.Game
         float _staminaUsedAt = -10f;
         Vector2 _rollFrom, _rollTo;
 
+        // v17 슬라이딩 (game-spec 30장): Shift를 누르고 있으면 배로 미끄러진다. 자동차처럼 W 가속 · S 브레이크 · A/D 방향 전환
+        bool _sliding;              // Shift를 누르고 미끄러지는 중
+        bool _slideTail;            // Shift를 뗀 뒤 걷기 속도까지 줄어드는 중
+        float _slideSpeed;          // 진행 속도 (m/s)
+        float _slideHeading;        // 진행 방향 (도, Unity Y 회전: 앞 = (sin, cos))
+        /// <summary>미끄러지는 중 (Shift를 누르고 있음)</summary>
+        public bool IsSliding => _sliding;
+        /// <summary>슬라이딩 중이거나 아직 걷기 속도보다 빠르다 → 사격·투척 불가 (서버도 걷기 × 1.3 초과 이동 중의 사격을 버린다)</summary>
+        public bool SlideBlocksFire => _sliding || _slideTail;
+
         // 붕대
         float _bandageStart = -10f;
         Vector2 _lastMoveDir;
@@ -149,6 +159,7 @@ namespace Blockov.Game
         {
             _pos = new Vector2(x, z);
             _rollStart = -10f;      // 보정은 구르기를 끊는다
+            _slideSpeed = Mathf.Min(_slideSpeed, GameSession.MoveSpeed);     // v17: 보정되면 슬라이딩 속도도 걷기로
             _kbDur = 0f;            // v13: 넉백도
             // v13: 보정·부활 위치의 발밑 높이에 선다 (서버도 그 위치의 높이를 쓴다)
             _vs = new ObstacleMap.VState { Y = ObstacleMap.FootFloor(x, z, GameSession.CharacterRadius - 0.1f), Vy = 0f, Air = false };
@@ -200,6 +211,8 @@ namespace Blockov.Game
         {
             if (_view.IsDying || !GameSession.InGame)
             {
+                if (_sliding || _slideTail) { _sliding = _slideTail = false; _view.Sliding = false; }
+                CameraRig.ForceShoulder = false;
                 ShowAimLine(false, default, default, 0);
                 return;
             }
@@ -208,6 +221,7 @@ namespace Blockov.Game
             // 입력
             Vector2 input = Vector2.zero;
             bool fireHeld = false, sprint = false, rollPressed = false, reloadPressed = false, jumpPressed = false, adsHeld = false;
+            bool slideHeld = false;     // v17: Shift를 누르고 있음 → 슬라이딩 (누르는 순간은 구르기)
             int slotPressed = 0;
             Vector2 mouseScreen = Vector2.zero;
             bool touch = TouchControls.Active;
@@ -223,6 +237,7 @@ namespace Blockov.Game
                 if (kb.aKey.isPressed) input.x -= 1;
                 sprint = false;     // v10: 달리기 없음 (20.1)
                 rollPressed = kb.leftShiftKey.wasPressedThisFrame || kb.rightShiftKey.wasPressedThisFrame;   // v13: Shift 구르기
+                slideHeld = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;                        // v17: 계속 누르면 슬라이딩
                 jumpPressed = kb.spaceKey.wasPressedThisFrame;                                                // v13: Space 점프
                 // 2026-12-12: 재장전 없음 (R 제거). Q = 1·2번 무기 빠른 교체 (쿼터뷰 회전 보조 키는 Z/C로 옮김)
                 if (kb.qKey.wasPressedThisFrame) slotPressed = 6;
@@ -248,12 +263,13 @@ namespace Blockov.Game
                 input = tc.Move;
                 sprint = false;     // v10: 달리기 없음
                 rollPressed = tc.ConsumeRoll();
+                slideHeld = tc.Sprint;      // v17: 스틱을 끝까지 밀면 슬라이딩
                 jumpPressed = tc.ConsumeJump();
                 slotPressed = tc.ConsumeSlot();
                 touchAim = tc.Aim;
                 fireHeld = tc.Fire && !(GameController.Instance != null && GameController.Instance.ShowMinimap);
             }
-            if (IsDowned || Falling) { sprint = false; rollPressed = false; slotPressed = 0; fireHeld = false; reloadPressed = false; jumpPressed = false; adsHeld = false; }
+            if (IsDowned || Falling) { sprint = false; slideHeld = false; rollPressed = false; slotPressed = 0; fireHeld = false; reloadPressed = false; jumpPressed = false; adsHeld = false; }
             // 저격총 조준경 (케로로팡팡): 저격총을 들고 E(숄더뷰 상태) → 1인칭 조준경, 매우 느리게 이동. 조준경 없이 쏘면 크게 빗나간다 (CameraRig.Scope)
             bool scopeHeld = CameraRig.Scope;
             // 마우스 잠금이 풀린 동안의 클릭은 다시 잠그는 데만 쓴다 (사격 안 함). 다시 잠긴 뒤에도 버튼을 한 번 뗄 때까지 쏘지 않는다
@@ -269,6 +285,7 @@ namespace Blockov.Game
             // 2026-12-12 (29.7): 유탄 곡사를 누르고 있는 동안(짧은 직사 판정 시간 이후)은 이동·구르기 불가
             if (!_grenadeMode && _lobHoldStart >= 0f && Time.time - _lobHoldStart >= GameSession.LobHoldSeconds) StationaryFiring = true;
             if (StationaryFiring) { input = Vector2.zero; rollPressed = false; }
+            Vector2 rawInput = input;      // v17 슬라이딩: 화면 기준 WASD 그대로 (W/S = 가속·브레이크, A/D = 방향 전환)
             // v13: 이동 입력은 지금 시점의 방향 기준 (W = 카메라 앞). 쿼터뷰를 오른쪽 버튼으로 돌리면 그 방향 (24.1)
             if (input.sqrMagnitude > 0f && Mathf.Abs(Mathf.DeltaAngle(CameraRig.MoveYaw, 0f)) > 0.01f)
             {
@@ -346,6 +363,7 @@ namespace Blockov.Game
             if (rollPressed && !IsRolling && CanRoll)
                 StartRoll(HasMoveInput ? input.normalized : (_lastMoveDir.sqrMagnitude > 0.5f ? _lastMoveDir : aimDir));
             if (jumpPressed && CanJump) StartJump();
+            UpdateSlideState(slideHeld, input, scopeHeld);
 
             if (_kbDur > 0f && Time.time - _kbStart < _kbDur + 0.2f)
             {
@@ -378,6 +396,7 @@ namespace Blockov.Game
                     ObstacleMap.Settle(ref _vs, ObstacleMap.FootFloor(_pos.x, _pos.y, GameSession.CharacterRadius - 0.1f));
                 }
             }
+            else if (_sliding || _slideTail) SlideMove(rawInput, input, touch, dt);
             else
             {
                 // 붕대 사용 중: 달리기 불가, 걷기 속도의 절반 (21.4). 스태미나가 바닥나면 회복될 때까지 걷기 (19.8). 빈사: 기어가기
@@ -394,6 +413,7 @@ namespace Blockov.Game
                 MoveWithCollision(_vel * dt, dt);
             }
             UpdateStamina(dt);
+            _view.Sliding = SlideBlocksFire;
             _view.SetPosition(_pos.x, _pos.y, _vs.Y);
             _view.SetAim(_aim);
 
@@ -409,7 +429,7 @@ namespace Blockov.Game
             bool spinReady = fw == null || fw.SpinUpMs == 0 || (_spinning && Time.time - _spinStart >= fw.SpinUpMs / 1000f);
             bool firePressed = fireHeld && !_fireHeldPrev;
             _fireHeldPrev = fireHeld;
-            bool actBlocked = IsRolling || IsKnockedBack || IsDowned || Falling || !InputEnabled;
+            bool actBlocked = IsRolling || IsKnockedBack || IsDowned || Falling || !InputEnabled || SlideBlocksFire;     // v17: 슬라이딩 중 사격·투척 불가
             if (_grenadeMode)
             {
                 // 2026-12-11: 수류탄은 무기처럼 — 3으로 들고(손에 수류탄), 좌클릭을 누르는 동안 조준 방향으로 궤적이 보이며
@@ -456,13 +476,14 @@ namespace Blockov.Game
             else
             {
                 if (_lobHoldStart >= 0f) { _lobHoldStart = -1f; _preview.Hide(); }
-                if (fireHeld && !IsRolling && !IsKnockedBack && !IsDowned && !Falling && Time.time >= _nextFireTime && SlotReady && spinReady && !GameSession.Reloading && CurrentAmmo() > 0) Fire(aimDir);
+                if (fireHeld && !IsRolling && !IsKnockedBack && !IsDowned && !Falling && !SlideBlocksFire && Time.time >= _nextFireTime && SlotReady && spinReady && !GameSession.Reloading && CurrentAmmo() > 0) Fire(aimDir);
                 else if (fireHeld && !GameSession.Reloading && CurrentAmmo() == 0 && fw != null && fw.MagazineSize > 0) StartReload();
             }
             if (!_grenadeMode && _lobHoldStart < 0f) _preview.Hide();
             _view.HoldGrenade = _grenadeMode;
 
-            UpdateAimLine(hasGround, ground, aimDir);
+            if (SlideBlocksFire) ShowAimLine(false, default, default, 0);
+            else UpdateAimLine(hasGround, ground, aimDir);
         }
 
         ////////////////////////////////////////////////////////////////
@@ -628,10 +649,93 @@ namespace Blockov.Game
             SoundManager.Play(SoundManager.Bandage);
         }
 
+        ////////////////////////////////////////////////////////////////
+        // v17 슬라이딩 (game-spec 30장)
+        ////////////////////////////////////////////////////////////////
+        float WalkSpeedNow()
+        {
+            var mw = GameSession.MyWeapon;
+            return GameSession.MoveSpeed * (mw != null ? mw.MoveMult : 1f) * GameSession.MilitiaMultNow();
+        }
+
+        /// <summary>Shift를 누르고 있고 움직이는 중이면 슬라이딩 시작 (누르는 순간의 구르기가 끝난 뒤), 떼면 걷기 속도까지 줄어드는 꼬리로</summary>
+        void UpdateSlideState(bool held, Vector2 worldInput, bool scopeHeld)
+        {
+            bool can = held && InputEnabled && !IsDowned && !Falling && !_usingBandage && !StationaryFiring && !IsKnockedBack;     // 조준경 중이어도 (슬라이딩 중에는 숄더뷰)
+            if (IsDowned || Falling) _slideTail = false;
+            float walk = WalkSpeedNow();
+            if (!_sliding && can && !IsRolling && !_vs.Air && HasMoveInput)
+            {
+                _sliding = true;
+                if (!_slideTail) _slideSpeed = Mathf.Min(walk, GameSession.SlideStartSpeed);       // 느리게 출발해 W로 점점 빨라진다
+                _slideTail = false;
+                var d = worldInput.normalized;
+                _slideHeading = Mathf.Repeat(Mathf.Atan2(d.x, d.y) * Mathf.Rad2Deg, 360f);
+                _grenadeHoldStart = -1f; _lobHoldStart = -1f;
+                StopSpin();
+                _forceSend = true;
+            }
+            else if (_sliding && !can)
+            {
+                _sliding = false;
+                _slideTail = _slideSpeed > walk * 1.05f;
+                _forceSend = true;
+            }
+            // 슬라이딩 중에는 숄더뷰 (카메라가 진행 방향 뒤를 따라간다, CameraRig.ForceShoulder)
+            CameraRig.ForceShoulder = _sliding;
+            CameraRig.SlideYaw = _slideHeading;
+        }
+
+        /// <summary>자동차처럼: W 가속(최대 걷기 × sprint_multiplier) · S 브레이크 · 아무것도 안 누르면 천천히 감속 · A/D 방향 전환(빠를수록 잘 돈다).
+        /// 터치는 스틱 방향으로 돈다. 벽에 막히면 막힌 성분만큼 느려지고 벽을 따라 미끄러진다</summary>
+        void SlideMove(Vector2 rawInput, Vector2 worldInput, bool touch, float dt)
+        {
+            float walk = WalkSpeedNow();
+            float maxS = walk * GameSession.SprintMultiplier;
+            if (_sliding)
+            {
+                float thr, steer;
+                if (touch)
+                {
+                    thr = HasMoveInput ? 1f : 0f;
+                    float want = Mathf.Atan2(worldInput.x, worldInput.y) * Mathf.Rad2Deg;
+                    steer = HasMoveInput ? Mathf.Clamp(Mathf.DeltaAngle(_slideHeading, want) / 30f, -1f, 1f) : 0f;
+                }
+                else { thr = rawInput.y; steer = rawInput.x; }
+                if (!_vs.Air)
+                {
+                    if (thr > 0.1f) _slideSpeed = Mathf.Min(maxS, _slideSpeed + GameSession.SlideAccel * dt);
+                    else if (thr < -0.1f) _slideSpeed = Mathf.Max(0f, _slideSpeed - GameSession.SlideBrakeDecel * dt);
+                    else _slideSpeed = Mathf.Max(0f, _slideSpeed - GameSession.SlideCoastDecel * dt);
+                }
+                if (_slideSpeed > maxS) _slideSpeed = Mathf.Max(maxS, _slideSpeed - GameSession.SlideExitDecel * dt);     // 무기 교체로 최대 속도가 줄었을 때
+                float turn = GameSession.SlideTurnDegPerSec * Mathf.Clamp01(_slideSpeed / GameSession.SlideFullTurnSpeed);
+                _slideHeading = Mathf.Repeat(_slideHeading + Mathf.Clamp(steer, -1f, 1f) * turn * dt, 360f);
+            }
+            else
+            {
+                _slideSpeed = Mathf.Max(walk, _slideSpeed - GameSession.SlideExitDecel * dt);
+                if (_slideSpeed <= walk * 1.05f) { _slideTail = false; _forceSend = true; }
+            }
+            IsSprinting = true;
+            float hr = _slideHeading * Mathf.Deg2Rad;
+            _vel = new Vector2(Mathf.Sin(hr), Mathf.Cos(hr)) * _slideSpeed;
+            MoveWithCollision(_vel * dt, dt);
+            float actual = _vel.magnitude;      // 벽에 막힌 성분은 0이 된다
+            if (actual < _slideSpeed - 0.01f)
+            {
+                _slideSpeed = actual;
+                if (actual > 0.1f) _slideHeading = Mathf.Repeat(Mathf.Atan2(_vel.x, _vel.y) * Mathf.Rad2Deg, 360f);
+            }
+            // 몸·조준은 진행 방향 (원격 화면도 이 방향으로 엎드려 미끄러진다)
+            _aim = Mathf.Repeat(90f - _slideHeading, 360f);
+        }
+
         void StartRoll(Vector2 dir)
         {
             if (dir.sqrMagnitude < 0.01f) return;
             dir.Normalize();
+            _slideTail = false;
             CancelBandage();
             GameSession.Reloading = false;      // v10.2: 구르면 재장전이 끊긴다 (서버와 같음, 20.15)
             // 서버와 같은 계산: 0.25m 단위 직진, 엄폐물(반지름 그대로)에 닿으면 그 앞에서 멈춤
@@ -704,6 +808,7 @@ namespace Blockov.Game
             _vs.Air = true;
             _vs.Vy = GameSession.JumpVelocity;
             _lastJumpTime = Time.time;
+            _view.PlayJump();
             NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_JUMP)
                 .WriteFloat(_pos.x).WriteFloat(_pos.y)
                 .WriteUInt32(SendTimeMs()));

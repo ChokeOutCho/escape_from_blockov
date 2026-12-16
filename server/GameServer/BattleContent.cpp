@@ -166,6 +166,7 @@ void BattleContent::OnEnter(unsigned long long sessionHandle, void* completionKe
 	p->rollUntil = now;
 	p->stamina = m_cfg.staminaMax;
 	p->exhausted = p->sprinting = false;
+	p->lastMoveSpeed = 0;
 	CancelBandage(p);
 	p->lastMovedTime = now;
 	p->openContainerId = 0;
@@ -569,6 +570,7 @@ void BattleContent::HandleMove(GamePlayer* p, PayloadReader& r, uint32_t now)
 		float maxSpeed = p->IsDowned() ? m_cfg.downedSpeed : m_cfg.moveSpeed * m_cfg.sprintMultiplier * mult;
 		if (speed > maxSpeed * 1.1f) { viol = VIOL_MOVE_SPEED; p->lastViolValue = speed; p->lastViolLimit = maxSpeed * 1.1f; }
 		p->sprinting = !p->IsDowned() && speed > m_cfg.moveSpeed * mult * 1.05f;     // sprint_multiplier 1이면 달리기 없음
+		p->lastMoveSpeed = speed;          // v17: 슬라이딩(30장)은 sprint_multiplier 속도까지
 	}
 	// 엄폐물·높이 (v13, game-spec 24.3): 경로를 0.25m 조각으로 따라가며 발 높이를 진행하고, 조각마다 중심 칸·도착 원을 검사.
 	//  높이 때문에 막히면 height_tolerance만큼 높여 다시 검사 → 통과하면 위반으로 세지 않고 보정만
@@ -687,6 +689,14 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 	if (viol)
 	{
 		CountCheat(p, now, viol);
+		return;
+	}
+	// v17 슬라이딩 (game-spec 30장): 미끄러지는 중의 사격은 클라가 막는다. 마지막 이동 속도가 걷기 × 1.3을 넘는 동안(300ms 안에 받은 이동)
+	//  도착한 사격은 위반으로 세지 않고 버린다 (클라는 걷기 × 1.05 이하로 느려진 뒤에만 쏜다)
+	if (!p->IsDowned() && p->lastMoveSpeed > m_cfg.moveSpeed * AllowedSpeedMult(p, now) * 1.3f && TimeDiff(now, p->lastMoveRecvAt) <= 300)
+	{
+		p->lastShotSeq = shotSeq;
+		p->ignoredHits++;
 		return;
 	}
 	// v10 탄창·예열 (20.2): 탄 없음·재장전 중·예열 덜 됨이면 위반으로 세지 않고 버리고 SC_AMMO로 보정
@@ -1079,6 +1089,7 @@ void BattleContent::Down(GamePlayer* victim, GamePlayer* attacker, uint32_t now)
 	victim->openContainerId = 0;
 	victim->rolling = false;
 	victim->sprinting = false;
+	victim->lastMoveSpeed = 0;
 	victim->vx = victim->vz = 0;
 	victim->moveBudget = std::min(victim->moveBudget, m_cfg.downedSpeed);
 	std::vector<unsigned long long> hs;
@@ -1680,6 +1691,7 @@ void BattleContent::HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now)
 	p->history.Add(rollTime + (uint32_t)m_cfg.rollMs, cx, cz, 0, 0, p->y);
 	p->x = cx; p->z = cz;
 	p->vx = p->vz = 0;
+	p->lastMoveSpeed = 0;
 
 	int nsx = MapConst::ToSectorX(p->x), nsy = MapConst::ToSectorZ(p->z);
 	if (nsx != p->sectorX || nsy != p->sectorY)

@@ -35,7 +35,8 @@ namespace Blockov.Game
         // v13 점프 연출 (game-spec 24장): SC_MOVE.Y(10Hz) 보간 위에 SC_JUMP 시작 시각부터 포물선을 겹친다 (더 높은 쪽)
         double _jumpT = double.NaN;
         float _jumpY;
-        public void AddJump(double serverTime, float startY) { _jumpT = serverTime; _jumpY = startY; }
+        bool _jumpShown;
+        public void AddJump(double serverTime, float startY) { _jumpT = serverTime; _jumpY = startY; _jumpShown = false; }
 
         public void AddSnapshot(double serverTime, float x, float z, float vx, float vz, float aim) => AddSnapshot(serverTime, x, z, vx, vz, aim, LastY);
 
@@ -82,12 +83,21 @@ namespace Blockov.Game
                 float air = 2f * GameSession.JumpVelocity / GameSession.Gravity + 0.3f;
                 if (t >= 0f && t <= air)
                 {
+                    if (!_jumpShown) { _jumpShown = true; PlayJump(); }     // 펭귄 Jump_Up 애니메이션
                     float arc = _jumpY + GameSession.JumpVelocity * t - 0.5f * GameSession.Gravity * t * t;
                     if (arc > y) y = arc;
                 }
                 else if (t > air) _jumpT = double.NaN;
             }
             return y;
+        }
+
+        /// <summary>렌더 시각 직전 스냅샷의 보고 속도 (m/s)</summary>
+        float SpeedAt(double renderTime)
+        {
+            for (int i = _snaps.Count - 1; i >= 0; i--)
+                if (_snaps[i].T <= renderTime) return _snaps[i].Vel.magnitude;
+            return _snaps.Count > 0 ? _snaps[0].Vel.magnitude : 0f;
         }
 
         /// <summary>렌더 시각의 위치 (보간/외삽)</summary>
@@ -140,6 +150,8 @@ namespace Blockov.Game
             else _err = Vector2.zero;
             SetPosition(p.x, p.y, SampleY(renderTime));
             SetAim(aim);
+            // v17 슬라이딩 (game-spec 30장): 보고된 속도가 걷기 × 1.15를 넘으면 엎드려 미끄러지는 자세 (민병대 가속 중은 제외)
+            Sliding = !IsDowned && GameSession.MilitiaMult(MilitiaStart) <= 1f && SpeedAt(renderTime) > GameSession.MoveSpeed * 1.15f;
 
             // 오래된 스냅샷 정리 (렌더 시각보다 1초 이상 이전, 보간용으로 최소 2개 유지)
             while (_snaps.Count > 2 && _snaps[1].T < renderTime - 1000) _snaps.RemoveAt(0);

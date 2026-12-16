@@ -164,7 +164,7 @@ public:
 	//  LOW 칸 중 floor > 0만 올라설 수 있다(모래주머니·바리케이드·차량·자재). floor 0인 LOW = 물(들어갈 수 없음).
 	//  파괴 가능 엄폐물은 올라설 수 없다(2D 탄 판정). 사격·명중은 v15부터 탄 높이를 쓴다(BulletGroundStop, game-spec 27장).
 	//  서버·DummyClient·클라(C# HeightField)가 같은 공식을 쓴다 (test/height_vectors.json)
-	struct HeightParams { float jumpVelocity = 9.5f, gravity = 30.0f, stepHeight = 0.4f; };
+	struct HeightParams { float jumpVelocity = 7.0f, gravity = 16.33f, stepHeight = 0.4f; };     // v17 (game-spec 30장)
 	struct VState { float y = 0, vy = 0; bool air = false; };
 	bool LoadFloor(const char* path, std::string& err);
 	bool FloorLoaded() const { return m_floorLoaded; }
