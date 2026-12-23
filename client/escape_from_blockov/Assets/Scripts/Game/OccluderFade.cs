@@ -81,7 +81,7 @@ namespace Blockov.Game
                 foreach (var r in root.GetComponentsInChildren<MeshRenderer>(true))
                 {
                     string nm = r.gameObject.name;
-                    if (nm.StartsWith("Ground_") || nm == "Water") continue;
+                    if (nm.StartsWith("Ground_") || nm == "Water" || nm == "IceEdge") continue;
                     Apply(r);
                     n++;
                 }

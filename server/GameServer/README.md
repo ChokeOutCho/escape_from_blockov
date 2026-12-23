@@ -44,6 +44,7 @@ escape_from_blockov 게임 서버 (명세 `GAME_SPEC.md`). NetLib(`../ContentEch
 | `test/cd` 10518 | `node test/cd_test.js 127.0.0.1 10518` — 무기별 쿨타임 (game-spec 28장): 쿨타임 중 사격 버림(위반 아님)·예정보다 250ms 안쪽은 받음. `test/v15`와 같고 권총 쿨타임 720ms |
 | `test/v16` 10519 | `node test/v16_test.js 127.0.0.1 10519` — v16 인벤토리·장비·방탄복·연막탄·사망 가방 (game-spec 29장). `test/v15` + `items.txt`·`start_items` |
 | `test/br` 10515 | `node test/br_test.js 127.0.0.1 10515` — v14 생존전 뼈대 (game-spec 26장): 모드 입장·더미 허브 빈자리 요청·대기실 피해 없음·비행기·낙하·착지·자기장·순위·대기실 복귀. 정원 4·빠른 비행기·자기장 1단계 |
+| `test/v18` 10521 | 남극 맵(기본 빌드): 해시·거점 15곳·본관 벽·문·1320m 비행기·자기장 `node test/v18_test.js 127.0.0.1 10521`. **나머지 테스트는 v11 맵 기준이라 `BLOCKOV_MAP_V11`로 컴파일한 서버로 돌린다**(명세 31.4) |
 | `test/br_dummy` 10516 | 더미만으로 생존전 판 반복 (`br_min_humans` 0, 정원 12): `../DummyClient/test/linux_harness.cpp`를 `<port> 70 fill 0 blockov-dummy <map> 0`으로 |
 | ~~`test/war` 10505 · `test/war_win` 10508~~ | v10 구역 격자(7×5) 전용 — v11에서 폐기, `v11_test.js`로 대체 |
 | `test/party` 10506 | `node test/party_test.js 127.0.0.1 10506` — 파티 코드·초대·파티장·추방·위치 |

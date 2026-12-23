@@ -141,7 +141,7 @@ struct GameConfig
 	float brAutoDropFrac = 0.9f;      // 사람은 경로의 이 비율에서 자동으로 뛰어내림 (더미는 0.15~0.85 무작위)
 	int brWeaponId = -1;              // 생존전 시작 무기 (-1 = default_weapon_id. 4단계에서 맨손)
 	int brGrenades = 0;               // 생존전 시작 수류탄
-	float brLobbyX = 480.0f, brLobbyZ = 240.0f, brLobbyRadius = 12.0f;   // 대기실 (테스트 모드면 테스트 섹터)
+	float brLobbyX = 690.0f, brLobbyZ = 268.0f, brLobbyRadius = 12.0f;   // 대기실 (테스트 모드면 테스트 섹터)
 	bool brFill = true;               // 카운트다운 동안 빈자리를 더미 허브에 요청
 	float brZoneMinLand = 0.3f;       // 다음 원 안 땅 비율 하한
 	// 단계: 대기(공지 후) ms, 줄어드는 ms, 다음 원 반지름, 원 밖 초당 피해. "60000,60000,300,1; ..."

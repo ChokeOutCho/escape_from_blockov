@@ -1,6 +1,6 @@
 // [테스트 전용] v8(진영전·파티) 테스트 공용: 패킷 쓰기/파싱, 봇 (Node.js, 의존성 없음)
 'use strict';
-const REGIONS = 13;      // v11 거점 수 (WarMapData::Count)
+const REGIONS = +(process.env.BLOCKOV_REGIONS || 13);      // 거점 수 (WarMapData::Count): 옛 테스트는 v11 맵 13, 남극 맵(v18_test)은 15
 const net = require('net');
 
 const T = {

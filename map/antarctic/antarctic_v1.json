@@ -1,0 +1,173 @@
+{
+ "meta": {"name": "antarctic_v1", "label": "남극", "width": 1320, "height": 1320, "sector": 60, "seed": 23, "players": 100,
+  "comment": "좌표는 월드 m(x 오른쪽, z 위쪽). rot은 Unity Y 회전(도): 로컬 X → (cos, -sin). 높이 지형 없음(완전 평지)."},
+
+ "island": {"comment": "중심에서 15도 간격 반지름(0도 = +x, 반시계)", "cx": 660, "cz": 660, "jag": 9,
+  "radii": [590,600,680,790,690,600,590,595,660,725,660,590,585,600,655,715,650,590,580,590,650,710,640,585]},
+
+ "water": [
+  {"id": "north_crack", "label": "북쪽 균열", "shape": "line", "width": 26, "points": [[800,1320],[785,1210],[812,1110],[790,1010],[806,925]]},
+  {"id": "west_crack", "label": "서쪽 균열", "shape": "line", "width": 24, "points": [[0,480],[110,476],[210,446],[300,462],[352,440]]},
+  {"id": "south_crack", "label": "남쪽 균열", "shape": "line", "width": 24, "points": [[760,0],[772,90],[800,160],[790,235],[815,300]]},
+  {"id": "polynya", "label": "얼음 호수", "shape": "ellipse", "cx": 925, "cz": 700, "rx": 58, "rz": 38}
+ ],
+ "bridges": [
+  {"id": "north_bridge", "width": 24, "a": [770,1075], "b": [832,1075]},
+  {"id": "north_bridge_2", "width": 20, "a": [760,1190], "b": [822,1190]},
+  {"id": "west_bridge", "width": 24, "a": [160,436], "b": [160,488]},
+  {"id": "south_bridge", "width": 24, "a": [768,190], "b": [828,190]}
+ ],
+
+ "roads": [
+  {"id": "ring", "width": 18, "points": [[640,560],[470,600],[400,740],[430,860],[620,900],[760,850],[830,770],[830,620],[760,560],[640,560]]},
+  {"id": "to_barracks", "width": 18, "points": [[430,860],[300,860],[210,850]]},
+  {"id": "to_whale", "width": 14, "points": [[210,850],[180,980],[220,1080]]},
+  {"id": "to_observatory", "width": 16, "points": [[620,900],[600,1000],[620,1070]]},
+  {"id": "north_link", "width": 16, "points": [[620,1070],[770,1075],[900,1050],[1040,1040]]},
+  {"id": "to_comms", "width": 16, "points": [[830,770],[900,766],[985,800],[990,870],[1040,900]]},
+  {"id": "to_berg", "width": 14, "points": [[1040,1040],[1090,1130]]},
+  {"id": "east", "width": 16, "points": [[1040,900],[1130,800],[1130,720],[1060,600],[1060,470],[1040,400]]},
+  {"id": "to_power", "width": 16, "points": [[760,560],[860,580],[960,560],[1060,560]]},
+  {"id": "to_port", "width": 18, "points": [[860,580],[846,480],[890,370],[930,280],[900,240]]},
+  {"id": "south_link", "width": 16, "points": [[900,240],[828,190],[768,190],[700,190]]},
+  {"id": "to_runway", "width": 18, "points": [[640,560],[600,420],[560,300]]},
+  {"id": "to_village", "width": 16, "points": [[345,262],[322,300],[318,395]]},
+  {"id": "west_link", "width": 16, "points": [[318,395],[240,402],[160,436],[160,488],[190,560]]},
+  {"id": "to_maze", "width": 16, "points": [[210,850],[200,800],[200,745]]},
+  {"id": "to_oldbase", "width": 14, "points": [[470,600],[450,540],[440,500]]}
+ ],
+ "runway": {"x": 540, "z": 270, "w": 400, "d": 44},
+
+ "regions": [
+  {"id": "research", "label": "중앙 연구기지", "x": 640, "z": 680, "r": 105, "tier": "high", "view": 210,
+   "note": "맵 한가운데의 초대형 실내. 방 6개와 가운데 복도, 바깥문 5곳. 어디서든 들이닥칠 수 있어 보상과 위험이 가장 크다."},
+  {"id": "barracks", "label": "대형 막사", "x": 300, "z": 935, "r": 95, "tier": "high", "view": 210,
+   "note": "양 끝이 활짝 열린 격납고형 실내. 긴 시야와 침상 엄폐, 가운데 무기고 칸."},
+  {"id": "icebreaker", "label": "좌초한 쇄빙선", "x": 1080, "z": 330, "r": 100, "tier": "high", "view": 210,
+   "note": "얼음에 갇힌 배. 갑판이 실내처럼 이어지고, 뱃전이 찢어진 틈 네 곳으로만 들어간다."},
+  {"id": "comms", "label": "통신 기지", "x": 1040, "z": 980, "r": 85, "tier": "mid", "view": 190,
+   "note": "32m 탑이 맵 어디서나 방향을 알려 준다. 모듈 사이 골목 싸움."},
+  {"id": "fuel", "label": "연료 저장소", "x": 1165, "z": 660, "r": 75, "tier": "mid", "view": 170,
+   "note": "둥근 탱크가 시야를 자른다. 드럼 더미는 총알이 넘어가는 낮은 엄폐."},
+  {"id": "power", "label": "발전소", "x": 950, "z": 500, "r": 70, "tier": "mid", "view": 160,
+   "note": "발전기 네 대가 놓인 실내. 짧은 사거리 교전."},
+  {"id": "port", "label": "보급항", "x": 900, "z": 170, "r": 80, "tier": "mid", "view": 170,
+   "note": "컨테이너 미로와 창고 한 채. 남쪽 균열 다리를 끼고 있다."},
+  {"id": "runway", "label": "빙상 활주로", "x": 540, "z": 270, "r": 120, "tier": "mid", "view": 260,
+   "note": "400m 직선. 슬라이딩으로 달리기 좋지만 저격에 가장 많이 드러난다. 수송기 잔해가 가운데 엄폐."},
+  {"id": "village", "label": "펭귄 마을", "x": 235, "z": 290, "r": 80, "tier": "mid", "view": 170,
+   "note": "들어갈 수 있는 이글루 아홉 채. 촌장 이글루 말고는 문이 하나라 안에서 버티면 수류탄에 약하다."},
+  {"id": "oldbase", "label": "버려진 기지", "x": 420, "z": 455, "r": 65, "tier": "mid", "view": 150,
+   "note": "벽 곳곳이 무너진 옛 기지. 활주로와 연구기지 사이의 경유지."},
+  {"id": "maze", "label": "얼음 미로", "x": 185, "z": 640, "r": 80, "tier": "mid", "view": 180,
+   "note": "14m 얼음벽 사이 골목. 숄더뷰와 샷건이 강한 곳."},
+  {"id": "observatory", "label": "천문대", "x": 620, "z": 1130, "r": 75, "tier": "mid", "view": 170,
+   "note": "둥근 돔 실내와 관측동. 북쪽 다리를 지켜보는 자리."},
+  {"id": "drill", "label": "시추 기지", "x": 905, "z": 850, "r": 60, "tier": "mid", "view": 150,
+   "note": "28m 시추탑. 통신 기지와 연구기지를 잇는 길목."},
+  {"id": "whale", "label": "고래 무덤", "x": 225, "z": 1130, "r": 70, "tier": "low", "view": 160,
+   "note": "거대한 갈비뼈 사이로 지나간다. 조용히 시작하기 좋은 외곽."},
+  {"id": "berg", "label": "빙산 해변", "x": 1120, "z": 1165, "r": 70, "tier": "low", "view": 170,
+   "note": "해안에 밀려온 얼음덩어리. 파밍은 적고 엄폐는 많다."}
+ ],
+
+ "buildings": [
+  {"id": "research_main", "name": "연구기지 본관", "region": "research", "style": "module", "x": 640, "z": 680, "rot": 0, "w": 120, "d": 80,
+   "walls": [
+    [-59,39,59,39,[[29,10],[89,10]]], [-59,-39,59,-39,[[59,14]]], [-59,-39,-59,39,[[39,10]]], [59,-39,59,39,[[39,10]]],
+    [-59,9,59,9,[[19,8],[59,10],[99,8]]], [-59,-9,59,-9,[[15,8],[59,14],[95,8]]],
+    [-20,9,-20,39,[[15,8]]], [20,9,20,39,[[15,8]]], [-24,-39,-24,-9,[[15,8]]], [24,-39,24,-9,[[15,8]]]],
+   "inside": [["lab_bench",-40,30,0],["lab_bench",-46,17,0],["server_rack",-28,30,90],["lab_bench",0,28,0],["lab_bench",0,18,0],["server_rack",12,33,0],
+    ["lab_bench",40,18,0],["server_rack",34,31,0],["server_rack",50,31,0],["lab_bench",-42,-22,90],["lab_bench",-52,-22,90],["server_rack",-34,-32,0],
+    ["lab_bench",42,-20,0],["lab_bench",42,-30,0],["server_rack",54,-24,90],["crate",-34,4,0],["crate",30,-4,0],["crate",-14,-30,0]]},
+  {"id": "barracks_main", "name": "대형 퀀셋 막사", "region": "barracks", "style": "quonset", "x": 300, "z": 935, "rot": 0, "w": 126, "d": 70,
+   "walls": [
+    [-62,34,62,34,[[27,8],[97,8]]], [-62,-34,62,-34,[[27,8],[97,8]]], [-62,-34,-62,34,[[34,18]]], [62,-34,62,34,[[34,18]]],
+    [-20,-34,-20,34,[[34,14]]], [22,-34,22,34,[[14,10],[54,10]]]],
+   "inside": [["bunk",-50,24,0],["bunk",-50,-24,0],["bunk",-36,14,0],["bunk",-36,-14,0],["bunk",-50,14,0],["bunk",-50,-14,0],["bunk",-26,27,90],["bunk",-26,-27,90],
+    ["server_rack",-8,24,90],["server_rack",10,24,90],["server_rack",-8,-24,90],["server_rack",10,-24,90],["crate",1,0,0],
+    ["bunk",34,8,0],["bunk",34,-8,0],["bunk",50,8,0],["bunk",50,-8,0],["bunk",50,25,0],["bunk",50,-25,0],["crate",32,26,0],["crate",32,-26,0]]},
+  {"id": "icebreaker_hull", "name": "쇄빙선", "region": "icebreaker", "style": "ship", "x": 1080, "z": 330, "rot": 18, "w": 160, "d": 38,
+   "walls": [
+    [-80,-13,-80,13,[]], [-80,13,-72,18,[]], [-80,-13,-72,-18,[]],
+    [-72,18,40,18,[[34,10],[92,10]]], [-72,-18,40,-18,[[20,10],[70,10]]],
+    [40,18,64,11,[]], [40,-18,64,-11,[]], [64,11,80,0,[]], [64,-11,80,0,[]],
+    [-46,-18,-46,18,[[18,8]]], [14,-18,14,18,[[18,10]]]],
+   "inside": [["ship_bridge",-62,0,0],["container",-22,8,0],["container",-14,-7,0],["crate",28,8,0],["drums",44,-3,90],["ship_crane",4,10,0]]},
+  {"id": "power_hall", "name": "발전소", "region": "power", "style": "plant", "x": 950, "z": 500, "rot": 0, "w": 76, "d": 52,
+   "walls": [[-37,25,37,25,[[37,12]]], [-37,-25,37,-25,[[17,10],[57,10]]], [-37,-25,-37,25,[[25,10]]], [37,-25,37,25,[[25,10]]]],
+   "inside": [["generator",-18,11,0],["generator",18,11,0],["generator",-18,-9,0],["generator",18,-9,0],["crate",0,-4,0]]},
+  {"id": "port_warehouse", "name": "항구 창고", "region": "port", "style": "warehouse", "x": 940, "z": 170, "rot": 90, "w": 64, "d": 44,
+   "walls": [[-31,21,31,21,[[31,10]]], [-31,-21,31,-21,[[14,8],[48,8]]], [-31,-21,-31,21,[[21,14]]], [31,-21,31,21,[[21,14]]]],
+   "inside": [["shelf",-12,11,0],["shelf",14,11,0],["shelf",-12,-10,0],["shelf",14,-10,0],["crate",0,1,0]]},
+  {"id": "hangar", "name": "활주로 격납고", "region": "runway", "style": "warehouse", "x": 420, "z": 340, "rot": 0, "w": 72, "d": 52,
+   "walls": [[-35,25,35,25,[[12,8]]], [-35,-25,35,-25,[[35,34]]], [-35,-25,-35,25,[[25,8]]], [35,-25,35,25,[[25,8]]]],
+   "inside": [["snowcat",-14,2,90],["shelf",16,18,0],["shelf",-16,18,0],["crate",20,-4,0],["drums",24,8,90]]},
+  {"id": "old_base", "name": "버려진 기지", "region": "oldbase", "style": "ruin", "x": 420, "z": 455, "rot": 0, "w": 84, "d": 56,
+   "walls": [[-41,27,41,27,[[12,14],[52,18]]], [-41,-27,41,-27,[[26,16],[70,10]]], [-41,-27,-41,27,[[36,14]]], [41,-27,41,27,[[14,16]]],
+    [-8,-27,-8,27,[[12,10],[40,16]]], [-8,2,41,2,[[14,10],[40,8]]]],
+   "inside": [["lab_bench",-26,8,0],["lab_bench",-26,-10,0],["ice_rock",20,16,30],["crate",10,-14,0],["server_rack",32,-18,90]]},
+  {"id": "dome", "name": "관측 돔", "region": "observatory", "style": "dome", "x": 620, "z": 1140, "rot": 0, "w": 52, "d": 52, "ring": {"r": 25, "n": 16, "gaps": [0, 5, 10], "gap_w": 8},
+   "inside": [["telescope",0,0,0],["lab_bench",-4,16,0],["lab_bench",-4,-16,0]]},
+  {"id": "igloo_chief", "name": "촌장 이글루", "region": "village", "style": "igloo", "x": 235, "z": 290, "rot": 90, "w": 36, "d": 36, "ring": {"r": 17, "n": 12, "gaps": [0, 6], "gap_w": 7}, "inside": [["snow_mound",0,0,0]]},
+  {"id": "igloo_1", "name": "이글루", "region": "village", "style": "igloo", "x": 186, "z": 318, "rot": 60, "w": 24, "d": 24, "ring": {"r": 11, "n": 8, "gaps": [0], "gap_w": 7}},
+  {"id": "igloo_2", "name": "이글루", "region": "village", "style": "igloo", "x": 196, "z": 262, "rot": -50, "w": 24, "d": 24, "ring": {"r": 11, "n": 8, "gaps": [0], "gap_w": 7}},
+  {"id": "igloo_3", "name": "이글루", "region": "village", "style": "igloo", "x": 236, "z": 236, "rot": -90, "w": 24, "d": 24, "ring": {"r": 11, "n": 8, "gaps": [0], "gap_w": 7}},
+  {"id": "igloo_4", "name": "이글루", "region": "village", "style": "igloo", "x": 284, "z": 262, "rot": 200, "w": 24, "d": 24, "ring": {"r": 11, "n": 8, "gaps": [0], "gap_w": 7}},
+  {"id": "igloo_5", "name": "이글루", "region": "village", "style": "igloo", "x": 288, "z": 318, "rot": 150, "w": 24, "d": 24, "ring": {"r": 11, "n": 8, "gaps": [0], "gap_w": 7}},
+  {"id": "igloo_6", "name": "이글루", "region": "village", "style": "igloo", "x": 240, "z": 348, "rot": 80, "w": 24, "d": 24, "ring": {"r": 11, "n": 8, "gaps": [0], "gap_w": 7}},
+  {"id": "igloo_7", "name": "이글루", "region": "village", "style": "igloo", "x": 292, "z": 366, "rot": 120, "w": 24, "d": 24, "ring": {"r": 11, "n": 8, "gaps": [0], "gap_w": 7}},
+  {"id": "igloo_8", "name": "이글루", "region": "village", "style": "igloo", "x": 184, "z": 208, "rot": -40, "w": 24, "d": 24, "ring": {"r": 11, "n": 8, "gaps": [0], "gap_w": 7}}
+ ],
+
+ "objects": [
+  ["module",545,745,0],["module",545,715,0],["module",535,640,90],["module",735,745,0],["module",745,700,90],["module",735,620,0],["module",600,765,0],["module",690,765,90],
+  ["snowcat",590,610,0],["snowcat",690,605,90],["drums",560,680,90],["crate",566,612,0],["crate",716,650,0],["crate",640,745,0],["crate",640,622,0],["container",560,790,0],["container",725,790,0],["snow_mound",655,795,0],
+
+  ["quonset",215,985,0],["quonset",262,1010,0],["quonset",330,1010,0],["quonset",395,985,90],["quonset",395,925,90],["quonset",150,900,90],
+  ["snowcat",240,880,0],["snowcat",350,880,0],["sandbag",225,935,90],["sandbag",378,955,90],["crate",300,985,0],["crate",290,882,0],["drums",330,985,0],
+
+  ["comms_tower",1040,980,0],["module",990,1000,90],["module",990,950,90],["module",1030,1020,0],["module",1070,1020,0],["module",1090,975,90],["module",1075,935,0],["container",1020,925,0],
+  ["drums",1015,975,90],["crate",1062,955,0],["crate",1010,1000,0],["sandbag",1040,955,0],["satellite",1100,1015,0],["satellite",965,980,0],
+
+  ["fuel_tank",1165,690,0],["fuel_tank",1195,690,0],["fuel_tank",1165,655,0],["fuel_tank",1195,655,0],["fuel_tank",1165,620,0],["fuel_tank",1195,620,0],
+  ["drums",1140,672,90],["drums",1140,636,90],["drums",1180,672,0],["drums",1215,672,90],["container",1155,585,0],["module",1175,725,0],["crate",1140,700,0],["crate",1190,595,0],["snowcat",1135,605,0],
+
+  ["fuel_tank",888,530,0],["fuel_tank",888,500,0],["container",950,460,0],["container",985,455,0],["drums",905,472,0],["module",1000,515,90],["module",950,545,0],["crate",930,452,0],
+
+  ["container",850,150,0],["container",850,160,0],["container",880,150,0],["container",862,135,90],["container",880,120,0],["container",850,215,0],["container",880,215,0],["container",895,190,90],["container",870,185,0],["container",905,120,90],
+  ["container",845,110,0],["container",930,115,0],["container",965,118,0],["crate",862,200,0],["crate",890,135,0],["crate",905,155,0],["drums",980,150,90],["snowcat",920,215,0],
+
+  ["plane",560,268,14],["module",620,325,0],["module",660,325,0],["comms_mast",690,325,0],["sandbag",470,285,90],["sandbag",645,258,90],["sandbag",710,280,90],["crate",400,262,0],["crate",505,256,0],["drums",480,325,0],["snowcat",500,345,0],["container",590,346,0],["snowcat",610,280,30],
+  ["container",430,222,0],["container",620,222,0],["snow_mound",520,222,0],["crate",690,225,0],
+
+  ["ice_cliff",140,600,0],["ice_cliff",140,616,90],["ice_cliff",165,585,0],["ice_cliff",200,590,0],["ice_cliff",222,600,90],["ice_cliff",165,612,90],["ice_cliff",188,618,0],["ice_cliff",205,634,90],["ice_cliff",235,628,0],
+  ["ice_cliff",140,650,0],["ice_cliff",165,646,0],["ice_cliff",180,662,90],["ice_cliff",222,662,90],["ice_cliff",245,655,0],["ice_cliff",150,678,90],["ice_cliff",180,690,0],["ice_cliff",215,692,0],["ice_cliff",245,684,90],["ice_cliff",120,634,90],["ice_cliff",118,665,0],["ice_cliff",160,710,0],["ice_cliff",205,718,90],["ice_cliff",235,716,0],
+  ["crate",203,660,0],["crate",160,664,0],
+
+  ["module",560,1130,90],["module",560,1170,90],["module",680,1115,0],["module",680,1165,0],["satellite",650,1190,0],["crate",590,1100,0],["crate",655,1100,0],["snowcat",580,1185,0],["comms_mast",600,1190,0],
+
+  ["drill_rig",905,850,0],["module",870,875,0],["module",945,870,90],["container",905,815,0],["drums",880,840,90],["drums",930,835,90],["crate",935,895,0],["snowcat",870,820,0],
+
+  ["whale_rib",180,1140,0],["whale_rib",196,1140,0],["whale_rib",212,1140,0],["whale_rib",228,1140,0],["whale_rib",244,1140,0],["whale_rib",260,1140,0],["whale_skull",290,1140,0],["ice_rock",215,1090,20],["ice_rock",260,1095,50],["ice_rock",190,1175,10],["snow_mound",240,1180,0],
+
+  ["ice_cliff",1090,1170,20],["ice_cliff",1120,1190,70],["ice_cliff",1150,1165,-15],["ice_cliff",1125,1145,40],["ice_cliff",1085,1210,0],["ice_cliff",1160,1200,30],["ice_cliff",1170,1130,60],["ice_rock",1105,1115,15],["ice_rock",1060,1185,45],["snow_mound",1105,1160,0],["container",1140,1105,25],
+
+  ["container",1010,290,0],["container",1130,390,0],["crate",1040,290,0],["crate",1110,285,0],["snowcat",1050,385,0],["ice_cliff",1170,380,30],["ice_cliff",978,372,-20],["ice_cliff",1150,270,10],["drums",1075,275,0],["module",1000,400,0],
+
+  ["container",192,392,0],["crate",138,505,0],["crate",186,508,0],["crate",400,836,0],["crate",748,1222,0],["crate",834,1218,0],["crate",822,224,0],["crate",746,160,0],["crate",790,528,0],["crate",745,534,0],
+  ["module",365,500,90],["module",470,495,0],["container",380,415,0],["snowcat",470,415,0],["crate",350,490,0],["drums",480,450,90]
+ ],
+
+ "war": {"comment": "진영전(보조 모드)용: 지명 = 거점. 본진 L·R, 시작 소유(나머지 중립), 이웃 연결표(지명마다 4개까지)",
+  "base_l": "maze", "base_r": "fuel", "own_l": ["village","oldbase","barracks","whale"], "own_r": ["icebreaker","power","comms","berg"],
+  "base_spawns": {"maze": [[262,640],[262,653],[262,668]], "fuel": [[1112,665],[1112,678],[1112,690]]},
+  "links": [["maze","barracks"],["maze","village"],["maze","oldbase"],["barracks","whale"],["barracks","observatory"],["barracks","research"],["village","runway"],["oldbase","runway"],["oldbase","research"],
+   ["runway","port"],["research","drill"],["research","power"],["port","icebreaker"],["icebreaker","fuel"],["icebreaker","power"],["power","fuel"],["fuel","comms"],["drill","comms"],["comms","berg"],
+   ["observatory","berg"],["observatory","drill"],["observatory","whale"]]},
+ "auto_cover": {"max_dist": 35, "group": [1, 3], "road_gap": 11, "edge_gap": 9, "kinds": {"ice_rock": 5, "ice_cliff": 3, "crate": 2, "container": 0.6}, "low_kinds": {"snow_mound": 4, "snowcat": 1, "drums": 1}, "low_count": 60},
+ "loot": {"total": 2400, "per_region": {"high": 230, "mid": 95, "low": 45}, "min_gap": 2, "sector_cap": 60},
+ "zone": {"start_radius": 800, "stages": [
+   {"wait_s": 60, "shrink_s": 100, "radius_m": 480, "dps": 1}, {"wait_s": 45, "shrink_s": 85, "radius_m": 330, "dps": 2}, {"wait_s": 40, "shrink_s": 75, "radius_m": 215, "dps": 4},
+   {"wait_s": 35, "shrink_s": 65, "radius_m": 130, "dps": 6}, {"wait_s": 30, "shrink_s": 55, "radius_m": 70, "dps": 9}, {"wait_s": 25, "shrink_s": 45, "radius_m": 30, "dps": 12}, {"wait_s": 20, "shrink_s": 40, "radius_m": 0, "dps": 16}]}
+}

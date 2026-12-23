@@ -260,7 +260,7 @@ bool ObstacleMap::LoadFloor(const char* path, std::string& err)
 	if (!f) { err = "file not found"; return false; }
 	std::vector<uint8_t> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 	const size_t n = (size_t)MapConst::WorldCellsX * MapConst::WorldCellsY;
-	if (b.size() != n) { err = "size mismatch (expected 960x480 bytes)"; return false; }
+	if (b.size() != n) { err = "size mismatch (expected " + std::to_string(MapConst::WorldCellsX) + "x" + std::to_string(MapConst::WorldCellsY) + " bytes)"; return false; }
 	int bad = 0;
 	uint32_t h = 2166136261u;
 	for (size_t i = 0; i < n; i++)

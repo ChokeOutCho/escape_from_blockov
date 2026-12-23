@@ -12,19 +12,20 @@
 
 namespace MapConst
 {
-	// v11 (game-spec 22장): 섬 맵 가로 960 x 세로 480m. v16 (29.1): 섹터 40m x 24 x 12 → 60m x 16 x 8 (시야 보장 60m = 총 사거리)
+	// v18 (game-spec 31장): 남극 맵 1320 x 1320m = 섹터 60m x 22 x 22. 크기는 지명 표(WarMapData.h, 맵 굽기가 생성)에서 온다.
+	//  BLOCKOV_MAP_V11로 컴파일하면 옛 v11 맵 960 x 480 (서버 기능 테스트 전용)
 	const float SectorSize = 60.0f;
-	const int SectorCountX = 16;                // 가로(X) 섹터 수
-	const int SectorCountY = 8;                 // 세로(Z) 섹터 수
+	const int SectorCountX = WarMapData::WorldW / 60;     // 가로(X) 섹터 수 (22)
+	const int SectorCountY = WarMapData::WorldH / 60;     // 세로(Z) 섹터 수 (22)
 	const int SectorCells = SectorCountX * SectorCountY;
-	const float WorldW = SectorSize * SectorCountX;     // 960
-	const float WorldH = SectorSize * SectorCountY;     // 480
-	const int WorldCellsX = 960;                // 장애물 격자: 1m x 1m
-	const int WorldCellsY = 480;
+	const float WorldW = SectorSize * SectorCountX;     // 1320
+	const float WorldH = SectorSize * SectorCountY;     // 1320
+	const int WorldCellsX = WarMapData::WorldW;  // 장애물 격자: 1m x 1m
+	const int WorldCellsY = WarMapData::WorldH;
 	const float MinPos = 2.0f;                  // 외벽 두께 2
-	const float MaxPosX = WorldW - 2.0f;        // 958
-	const float MaxPosZ = WorldH - 2.0f;        // 478
-	static_assert(WarMapData::WorldW == WorldCellsX && WarMapData::WorldH == WorldCellsY, "WarMapData.h(export_war_map.py)와 맵 크기가 다르다");
+	const float MaxPosX = WorldW - 2.0f;        // 1318
+	const float MaxPosZ = WorldH - 2.0f;        // 1318
+	static_assert(WarMapData::WorldW % 60 == 0 && WarMapData::WorldH % 60 == 0, "맵 크기는 섹터(60m)의 배수여야 한다");
 
 	inline int ToSectorX(float v)
 	{
@@ -43,7 +44,7 @@ namespace MapConst
 
 	// 영토 단위 (v11, game-spec 22.2): 거점 r = 0..Regions-1 (WarMapData::Points 순서, map/v11/out/points.json).
 	//  위치의 거점 = 가장 가까운 거점 (보로노이). v0.20까지의 구역 격자 7x5는 없어졌다
-	const int Regions = WarMapData::Count;       // 13
+	const int Regions = WarMapData::Count;       // 15 (v11은 13)
 	inline int RegionOfPos(float x, float z) { return WarMapData::PointOfPos(x, z); }
 	inline int RegionOfSector(int sx, int sy) { return RegionOfPos((sx + 0.5f) * SectorSize, (sy + 0.5f) * SectorSize); }
 	inline float RegionCenterX(int r) { return WarMapData::Points[r].x; }

@@ -7,8 +7,8 @@ using UnityEngine;
 public class SectorGrid : MonoBehaviour
 {
     public const int DefaultSectorSize = 60;       // v16 (29.1): 40 → 60m (시야 보장 60m = 총 사거리). v0.20: 50 → 40m
-    public const int DefaultSectorCountX = 16;     // v11: 가로 960m (v0.20은 21 x 15 = 840 x 600)
-    public const int DefaultSectorCountY = 8;      // 세로 480m
+    public const int DefaultSectorCountX = WarMapData.WorldW / DefaultSectorSize;     // v18 남극 맵: 1320m = 22 (지명 표에서 온다, 서버 MapConst와 같음)
+    public const int DefaultSectorCountY = WarMapData.WorldH / DefaultSectorSize;     // 1320m = 22
 
     [Tooltip("섹터 한 변 길이 (유닛)")]
     public int sectorSize = DefaultSectorSize;

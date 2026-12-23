@@ -11,43 +11,53 @@ using UnityEngine.SceneManagement;
 namespace Blockov.EditorTools
 {
     /// <summary>
-    /// v11 맵 에셋 도구 (메뉴: Blockov/Map v11/...)
-    ///  - 맵 데이터: 저장소 map/v11/out/ (bake_map.py 결과물: objects.json, ground.raw, height.raw, asset_types.json)
-    ///  - 에셋은 대응표(Assets/MapAssets/MapAssetCatalog.asset)로 따로 뺀다. 에셋 교체 = 대응표의 프리팹 칸만 바꾸고 다시 세우기
-    ///  1) Create Placeholder Assets: 종류별 임시 프리팹(Placeholders/&lt;type&gt;.prefab) + 대응표. 이미 진짜 에셋을 넣은 칸은 건드리지 않는다
-    ///  2) Build Preview Scene: Assets/Scenes/MapV11Preview.unity에 바닥·물·절벽·오브젝트를 세운다 (높이 연출 포함, 확인용)
-    ///  3) Apply to TestArena (v11 게임 적용, game-spec 22장): v11 BMP 판정 임포트(ObstacleMapImporter) + TestArena의 "MapV11"에
-    ///     바닥·물·절벽·오브젝트를 128m 청크·재질별로 합친 메시로 세운다(Assets/Map/Generated/MapV11Chunks.asset). 셀 메시·바닥 판은 숨김.
-    ///     게임 화면은 평평(높이 규칙 없음): 고지도 높이 0, 계단·경사로·진열대(WeaponRackManager)·파괴 가능 엄폐물(CoverManager)은 세우지 않는다
+    /// 게임 맵 에셋 도구 (메뉴: Blockov/Map/Antarctic ...). v18부터 게임 맵 = 남극 맵 (game-spec 31장). 이름은 v11 때 것을 그대로 쓴다
+    ///  - 맵 데이터: 저장소 map/antarctic/out/ (bake_antarctic.py: objects.json, ground.raw, asset_types.json / build_models.js: models.json)
+    ///  - 에셋은 대응표(Assets/MapAssets/Antarctic/MapAssetCatalog.asset)로 따로 뺀다. 에셋 교체 = 대응표의 프리팹 칸만 바꾸고 다시 적용
+    ///  1) Create Assets: models.json → 종류별 메시·프리팹 + 대응표. 다른 폴더의 진짜 에셋을 넣은 칸은 건드리지 않는다.
+    ///     모든 모델은 머티리얼 하나(팔레트 텍스처)를 같이 쓴다 → 청크마다 메시 하나로 합쳐진다
+    ///  2) Build Preview Scene: Assets/Scenes/MapAntarcticPreview.unity에 맵을 세운다 (확인용)
+    ///  3) Apply to TestArena: BMP 판정 임포트(ObstacleMapImporter) + TestArena의 "MapV11"에 바닥·물·빙붕 옆면·오브젝트를
+    ///     128m 청크로 합친 메시로 세운다(Assets/Map/Generated/MapV11Chunks.asset). 셀 메시·바닥 판은 숨김.
+    ///     파괴 가능 상자는 CoverManager가 실행 시 만든다(모델 = Resources/Map/CoverCrate)
     /// </summary>
     public static class MapV11Builder
     {
-        const string AssetRoot = "Assets/MapAssets";
-        const string PlaceholderDir = AssetRoot + "/Placeholders";
+        const string AssetRoot = "Assets/MapAssets/Antarctic";
+        const string PlaceholderDir = AssetRoot + "/Models";
+        const string CratePrefabPath = "Assets/Resources/Map/CoverCrate.prefab";     // CoverManager.CratePath
         const string MaterialDir = AssetRoot + "/Materials";
         const string CatalogPath = AssetRoot + "/MapAssetCatalog.asset";
-        const string ScenePath = "Assets/Scenes/MapV11Preview.unity";
+        const string ScenePath = "Assets/Scenes/MapAntarcticPreview.unity";
 
-        static string DataDir => Path.GetFullPath(Path.Combine(Application.dataPath, "../../../map/v11/out"));
+        const float WaterY = -2.5f;     // 바다·균열 물 높이. 땅 가장자리는 얼음 옆면(IceEdge)으로 이만큼 내려간다
+
+        static string DataDir => Path.GetFullPath(Path.Combine(Application.dataPath, "../../../map/antarctic/out"));
 
         // ---- JSON 구조 (JsonUtility) ----
         [Serializable] class TypeInfo { public string type, name, fit, rot, note; public float ref_w = 4, ref_d = 4, height = 2; public int count; }
         [Serializable] class TypeFile { public string[] ground_materials; public TypeInfo[] types; }
+        [Serializable] class ModelInfo { public string type; public int variant; public float[] v; public int[] c, t; }     // 정점 xyz, 정점별 팔레트 번호, 삼각형
+        [Serializable] class ModelFile { public string[] palette; public ModelInfo[] models; }
         [Serializable] class MapObj { public string type, solid; public float x, z, rot, w, d; public int variant, hp; }
         [Serializable] class ObjFile { public string map; public int width, height; public float plateau_height = 5f; public string[] ground_materials; public MapObj[] objects; }
 
         ////////////////////////////////////////////////////////////////////
         // 1) 임시 에셋 + 대응표
         ////////////////////////////////////////////////////////////////////
-        [MenuItem("Blockov/Map v11/Create Placeholder Assets", priority = 40)]
+        [MenuItem("Blockov/Map/Antarctic - Create Assets", priority = 40)]
         public static void CreatePlaceholdersMenu() => Debug.Log(CreatePlaceholders());
 
         public static string CreatePlaceholders()
         {
             var path = Path.Combine(DataDir, "asset_types.json");
-            if (!File.Exists(path)) return $"[MapV11] {path} 없음 → map/v11에서 bake_map.py 먼저 실행";
+            if (!File.Exists(path)) return $"[MapV11] {path} 없음 → map/antarctic에서 python bake_antarctic.py 먼저 실행";
             var tf = JsonUtility.FromJson<TypeFile>(File.ReadAllText(path));
+            var modelPath = Path.Combine(DataDir, "models.json");
+            if (!File.Exists(modelPath)) return $"[MapV11] {modelPath} 없음 → map/antarctic에서 node build_models.js 먼저 실행";
+            var mf = JsonUtility.FromJson<ModelFile>(File.ReadAllText(modelPath));
             EnsureFolder(AssetRoot); EnsureFolder(PlaceholderDir); EnsureFolder(MaterialDir);
+            var palette = PaletteMaterial(mf.palette);
 
             var cat = AssetDatabase.LoadAssetAtPath<MapAssetCatalog>(CatalogPath);
             if (cat == null)
@@ -63,17 +73,20 @@ namespace Blockov.EditorTools
                 e.refSize = new Vector2(t.ref_w, t.ref_d);
                 e.height = t.height;
                 e.fit = t.fit == "uniform" ? MapAssetCatalog.Fit.Uniform : t.fit == "none" ? MapAssetCatalog.Fit.None : MapAssetCatalog.Fit.XZ;
-                e.sampleHeight = t.type != "stairs" && t.type != "ramp" && t.type != "bridge";
+                e.sampleHeight = false;     // 남극 맵은 완전 평지
                 e.note = $"{t.name} · {t.note} (맵에 {t.count}개)";
                 bool hasReal = false;
                 if (e.prefabs != null)
                     foreach (var p in e.prefabs)
                         if (p != null && !AssetDatabase.GetAssetPath(p).StartsWith(PlaceholderDir)) hasReal = true;
                 if (hasReal) { kept++; continue; }   // 진짜 에셋을 넣은 칸은 그대로
-                var prefab = BuildPlaceholder(t);
-                e.prefabs = new[] { prefab };
-                made++;
+                var list = new List<GameObject>();
+                foreach (var m in mf.models) if (m.type == t.type) list.Add(BuildModel(m, mf.palette.Length, palette, $"{PlaceholderDir}/{m.type}{(m.variant > 0 ? "_" + m.variant : "")}.prefab"));
+                if (list.Count == 0) { Debug.LogWarning($"[MapV11] models.json에 {t.type} 없음"); continue; }
+                e.prefabs = list.ToArray();
+                made += list.Count;
             }
+            foreach (var m in mf.models) if (m.type == "crate") BuildModel(m, mf.palette.Length, palette, CratePrefabPath);
             // 바닥 재질
             var names = tf.ground_materials ?? Array.Empty<string>();
             foreach (var n in names)
@@ -82,101 +95,74 @@ namespace Blockov.EditorTools
                 if (g == null) { g = new MapAssetCatalog.GroundEntry { name = n }; cat.ground.Add(g); }
                 if (g.material == null) g.material = Mat("Ground_" + n, GroundColor(n), n == "lake" || n == "sea" ? 0.8f : 0.05f);
             }
-            if (cat.water == null) cat.water = Mat("Water", new Color(0.16f, 0.45f, 0.75f), 0.85f);
-            if (cat.cliff == null) cat.cliff = Mat("Cliff", new Color(0.50f, 0.45f, 0.40f), 0.05f);
+            if (cat.water == null) cat.water = Mat("Water", new Color(0.10f, 0.30f, 0.44f), 0.85f);
+            if (cat.cliff == null) cat.cliff = Mat("IceEdge", new Color(0.56f, 0.78f, 0.90f), 0.3f);     // 빙붕 옆면
+            cat.ResetCache();
             EditorUtility.SetDirty(cat);
             AssetDatabase.SaveAssets();
-            return $"[MapV11] 대응표 {CatalogPath}: 임시 프리팹 {made}개 생성, 진짜 에셋 칸 {kept}개 유지, 바닥 재질 {names.Length}개";
+            return $"[MapV11] 대응표 {CatalogPath}: 모델 프리팹 {made}개, 진짜 에셋 칸 {kept}개 유지, 바닥 재질 {names.Length}개";
         }
 
-        static GameObject BuildPlaceholder(TypeInfo t)
+        /// <summary>팔레트 텍스처(가로로 색 1칸씩) + 그 텍스처를 쓰는 URP Lit 머티리얼 하나</summary>
+        static Material PaletteMaterial(string[] colors)
         {
-            var root = new GameObject(t.type);
-            float w = t.ref_w, d = t.ref_d, h = Mathf.Max(0.05f, t.height);
-            string ty = t.type;
-            if (ty.StartsWith("tree"))
+            string texPath = MaterialDir + "/T_Palette.png";
+            var tex = new Texture2D(colors.Length, 1, TextureFormat.RGBA32, false);
+            for (int i = 0; i < colors.Length; i++)
             {
-                // 상자만 쓴다 (나무·덤불 9천 개 → WebGL 정점 수를 줄이려고. 진짜 에셋으로 바꿀 때 LOD 권장)
-                Part(root, PrimitiveType.Cube, new Vector3(0, h * 0.18f, 0), new Vector3(w * 0.14f, h * 0.36f, w * 0.14f), "Trunk", new Color(0.40f, 0.28f, 0.18f));
-                bool pine = ty.Contains("pine");
-                if (pine)
-                {
-                    Part(root, PrimitiveType.Cube, new Vector3(0, h * 0.5f, 0), new Vector3(w * 0.8f, h * 0.36f, w * 0.8f), "LeafPine", new Color(0.15f, 0.40f, 0.20f));
-                    Part(root, PrimitiveType.Cube, new Vector3(0, h * 0.82f, 0), new Vector3(w * 0.45f, h * 0.36f, w * 0.45f), "LeafPine", new Color(0.15f, 0.40f, 0.20f));
-                }
-                else
-                    Part(root, PrimitiveType.Cube, new Vector3(0, h * 0.64f, 0), new Vector3(w * 0.9f, h * 0.62f, w * 0.9f), "LeafRound", new Color(0.25f, 0.52f, 0.22f));
+                ColorUtility.TryParseHtmlString(colors[i], out var c);
+                tex.SetPixel(i, 0, c);
             }
-            else if (ty == "bush")
-                Part(root, PrimitiveType.Cube, new Vector3(0, h * 0.5f, 0), new Vector3(w * 0.85f, h, d * 0.85f), "Bush", new Color(0.30f, 0.50f, 0.22f));
-            else if (ty.StartsWith("rock"))
-                Part(root, PrimitiveType.Cube, new Vector3(0, h * 0.45f, 0), new Vector3(w * 0.9f, h * 0.9f, d * 0.8f), "Rock", new Color(0.52f, 0.51f, 0.49f));
-            else if (ty == "tree_clump")
+            tex.Apply();
+            File.WriteAllBytes(texPath, tex.EncodeToPNG());
+            UnityEngine.Object.DestroyImmediate(tex);
+            AssetDatabase.ImportAsset(texPath);
+            var imp = (TextureImporter)AssetImporter.GetAtPath(texPath);
+            imp.filterMode = FilterMode.Point;
+            imp.wrapMode = TextureWrapMode.Clamp;
+            imp.mipmapEnabled = false;
+            imp.textureCompression = TextureImporterCompression.Uncompressed;
+            imp.npotScale = TextureImporterNPOTScale.None;
+            imp.SaveAndReimport();
+            var mat = Mat("Palette", Color.white, 0.08f);
+            mat.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(texPath));
+            EditorUtility.SetDirty(mat);
+            return mat;
+        }
+
+        /// <summary>models.json 한 개 → 메시 에셋(&lt;프리팹 경로&gt;의 이름_mesh.asset, 있으면 내용만 갱신) + 프리팹. 피벗 = 바닥 중앙</summary>
+        static GameObject BuildModel(ModelInfo m, int colors, Material mat, string prefabPath)
+        {
+            string name = m.type + (m.variant > 0 ? "_" + m.variant : "");
+            string meshPath = $"{PlaceholderDir}/{name}_mesh.asset";
+            var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(meshPath);
+            bool isNew = mesh == null;
+            if (isNew) mesh = new Mesh();
+            mesh.Clear();
+            mesh.name = name;
+            int n = m.v.Length / 3;
+            var v = new Vector3[n];
+            var uv = new Vector2[n];
+            for (int i = 0; i < n; i++)
             {
-                for (int k = 0; k < 3; k++)
-                {
-                    float a = k * 2.094f;
-                    var o = new Vector3(Mathf.Cos(a) * w * 0.22f, 0, Mathf.Sin(a) * d * 0.22f);
-                    Part(root, PrimitiveType.Cube, o + new Vector3(0, h * 0.18f, 0), new Vector3(0.5f, h * 0.36f, 0.5f), "Trunk", new Color(0.40f, 0.28f, 0.18f));
-                    Part(root, PrimitiveType.Cube, o + new Vector3(0, h * 0.62f, 0), new Vector3(w * 0.45f, h * 0.55f, d * 0.45f), "LeafRound", new Color(0.22f, 0.48f, 0.22f));
-                }
+                v[i] = new Vector3(m.v[i * 3], m.v[i * 3 + 1], m.v[i * 3 + 2]);
+                uv[i] = new Vector2((m.c[i] + 0.5f) / colors, 0.5f);
             }
-            else if (ty == "capture_tower" || ty == "base_tower")
-            {
-                Part(root, PrimitiveType.Cube, new Vector3(0, 0.25f, 0), new Vector3(w, 0.5f, d), "TowerBase", new Color(0.55f, 0.57f, 0.62f));
-                Part(root, PrimitiveType.Cube, new Vector3(0, h * 0.5f, 0), new Vector3(w * 0.25f, h, w * 0.25f), "TowerMast", new Color(0.25f, 0.30f, 0.45f));
-                Part(root, PrimitiveType.Cube, new Vector3(0, h, 0), Vector3.one * w * 0.3f, "TowerLight", new Color(0.35f, 0.55f, 1.0f));
-            }
-            else if (ty == "stairs" || ty == "ramp")
-            {
-                // 로컬 +Z(바깥) 쪽이 지면, -Z(고지 안쪽) 쪽이 높이 h. 판 하나를 기울여 만든다
-                float len = Mathf.Sqrt(d * d + h * h), ang = Mathf.Atan2(h, d) * Mathf.Rad2Deg;
-                var p = Part(root, PrimitiveType.Cube, new Vector3(0, h * 0.5f, 0), new Vector3(w, 0.3f, len), "Slope", ty == "stairs" ? new Color(0.78f, 0.74f, 0.66f) : new Color(0.60f, 0.60f, 0.62f));
-                p.transform.localRotation = Quaternion.Euler(ang, 0, 0);
-            }
-            else if (ty == "bridge")
-            {
-                Part(root, PrimitiveType.Cube, new Vector3(0, 0.3f, 0), new Vector3(w, 0.4f, d), "Deck", new Color(0.55f, 0.52f, 0.48f));
-                Part(root, PrimitiveType.Cube, new Vector3(-w * 0.5f + 0.1f, 0.85f, 0), new Vector3(0.2f, 0.7f, d), "Rail", new Color(0.35f, 0.35f, 0.38f));
-                Part(root, PrimitiveType.Cube, new Vector3(w * 0.5f - 0.1f, 0.85f, 0), new Vector3(0.2f, 0.7f, d), "Rail", new Color(0.35f, 0.35f, 0.38f));
-            }
-            else if (ty.StartsWith("house") || ty == "shed" || ty == "ruin" || ty.StartsWith("base_hq") || ty.StartsWith("base_barracks"))
-            {
-                var body = ty == "ruin" ? new Color(0.50f, 0.46f, 0.42f) : ty.StartsWith("base") ? new Color(0.45f, 0.50f, 0.62f) : new Color(0.80f, 0.74f, 0.64f);
-                Part(root, PrimitiveType.Cube, new Vector3(0, h * 0.45f, 0), new Vector3(w, h * 0.9f, d), "Body", body);
-                if (ty != "ruin")
-                    Part(root, PrimitiveType.Cube, new Vector3(0, h * 0.95f, 0), new Vector3(w + 0.4f, h * 0.1f, d + 0.4f), "Roof", new Color(0.55f, 0.28f, 0.22f));
-            }
-            else
-            {
-                Color c = ty.StartsWith("container") ? new Color(0.20f, 0.42f, 0.66f)
-                        : ty == "concrete_wall" || ty == "wall_post" || ty == "base_wall" ? new Color(0.78f, 0.78f, 0.76f)
-                        : ty == "crate" ? new Color(0.62f, 0.42f, 0.22f)
-                        : ty == "sandbag" || ty == "material_pile" ? new Color(0.72f, 0.64f, 0.46f)
-                        : ty == "barricade" ? new Color(0.85f, 0.70f, 0.20f)
-                        : ty.Contains("wreck") ? new Color(0.45f, 0.30f, 0.26f)
-                        : ty == "base_helipad" ? new Color(0.40f, 0.42f, 0.46f)
-                        : ty == "weapon_rack" ? new Color(0.85f, 0.78f, 0.25f)
-                        : new Color(1f, 0f, 1f);   // 모르는 종류 = 분홍 (대응표에서 바로 눈에 띄게)
-                Part(root, PrimitiveType.Cube, new Vector3(0, h * 0.5f, 0), new Vector3(w, h, d), "Box", c);
-            }
-            var path = $"{PlaceholderDir}/{t.type}.prefab";
-            var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
-            UnityEngine.Object.DestroyImmediate(root);
+            mesh.vertices = v;
+            mesh.uv = uv;
+            mesh.triangles = m.t;
+            mesh.RecalculateNormals();     // 면마다 정점이 따로라 각진 음영
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+            if (isNew) AssetDatabase.CreateAsset(mesh, meshPath);
+            else EditorUtility.SetDirty(mesh);
+
+            var go = new GameObject(name);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+            var prefab = PrefabUtility.SaveAsPrefabAsset(go, prefabPath);
+            UnityEngine.Object.DestroyImmediate(go);
             return prefab;
-        }
-
-        static GameObject Part(GameObject root, PrimitiveType prim, Vector3 pos, Vector3 scale, string matName, Color color)
-        {
-            var go = GameObject.CreatePrimitive(prim);
-            go.name = matName;
-            var col = go.GetComponent<Collider>();
-            if (col != null) UnityEngine.Object.DestroyImmediate(col);   // 판정은 서버 BMP·ObstacleMap이 담당
-            go.transform.SetParent(root.transform, false);
-            go.transform.localPosition = pos;
-            go.transform.localScale = scale;
-            go.GetComponent<Renderer>().sharedMaterial = Mat($"PH_{matName}_{ColorUtility.ToHtmlStringRGB(color)}", color, 0.1f);   // 색마다 머티리얼 하나
-            return go;
         }
 
         static Material Mat(string name, Color color, float smooth)
@@ -195,6 +181,12 @@ namespace Blockov.EditorTools
 
         static Color GroundColor(string n) => n switch
         {
+            "snow" => new Color(0.86f, 0.90f, 0.93f),
+            "packed_snow" => new Color(0.70f, 0.77f, 0.82f),
+            "ice_runway" => new Color(0.55f, 0.72f, 0.82f),
+            "indoor" => new Color(0.62f, 0.64f, 0.66f),
+            "ice_bridge" => new Color(0.66f, 0.80f, 0.87f),
+            "shelf_edge" => new Color(0.76f, 0.86f, 0.92f),
             "sand" => new Color(0.89f, 0.80f, 0.59f),
             "grass" => new Color(0.48f, 0.67f, 0.32f),
             "dirt" => new Color(0.80f, 0.67f, 0.45f),
@@ -219,13 +211,13 @@ namespace Blockov.EditorTools
         ////////////////////////////////////////////////////////////////////
         // 2) 미리보기 씬 세우기
         ////////////////////////////////////////////////////////////////////
-        [MenuItem("Blockov/Map v11/Build Preview Scene", priority = 41)]
+        [MenuItem("Blockov/Map/Antarctic - Build Preview Scene", priority = 41)]
         public static void BuildPreviewMenu() => Debug.Log(BuildPreview());
 
         public static string BuildPreview()
         {
             var cat = AssetDatabase.LoadAssetAtPath<MapAssetCatalog>(CatalogPath);
-            if (cat == null) return "[MapV11] 대응표 없음 → Create Placeholder Assets 먼저";
+            if (cat == null) return "[MapV11] 대응표 없음 → Antarctic - Create Assets 먼저";
             var objPath = Path.Combine(DataDir, "objects.json");
             if (!File.Exists(objPath)) return $"[MapV11] {objPath} 없음";
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -233,8 +225,8 @@ namespace Blockov.EditorTools
             int W = of.width, H = of.height;
             float ph = of.plateau_height;
             var groundIdx = ReadRaw(Path.Combine(DataDir, "ground.raw"), W, H);
-            var height = ReadRaw(Path.Combine(DataDir, "height.raw"), W, H);
-            if (groundIdx == null || height == null) return "[MapV11] ground.raw / height.raw 읽기 실패 (bake_map.py 다시 실행)";
+            var height = ReadRaw(Path.Combine(DataDir, "height.raw"), W, H) ?? new byte[W * H];     // 남극 맵은 height.raw 없음(평지)
+            if (groundIdx == null) return "[MapV11] ground.raw 읽기 실패 (bake_antarctic.py 다시 실행)";
             string[] gnames = of.ground_materials ?? Array.Empty<string>();
 
             EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo();
@@ -246,7 +238,7 @@ namespace Blockov.EditorTools
             UnityEngine.Object.DestroyImmediate(water.GetComponent<Collider>());
             water.name = "Water";
             water.transform.SetParent(root.transform, false);
-            water.transform.position = new Vector3(W * 0.5f, -0.15f, H * 0.5f);
+            water.transform.position = new Vector3(W * 0.5f, WaterY, H * 0.5f);
             water.transform.localScale = new Vector3(W * 0.16f, 1f, H * 0.2f);   // Plane = 10m
             water.GetComponent<Renderer>().sharedMaterial = cat.water;
 
@@ -273,6 +265,7 @@ namespace Blockov.EditorTools
                     MeshObject(groundRoot.transform, $"Ground_{gnames[g]}{(top == 1 ? "_top" : "")}", mesh, mat);
                 }
             }
+            MeshObject(groundRoot.transform, "IceEdge", EdgeMesh(key, W, H, WaterY - 0.5f), cat.cliff);
             // 절벽(고지 고리·해안 바위): 고지 옆이면 고지 높이, 아니면 해안 높이로 세운 상자
             var ck = new int[W * H];
             for (int z = 0; z < H; z++)
@@ -351,27 +344,27 @@ namespace Blockov.EditorTools
         }
 
         ////////////////////////////////////////////////////////////////////
-        // 3) 게임 씬(TestArena)에 적용 (v11, game-spec 22장)
+        // 3) 게임 씬(TestArena)에 적용 (v18 남극 맵, game-spec 31장)
         ////////////////////////////////////////////////////////////////////
         public const string ArenaRootName = "MapV11";
         const string ArenaMeshPath = "Assets/Map/Generated/MapV11Chunks.asset";
         const int ArenaChunk = 128;
         static readonly HashSet<string> ArenaSkipTypes = new HashSet<string> { "weapon_rack", "stairs", "ramp" };
 
-        [MenuItem("Blockov/Map v11/Apply to TestArena (game)", priority = 42)]
+        [MenuItem("Blockov/Map/Antarctic - Apply to TestArena (game)", priority = 42)]
         public static void ApplyToArenaMenu() => Debug.Log(ApplyToArena());
 
         public static string ApplyToArena()
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var log = new System.Text.StringBuilder();
+            log.Append(CreatePlaceholders()).Append(" | ");     // 모델(models.json)이 바뀌었을 수 있으니 늘 갱신한다. 진짜 에셋 칸은 유지
             var cat = AssetDatabase.LoadAssetAtPath<MapAssetCatalog>(CatalogPath);
-            if (cat == null) { log.Append(CreatePlaceholders()).Append(" | "); cat = AssetDatabase.LoadAssetAtPath<MapAssetCatalog>(CatalogPath); }
             if (cat == null) return log + "[MapV11] 대응표를 만들지 못함";
             var objPath = Path.Combine(DataDir, "objects.json");
-            if (!File.Exists(objPath)) return log + $"[MapV11] {objPath} 없음 → map/v11에서 bake_map.py 실행";
+            if (!File.Exists(objPath)) return log + $"[MapV11] {objPath} 없음 → map/antarctic에서 python bake_antarctic.py 실행";
 
-            // 1) 판정: v11 BMP → Resources/Map/obstacle_map.bytes · Covers · 섹터 격자 (TestArena를 연다)
+            // 1) 판정: BMP → Resources/Map/obstacle_map.bytes · Covers · 섹터 격자 (TestArena를 연다)
             log.Append(ObstacleMapImporter.Import(ObstacleMapImporter.DefaultBmpPath, 2.5f, 1.1f, 256)).Append(" | ");
             var scene = EditorSceneManager.GetActiveScene();
 
@@ -416,7 +409,7 @@ namespace Blockov.EditorTools
             UnityEngine.Object.DestroyImmediate(water.GetComponent<Collider>());
             water.name = "Water";
             water.transform.SetParent(root.transform, false);
-            water.transform.position = new Vector3(W * 0.5f, -0.15f, H * 0.5f);
+            water.transform.position = new Vector3(W * 0.5f, WaterY, H * 0.5f);
             water.transform.localScale = new Vector3(W * 0.16f, 1f, H * 0.2f);
             var wr = water.GetComponent<Renderer>();
             wr.sharedMaterial = cat.water;
@@ -435,6 +428,8 @@ namespace Blockov.EditorTools
                 quads += rects.Count;
                 AddMesh(groundRoot.transform, $"Ground_{gnames[g]}", QuadMesh(rects, 0f), cat.GroundMaterial(gnames[g]), ShadowCastingMode.Off);
             }
+            // 빙붕 옆면: 땅 칸이 물(바다·균열·호수)과 맞닿은 변마다 물 아래까지 내려가는 면
+            AddMesh(groundRoot.transform, "IceEdge", EdgeMesh(key, W, H, WaterY - 0.5f), cat.cliff, ShadowCastingMode.Off);
             // 절벽 (고지 고리·해안 바위): 평평한 화면이라 높이는 coastCliffHeight 하나
             var ck = new int[W * H];
             for (int i = 0; i < W * H; i++) ck[i] = groundIdx[i] == cliffI ? 0 : -1;
@@ -563,6 +558,40 @@ namespace Blockov.EditorTools
                     list.Add(new RectInt(x, z, w, d));
                 }
             return list;
+        }
+
+        /// <summary>key가 0 이상인 칸(땅)이 음수인 칸(물)과 맞닿은 변을 이어서 y = 0 → bottom 옆면을 만든다 (물 쪽에서 보이는 방향)</summary>
+        static Mesh EdgeMesh(int[] key, int W, int H, float bottom)
+        {
+            var v = new List<Vector3>(); var uv = new List<Vector2>(); var t = new List<int>();
+            bool Land(int x, int z) => x >= 0 && z >= 0 && x < W && z < H && key[z * W + x] >= 0;
+            void Wall(float ax, float az, float bx, float bz)     // 물 쪽에서 봐 a = 왼쪽, b = 오른쪽
+            {
+                int i = v.Count;
+                v.Add(new Vector3(ax, bottom, az)); v.Add(new Vector3(ax, 0f, az)); v.Add(new Vector3(bx, 0f, bz)); v.Add(new Vector3(bx, bottom, bz));
+                float len = Mathf.Abs(bx - ax) + Mathf.Abs(bz - az);
+                uv.Add(new Vector2(0, bottom)); uv.Add(new Vector2(0, 0)); uv.Add(new Vector2(len, 0)); uv.Add(new Vector2(len, bottom));
+                t.Add(i); t.Add(i + 1); t.Add(i + 2); t.Add(i); t.Add(i + 2); t.Add(i + 3);
+            }
+            for (int z = 0; z < H; z++)
+                for (int side = -1; side <= 1; side += 2)
+                    for (int x = 0; x < W; x++)
+                    {
+                        if (!Land(x, z) || Land(x, z + side)) continue;
+                        int x0 = x;
+                        while (x < W && Land(x, z) && !Land(x, z + side)) x++;
+                        if (side < 0) Wall(x0, z, x, z); else Wall(x, z + 1, x0, z + 1);
+                    }
+            for (int x = 0; x < W; x++)
+                for (int side = -1; side <= 1; side += 2)
+                    for (int z = 0; z < H; z++)
+                    {
+                        if (!Land(x, z) || Land(x + side, z)) continue;
+                        int z0 = z;
+                        while (z < H && Land(x, z) && !Land(x + side, z)) z++;
+                        if (side < 0) Wall(x, z, x, z0); else Wall(x + 1, z0, x + 1, z);
+                    }
+            return Finish(v, uv, t);
         }
 
         static Mesh QuadMesh(List<RectInt> rects, float y)

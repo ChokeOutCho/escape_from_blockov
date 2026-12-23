@@ -6,16 +6,16 @@ using UnityEngine;
 namespace Blockov.Game
 {
     /// <summary>
-    /// 런타임 엄폐물 격자 (1m x 1m, v11 960 x 480 = 섹터 40m x 24 x 12). 에디터 도구(Blockov/Map/Obstacle Map Importer)가
-    /// map/v11/out/obstacles.bmp에서 만든 Resources/Map/obstacle_map.bytes(병합된 사각형 목록)를 읽어 비트셋으로 복원한다.
+    /// 런타임 엄폐물 격자 (1m x 1m, v18 남극 맵 1320 x 1320 = 섹터 60m x 22 x 22). 에디터 도구(Blockov/Map/Obstacle Map Importer)가
+    /// map/antarctic/out/obstacles.bmp에서 만든 Resources/Map/obstacle_map.bytes(병합된 사각형 목록)를 읽어 비트셋으로 복원한다.
     ///  - Wall: 이동·총알 차단,  Low: 이동만 차단(총알 통과)
     ///  - Dest: 파괴 가능 엄폐물 (game-spec 3.6). 멀쩡하면 이동·총알 차단, 파괴되면 통과
     /// 서버 GameServer/ObstacleMap.cpp와 같은 규칙·같은 해시(FNV-1a)·같은 엄폐물 번호를 사용한다.
     /// </summary>
     public static class ObstacleMap
     {
-        public const int SizeX = SectorGrid.DefaultSectorSize * SectorGrid.DefaultSectorCountX;   // 960
-        public const int SizeZ = SectorGrid.DefaultSectorSize * SectorGrid.DefaultSectorCountY;   // 480
+        public const int SizeX = SectorGrid.DefaultSectorSize * SectorGrid.DefaultSectorCountX;   // 1320
+        public const int SizeZ = SectorGrid.DefaultSectorSize * SectorGrid.DefaultSectorCountY;   // 1320
         public const int FileVersion = 4;     // v3: 가로·세로 크기를 따로 (v9), v4: 지형 사각형 (v0.20)
         /// <summary>v0.20 지형 종류 (임포터 TerrainOf와 같음). 판정은 언덕 = Wall, 강 = Low, 다리 = Empty</summary>
         public const byte TerrainHill = 1, TerrainRiver = 2, TerrainBridge = 3;
@@ -54,7 +54,7 @@ namespace Blockov.Game
         {
             if (_loadTried) return;
             _loadTried = true;
-            // v13 바닥 높이 (game-spec 24장): Resources/Map/floor_map.bytes (= map/v11/out/floor.raw, 임포터가 복사)
+            // v13 바닥 높이 (game-spec 24장): Resources/Map/floor_map.bytes (= map/antarctic/out/floor.raw, 임포터가 복사)
             var fa = Resources.Load<TextAsset>(FloorResourcePath);
             if (fa != null) LoadFloor(fa.bytes);
             else Debug.LogWarning("[ObstacleMap] Resources/" + FloorResourcePath + ".bytes 없음 → 올라설 수 있는 칸 없음");
@@ -463,14 +463,14 @@ namespace Blockov.Game
         {
             var tex = new Texture2D(px, pz, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
             var cols = new Color32[px * pz];
-            var ground = new Color32(62, 70, 58, 255);
-            var gridLine = new Color32(74, 83, 69, 255);
-            var low = new Color32(222, 205, 150, 255);
-            var wall = new Color32(20, 22, 26, 255);
-            var dest = new Color32(140, 95, 55, 255);     // v8: 진영 빨강과 겹치지 않게 갈색 (18.10)
+            var ground = new Color32(118, 142, 160, 255);     // v18 남극: 얼음 (흰 글자가 읽히게 중간 밝기)
+            var gridLine = new Color32(129, 153, 170, 255);
+            var low = new Color32(214, 227, 235, 255);
+            var wall = new Color32(30, 38, 48, 255);
+            var dest = new Color32(184, 118, 58, 255);     // v8: 진영 빨강과 겹치지 않게 갈색 (18.10)
             var hill = new Color32(98, 84, 58, 255);      // v0.20 지형: 언덕 (벽 판정이지만 벽과 구분)
-            var river = new Color32(56, 112, 168, 255);   //   강 (진영 파랑보다 어둡고 탁하게)
-            var bridge = new Color32(176, 146, 100, 255); //   다리
+            var river = new Color32(34, 66, 98, 255);   //   강 (진영 파랑보다 어둡고 탁하게)
+            var bridge = new Color32(172, 208, 226, 255); //   다리
             float scale = (float)px / SizeX;
             // 섹터(50m)마다 격자선 (전체 맵에 섹터 번호를 함께 표시)
             int pmax = Mathf.Max(px, pz);

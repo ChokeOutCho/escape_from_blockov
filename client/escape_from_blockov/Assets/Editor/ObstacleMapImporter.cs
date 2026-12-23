@@ -39,7 +39,7 @@ namespace Blockov.EditorTools
         static void Open() => GetWindow<ObstacleMapImporter>("Obstacle Map");
 
         public static string DefaultBmpPath =>
-            Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..", "map", "v11", "out", "obstacles.bmp"));     // v11 섬 맵 (bake_map.py 결과물)
+            Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..", "map", "antarctic", "out", "obstacles.bmp"));     // v18 남극 맵 (bake_antarctic.py 결과물)
 
         void OnEnable()
         {
@@ -74,7 +74,7 @@ namespace Blockov.EditorTools
             }
         }
 
-        /// <summary>v11: 항상 기본 BMP(map/v11/out/obstacles.bmp). 창에서 고른 다른 BMP는 창의 버튼으로만</summary>
+        /// <summary>v11: 항상 기본 BMP(map/antarctic/out/obstacles.bmp). 창에서 고른 다른 BMP는 창의 버튼으로만</summary>
         [MenuItem("Blockov/Map/Import Obstacles (default BMP)", priority = 2)]
         public static void ImportDefault()
         {
@@ -133,7 +133,7 @@ namespace Blockov.EditorTools
             }
             AssetDatabase.ImportAsset(BytesPath);
 
-            // 1-1) v13 바닥 높이: BMP와 같은 폴더의 floor.raw (map/v11/floor_map.py가 굽는다)를 그대로 복사
+            // 1-1) v13 바닥 높이: BMP와 같은 폴더의 floor.raw (bake_antarctic.py가 굽는다)를 그대로 복사
             string floorSrc = Path.Combine(Path.GetDirectoryName(bmpPath) ?? "", "floor.raw");
             string floorNote;
             if (File.Exists(floorSrc) && new FileInfo(floorSrc).Length == (long)SizeX * SizeZ)
@@ -144,7 +144,7 @@ namespace Blockov.EditorTools
             }
             else
             {
-                floorNote = "floor.raw 없음 (올라설 수 있는 칸 없음) — map/v11에서 python floor_map.py out";
+                floorNote = "floor.raw 없음 (올라설 수 있는 칸 없음) — map/antarctic에서 python bake_antarctic.py";
                 Debug.LogWarning("[ObstacleMapImporter] " + floorSrc + ": " + floorNote);
             }
 

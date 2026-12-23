@@ -1,0 +1,20 @@
+{
+ "land_m2": 1262340,
+ "walk_m2": 1125527,
+ "area_per_player_m2": 11255,
+ "walk_components_1m": 1,
+ "cells_not_reachable_4m_body": 281,
+ "cover_dist_max_m": 51.4,
+ "cover_dist_mean_m": 12.7,
+ "cover_over_40m_pct": 0.256,
+ "final_circle_30m_land30_pct": 100.0,
+ "loot_total": 2400,
+ "loot_per_sector_max": 60,
+ "roofless_buildings": 17,
+ "buildings_not_connected": [],
+ "overlap_warnings": [],
+ "auto_cover": 751,
+ "auto_low": 60,
+ "objects": 1317,
+ "pocket_filled": 0
+}

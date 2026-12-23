@@ -22,6 +22,7 @@
     <ClInclude Include="..\GameServer\ObstacleMap.h" />
     <ClInclude Include="..\GameServer\Territory.h" />
     <ClInclude Include="..\GameServer\WarMapData.h" />
+    <ClInclude Include="..\GameServer\WarMapDataV11.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />

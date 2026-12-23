@@ -1,0 +1,49 @@
+{
+ "start_radius": 800,
+ "stages": [
+  {
+   "wait_s": 60,
+   "shrink_s": 100,
+   "radius_m": 480,
+   "dps": 1
+  },
+  {
+   "wait_s": 45,
+   "shrink_s": 85,
+   "radius_m": 330,
+   "dps": 2
+  },
+  {
+   "wait_s": 40,
+   "shrink_s": 75,
+   "radius_m": 215,
+   "dps": 4
+  },
+  {
+   "wait_s": 35,
+   "shrink_s": 65,
+   "radius_m": 130,
+   "dps": 6
+  },
+  {
+   "wait_s": 30,
+   "shrink_s": 55,
+   "radius_m": 70,
+   "dps": 9
+  },
+  {
+   "wait_s": 25,
+   "shrink_s": 45,
+   "radius_m": 30,
+   "dps": 12
+  },
+  {
+   "wait_s": 20,
+   "shrink_s": 40,
+   "radius_m": 0,
+   "dps": 16
+  }
+ ],
+ "match_s": 720,
+ "br_zone": "60000,100000,480,1; 45000,85000,330,2; 40000,75000,215,4; 35000,65000,130,6; 30000,55000,70,9; 25000,45000,30,12; 20000,40000,0,16"
+}

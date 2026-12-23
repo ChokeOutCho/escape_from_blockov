@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """v11 거점 연결표(out/points.json) → 서버·클라 코드 생성.
 
-  server/GameServer/WarMapData.h                         (CP949 + CRLF, GameServer·DummyClient 공용)
-  client/escape_from_blockov/Assets/Scripts/Map/WarMapData.cs   (UTF-8 + LF)
+  server/GameServer/WarMapDataV11.h                      (CP949 + CRLF, GameServer·DummyClient 공용)
 
 bake_map.py가 굽기 끝에 부른다. 따로 실행: python export_war_map.py [out_dir]
 영토 단위 = 거점. 위치 → 거점은 가장 가까운 거점(보로노이). 진영: A = L(0, 왼쪽), B = R(1), neutral = 2.
@@ -11,7 +10,7 @@ import json, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
-SERVER_OUT = os.path.join(ROOT, "server", "GameServer", "WarMapData.h")
+SERVER_OUT = os.path.join(ROOT, "server", "GameServer", "WarMapDataV11.h")     # 2026-12-23: 게임 맵은 남극(map/antarctic). v11은 서버 기능 테스트 빌드(BLOCKOV_MAP_V11)만 쓴다
 CLIENT_OUT = os.path.join(ROOT, "client", "escape_from_blockov", "Assets", "Scripts", "Map", "WarMapData.cs")
 OWNER = {"A": 0, "B": 1, "neutral": 2}
 MAX_ADJ = 4
@@ -163,15 +162,10 @@ def gen_cs(W, H, pts, ids, base_of, spawns):
 def export(out_dir):
     W, H, pts, ids, base_of, spawns = load(out_dir)
     cpp = gen_cpp(W, H, pts, ids, base_of, spawns)
-    cs = gen_cs(W, H, pts, ids, base_of, spawns)
     os.makedirs(os.path.dirname(SERVER_OUT), exist_ok=True)
     with open(SERVER_OUT, "wb") as fp:
         fp.write(cpp.encode("cp949"))
-    os.makedirs(os.path.dirname(CLIENT_OUT), exist_ok=True)
-    with open(CLIENT_OUT, "wb") as fp:
-        fp.write(cs.encode("utf-8"))
-    print("war map: %d points, %d spawns -> %s, %s" % (len(pts), len(spawns),
-          os.path.relpath(SERVER_OUT, ROOT), os.path.relpath(CLIENT_OUT, ROOT)))
+    print("war map: %d points, %d spawns -> %s" % (len(pts), len(spawns), os.path.relpath(SERVER_OUT, ROOT)))
 
 
 if __name__ == "__main__":

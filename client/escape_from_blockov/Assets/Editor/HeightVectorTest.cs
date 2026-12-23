@@ -27,6 +27,7 @@ namespace Blockov.EditorTools
 
         public static void RunBatch()
         {
+            Debug.Log(MapV11Builder.ApplyToArena());     // 벡터는 게임 맵 위치를 쓴다 → 지금 맵을 먼저 적용
             string msg = Run(out int fails);
             Debug.Log(msg);
             EditorApplication.Exit(fails == 0 ? 0 : 1);

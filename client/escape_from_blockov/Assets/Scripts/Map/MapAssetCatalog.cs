@@ -54,6 +54,8 @@ namespace Blockov.Game
         Dictionary<string, Entry> _byType;
 
         void OnValidate() => _byType = null;
+        /// <summary>코드로 entries를 고친 뒤 부른다 (찾기 표를 다시 만들게)</summary>
+        public void ResetCache() => _byType = null;
 
         public Entry Find(string type)
         {

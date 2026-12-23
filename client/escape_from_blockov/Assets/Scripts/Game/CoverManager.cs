@@ -12,9 +12,10 @@ namespace Blockov.Game
     /// </summary>
     public sealed class CoverManager : MonoBehaviour
     {
-        public const float IntactHeight = 2.0f, BrokenHeight = 0.15f;
+        public const float IntactHeight = 2.4f, BrokenHeight = 0.15f;     // v18: 8x8m 보급 상자 2.4m
         public const float HpBarSeconds = 3f;
         const string MaterialPath = "Materials/M_Cover";
+        const string CratePath = "Map/CoverCrate";     // v18 상자 모델 (Resources, MapV11Builder가 만든다). 네모 하나짜리 엄폐물에 쓴다. 없으면 단색 상자
 
         public static CoverManager Instance { get; private set; }
 
@@ -28,13 +29,14 @@ namespace Blockov.Game
             public double DestroyedAtMs;    // 서버 시각
             public int RegenSec;
             public Transform View;
+            public bool Crate;              // 상자 모델 (팔레트 텍스처)
         }
 
         State[] _states = new State[0];
         readonly HashSet<int> _active = new HashSet<int>();   // 체력 바 또는 재생 게이지를 그릴 엄폐물
         static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         static readonly int ColorId = Shader.PropertyToID("_Color");
-        MaterialPropertyBlock _mpbIntact, _mpbBroken;
+        MaterialPropertyBlock _mpbIntact, _mpbBroken, _mpbCrate;
 
         /// <summary>화면에 표시할 엄폐물 (최근 피격 또는 파괴됨)</summary>
         public IEnumerable<State> Active
@@ -77,14 +79,38 @@ namespace Blockov.Game
             _mpbIntact.SetColor(BaseColorId, intact);
             _mpbIntact.SetColor(ColorId, intact);
 
+            // v18 상자 모델: 색은 팔레트 텍스처 → 멀쩡하면 흰색 곱, 부서지면 어두운 갈색 곱
+            var crate = Resources.Load<GameObject>(CratePath);
+            var crateMesh = crate != null ? crate.GetComponentInChildren<MeshFilter>()?.sharedMesh : null;
+            var crateMat = crate != null ? OccluderFade.Convert(crate.GetComponentInChildren<MeshRenderer>()?.sharedMaterial) : null;
+            _mpbCrate = new MaterialPropertyBlock();
+            _mpbCrate.SetColor(BaseColorId, Color.white);
+            _mpbCrate.SetColor(ColorId, Color.white);
+
             for (int id = 0; id < n; id++)
             {
                 var rects = ObstacleMap.CoverRects[id];
+                bool useCrate = crateMesh != null && crateMat != null && rects.Count == 1;
                 var root = new GameObject($"Cover_{id}").transform;
                 root.SetParent(transform, false);
                 Vector2 min = new Vector2(float.MaxValue, float.MaxValue), max = new Vector2(float.MinValue, float.MinValue);
                 foreach (var r in rects)
                 {
+                    if (useCrate)
+                    {
+                        var go = new GameObject("Crate");
+                        go.AddComponent<MeshFilter>().sharedMesh = crateMesh;
+                        var mr = go.AddComponent<MeshRenderer>();
+                        mr.sharedMaterial = crateMat;
+                        mr.SetPropertyBlock(_mpbCrate);
+                        go.transform.SetParent(root, false);
+                        var size = crateMesh.bounds.size;     // 피벗 = 바닥 중앙. 부모 y 스케일이 높이라 높이 1로 맞춘다
+                        go.transform.localPosition = new Vector3(r.X + r.W * 0.5f, 0f, r.Z + r.H * 0.5f);
+                        go.transform.localScale = new Vector3((r.W - 0.04f) / size.x, 1f / size.y, (r.H - 0.04f) / size.z);
+                        min = Vector2.Min(min, new Vector2(r.X, r.Z));
+                        max = Vector2.Max(max, new Vector2(r.X + r.W, r.Z + r.H));
+                        continue;
+                    }
                     var box = GameObject.CreatePrimitive(PrimitiveType.Cube);
                     Destroy(box.GetComponent<Collider>());
                     box.GetComponent<Renderer>().sharedMaterial = mat;
@@ -104,6 +130,7 @@ namespace Blockov.Game
                     Hp = ObstacleMap.CoverMaxHp[id],
                     MaxHp = ObstacleMap.CoverMaxHp[id],
                     View = root,
+                    Crate = useCrate,
                 };
             }
             Debug.Log($"[CoverManager] 파괴 가능 엄폐물 {n}개");
@@ -160,7 +187,7 @@ namespace Blockov.Game
             {
                 var rend = c.GetComponent<Renderer>();
                 if (s.Destroyed) rend.SetPropertyBlock(_mpbBroken);
-                else rend.SetPropertyBlock(_mpbIntact);
+                else rend.SetPropertyBlock(s.Crate ? _mpbCrate : _mpbIntact);
             }
         }
 
