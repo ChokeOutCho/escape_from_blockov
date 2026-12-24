@@ -305,7 +305,7 @@ namespace Blockov.Game
             if (_compact) titleStyle.fontSize = Mathf.RoundToInt(titleStyle.fontSize * 0.7f);
             UiKit.ShadowLabel(new Rect(0, y, w, UiKit.Px(_compact ? 56 : 80)), "ESCAPE FROM BLOCKOV", titleStyle, new Color(0.95f, 0.8f, 0.3f));
             y += UiKit.Px(_compact ? 58 : 84);
-            GUI.Label(new Rect(0, y, w, UiKit.Px(30)), "2.5D 50인 생존전 · 비행기에서 뛰어내려 줄어드는 자기장 속 최후의 1인이 되세요", UiKit.Sized(UiKit.LabelCenter, 18));
+            GUI.Label(new Rect(0, y, w, UiKit.Px(30)), "2.5D 100인 생존전 · 비행기에서 뛰어내려 줄어드는 자기장 속 최후의 1인이 되세요", UiKit.Sized(UiKit.LabelCenter, 18));
             y += UiKit.Px(_compact ? 36 : 50);
 
             float fw = Mathf.Min(UiKit.Px(460), w - 40);
@@ -448,7 +448,7 @@ namespace Blockov.Game
             bool ok = Connected;
             GUI.enabled = GUI.enabled && ok;
             // v14 (26.1): 생존전이 기본. 진영전·파티(진영전)는 아래 줄
-            if (TipButton(new Rect(x, y, fw, UiKit.Px(60)), "생존전 시작", "50인 생존전(솔로). 대기실에서 기다리다 비행기에서 뛰어내립니다. 빈자리는 봇이 채웁니다.", UiKit.Button)) StartBr();
+            if (TipButton(new Rect(x, y, fw, UiKit.Px(60)), "생존전 시작", "100인 생존전(솔로). 대기실에서 기다리다 비행기에서 뛰어내립니다. 빈자리는 봇이 채웁니다.", UiKit.Button)) StartBr();
             y += UiKit.Px(70);
             if (TipButton(new Rect(x, y, half, UiKit.Px(50)), "진영전", "100 대 100 진영전(솔로). 다음 화면에서 진영을 고릅니다.", UiKit.Sized(UiKit.Button, 20))) GoSolo();
             if (TipButton(new Rect(x + half + UiKit.Px(10), y, half, UiKit.Px(50)), "진영전 파티", "최대 4명. 파티를 만들어 코드를 나눠 주거나, 받은 코드로 참가합니다. 빈 칸에는 봇을 넣을 수 있습니다.", UiKit.Sized(UiKit.Button, 20)))
