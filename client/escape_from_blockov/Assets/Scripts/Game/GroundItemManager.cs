@@ -24,6 +24,10 @@ namespace Blockov.Game
             /// <summary>카메라를 보는 아이콘 (아이콘이 없는 아이템이면 null)</summary>
             public Transform Icon;
             public float Y;
+            /// <summary>연습장 전시품: 주워도 그대로 남는다</summary>
+            public bool Display;
+            /// <summary>이 시각(Time.time)에 사라짐 (연습장에서 버린 것, 0 = 계속. 온라인은 서버가 지운다)</summary>
+            public float ExpireAt;
         }
 
         public const float ShowDistance = 45f, HideDistance = 50f, LabelDistance = 5f;
@@ -66,14 +70,15 @@ namespace Blockov.Game
             _nextScan = 0f;
         }
 
-        /// <summary>연습장 전시용: 서버 없이 바닥에 놓는다 (줍기 없음, PracticeRange)</summary>
-        public void PlaceLocal(byte itemId, Vector2 pos)
+        /// <summary>연습장(PracticeRange): 서버 없이 바닥에 놓는다</summary>
+        public void PlaceLocal(GameSession.ItemStack s, Vector2 pos, bool display, float life = 0f)
         {
             uint id = (uint)_items.Count + 1;
             while (_items.ContainsKey(id)) id++;
-            _items[id] = new Info { Id = id, S = new GameSession.ItemStack { Id = itemId, Count = 1 }, Pos = pos };
+            _items[id] = new Info { Id = id, S = s, Pos = pos, Display = display, ExpireAt = life > 0f ? Time.time + life : 0f };
             _nextScan = 0f;
         }
+        public void RemoveLocal(uint id) => Remove(id);
 
         public void OnDelete(PacketReader r)
         {
@@ -100,6 +105,9 @@ namespace Blockov.Game
                 // 0.2초마다: 가까운 것만 모양을 만들고, 이름표 후보를 모은다
                 _nextScan = Time.time + 0.2f;
                 _near.Clear();
+                uint gone = 0;
+                foreach (var i in _items.Values) if (i.ExpireAt > 0f && Time.time >= i.ExpireAt) { gone = i.Id; break; }
+                if (gone != 0) Remove(gone);
                 foreach (var i in _items.Values)
                 {
                     float d2 = (i.Pos - me).sqrMagnitude;
@@ -118,7 +126,9 @@ namespace Blockov.Game
                 float d = Vector2.Distance(i.Pos, local.Position);
                 if (d <= GameSession.InteractRange && d < NearestDistance) { NearestDistance = d; Nearest = i; }
             }
-            if (Nearest == null || TargetBlocked || GameSession.Practice) return;      // 연습장은 전시용: 설명만 보여 준다
+            if (Nearest == null || TargetBlocked) return;
+            var range = GameSession.Practice ? PracticeRange.Instance : null;
+            if (range != null && range.RackDistance < NearestDistance) return;      // 진열대가 더 가까우면 F는 진열대
 
             bool press = false;
 #if ENABLE_INPUT_SYSTEM
@@ -129,6 +139,7 @@ namespace Blockov.Game
             if (!press || Time.time - _lastPick < 0.1f || local.IsRolling || NetworkManager.Instance == null) return;
             if (_gc.Containers != null && _gc.Containers.OpenContainer != null) return;      // 가방 창이 열려 있으면 F = 창 닫기
             _lastPick = Time.time;
+            if (range != null) { range.Pickup(Nearest); return; }
             NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_PICKUP).WriteUInt32(Nearest.Id));
             SoundManager.Play(SoundManager.Rack, 0.6f);
         }
@@ -221,7 +232,7 @@ namespace Blockov.Game
             foreach (var i in _near)
             {
                 bool target = i == Nearest && !TargetBlocked;
-                if (!target && GameSession.Practice) continue;      // 연습장은 촘촘히 놓여 있어 가장 가까운 것만
+                if (!target && i.Display) continue;      // 연습장 전시품은 촘촘히 놓여 있어 가장 가까운 것만
                 if (!target && (i.Pos - me).sqrMagnitude > LabelDistance * LabelDistance) continue;
                 Vector3 sp = cam.WorldToScreenPoint(new Vector3(i.Pos.x, i.Y + (i.Icon != null ? 1.3f : 0.7f), i.Pos.y));
                 if (sp.z < 0) continue;
@@ -234,7 +245,7 @@ namespace Blockov.Game
                 float h = UiKit.Px(acc.Length > 0 ? 62 : 46);
                 var r = new Rect(x - UiKit.Px(190), y - h - UiKit.Px(6), UiKit.Px(380), h);
                 UiKit.Panel(r, 0.55f);
-                UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(3), r.width, UiKit.Px(22)), GameSession.Practice ? name : $"<b>F</b> 줍기  {name}", UiKit.Sized(UiKit.LabelCenter, 16));
+                UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(3), r.width, UiKit.Px(22)), $"<b>F</b> 줍기  {name}", UiKit.Sized(UiKit.LabelCenter, 16));
                 UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(24), r.width, UiKit.Px(18)), desc, UiKit.Sized(UiKit.LabelCenter, 12), new Color(0.85f, 0.9f, 1f));
                 if (acc.Length > 0) UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(41), r.width, UiKit.Px(18)), acc, UiKit.Sized(UiKit.LabelCenter, 12), new Color(1f, 0.85f, 0.4f));
             }

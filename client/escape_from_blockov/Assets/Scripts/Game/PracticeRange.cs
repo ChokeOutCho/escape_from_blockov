@@ -8,7 +8,7 @@ namespace Blockov.Game
     ///  - 맵: 경계벽 + 벽·낮은 구조물(올라설 수 있음)·계단. ObstacleMap.LoadCustom으로 판정, 화면은 여기서 만든다
     ///  - 과녁 5개: 고정 10·20·35m, 좌우로 움직이는 15m·30m. 맞으면 피해 숫자·히트 텍스트, 위에 DPS·합계
     ///  - 진열대: 특수 무기 전 종류 + 수류탄 상자. 2.5m 안에서 F → 바로 장착·탄 보충
-    ///  - 바닥 아이템 전시: 오른쪽 아래 구석에 모든 아이템 (줍기 없음, 다가가면 이름·설명)
+    ///  - 바닥 아이템 전시: 오른쪽 아래 구석에 모든 아이템. F로 주워도 전시품은 남는다(무한 보급). 인벤토리·버리기·악세서리는 서버와 같은 규칙(ItemRules)
     ///  - 판정: 탄은 Projectile(로컬)이 과녁과 충돌하면 Hit, 폭발(유탄 직사·곡사·수류탄)은 Explode가 서버와 같은 감쇠로 계산
     /// 무기 수치는 Resources/Data/weapons.txt (서버 weapons.txt 사본)
     /// </summary>
@@ -299,7 +299,7 @@ namespace Blockov.Game
                 else ids.Sort();
                 _floorLabels.Add((new Vector3(X0 + Left - 2f, 0f, Z0 + z), g.name));
                 for (int i = 0; i < ids.Count; i++)
-                    _gc.Ground.PlaceLocal(ids[i], new Vector2(X0 + Left + i % Cols * Step, Z0 + z + i / Cols * RowGap));
+                    _gc.Ground.PlaceLocal(ItemRules.Make(ids[i], 1), new Vector2(X0 + Left + i % Cols * Step, Z0 + z + i / Cols * RowGap), true);
                 z += ((ids.Count - 1) / Cols + 1) * RowGap + (gun ? 0.5f : 0f);      // 총 아이콘은 더 크다
             }
         }
@@ -379,14 +379,15 @@ namespace Blockov.Game
             press = kb != null && kb.fKey.wasPressedThisFrame;
 #endif
             if (!press || Time.time - _lastTake < 0.3f) return;
+            if (_gc.Ground != null && _gc.Ground.NearestDistance <= RackDistance) return;      // 바닥 아이템이 더 가까우면 F는 줍기
             _lastTake = Time.time;
             var item = _rack[_nearRack];
-            GameSession.Bandages = GameSession.MaxBandages;
+            if (GameSession.Bandages < GameSession.MaxBandages) GameSession.Bandages = GameSession.MaxBandages;
             if (item.Crate)
             {
                 var d = GameSession.Item(item.WeaponId);
-                if (d != null && d.Cat == Blockov.Net.NetConst.CatVest) GameSession.SetEquipLocal(Blockov.Net.NetConst.EquipVest, d.Id, d.V2);
-                else if (d != null && d.Cat == Blockov.Net.NetConst.CatBag) GameSession.SetEquipLocal(Blockov.Net.NetConst.EquipBag, d.Id, 0);
+                if (d != null && d.Cat == Blockov.Net.NetConst.CatVest) TakeEquip(Blockov.Net.NetConst.EquipVest, d.Id, d.V2);
+                else if (d != null && d.Cat == Blockov.Net.NetConst.CatBag) TakeEquip(Blockov.Net.NetConst.EquipBag, d.Id, 0);
                 else
                 {
                     // 투척 칸: 다른 종류가 들어 있으면 인벤토리로
@@ -397,17 +398,105 @@ namespace Blockov.Game
             }
             else if (GameSession.Weapons.TryGetValue(item.WeaponId, out var w))
             {
-                // 서버 CS_TAKE_RACK과 같게: 슬롯 1 교체·바로 장착·탄창 가득 (같은 무기면 탄창만)
+                // 빈 주무기 칸 → 들고 있는 주무기 칸 → 1번 순서로 넣고 바로 든다 (이미 가진 총이면 그 총을 든다)
                 if (_gc.Local != null) { _gc.Local.CancelBandagePublic(); _gc.Local.StopSpin(); }
                 GameSession.Reloading = false;
-                GameSession.SetEquipLocal(Blockov.Net.NetConst.EquipW1, w.Id, 0);
-                GameSession.SpecialWeaponId = w.Id;
-                GameSession.Equipped = GameSession.SlotSpecial;
-                GameSession.WeaponId = w.Id;
-                GameSession.Ammo[0] = w.MagazineSize;
+                byte slot = GameSession.SpecialWeaponId == w.Id || GameSession.SpecialWeaponId == 0 ? GameSession.SlotSpecial
+                    : GameSession.Main2WeaponId == w.Id || GameSession.Main2WeaponId == 0 || GameSession.Equipped == GameSession.SlotMain2 ? GameSession.SlotMain2
+                    : GameSession.SlotSpecial;
+                TakeEquip(GameSession.EquipIndexOf(slot), w.Id, 0);
+                GameSession.Equipped = slot;
+                GameSession.RefreshLocal();
+                GameSession.Ammo[GameSession.SlotIndex(slot)] = w.MagazineSize;
                 if (_gc.LocalView != null) _gc.LocalView.WeaponId = w.Id;
             }
             SoundManager.Play(SoundManager.Rack, 0.8f);
+        }
+
+        ////////////////////////////////////////////////////////////////
+        // 인벤토리 (서버 HandlePickup·HandleItemMove 대신. 규칙은 ItemRules)
+        ////////////////////////////////////////////////////////////////
+        const float DropLife = 60f;           // 버린 것이 사라지는 시간 (진영전과 같음)
+        readonly List<GameSession.ItemStack> _tmp = new List<GameSession.ItemStack>(), _over = new List<GameSession.ItemStack>();
+        string _note;
+        float _noteUntil;
+
+        /// <summary>F 대상 진열대까지 거리 (없으면 무한대)</summary>
+        public float RackDistance => _nearRack >= 0 && _gc != null && _gc.LocalView != null ? Vector2.Distance(_rack[_nearRack].Pos, _gc.LocalView.PosXZ) : float.MaxValue;
+
+        /// <summary>바닥 아이템 줍기: 알아서 장착, 자리가 없으면 인벤토리. 바꿔 든 것은 발밑에. 전시품은 한 묶음을 가득 준다</summary>
+        public void Pickup(GroundItemManager.Info i)
+        {
+            var d = GameSession.Item(i.S.Id);
+            if (d == null || _gc.Ground == null) return;
+            var s = i.Display ? ItemRules.Make(d.Id, Mathf.Max(1, d.Stack), d.Cat == Blockov.Net.NetConst.CatVest ? d.V2 : (ushort)0) : ItemRules.Copy(i.S);
+            _tmp.Clear(); _tmp.Add(s);
+            if (!Move(Blockov.Net.NetConst.LocContainer, Blockov.Net.NetConst.LocAuto, 0))
+            {
+                _note = d.Cat == Blockov.Net.NetConst.CatHeal ? "더 가질 수 없습니다" : "넣을 자리가 없습니다";
+                _noteUntil = Time.time + 1.5f;
+                return;
+            }
+            if (!i.Display) _gc.Ground.RemoveLocal(i.Id);
+            foreach (var r in _tmp)
+            {
+                if (r.Id != s.Id || r.Count >= s.Count) Drop(r);                                       // 바꿔 든 것
+                else if (!i.Display) _gc.Ground.PlaceLocal(r, i.Pos, false, DropLife);                 // 다 못 넣음: 제자리에
+            }
+            DropOver();
+            SoundManager.Play(SoundManager.Rack, 0.6f);
+        }
+
+        /// <summary>장비창 끌어다 놓기 (GameSession.SendItemMove)</summary>
+        public void ItemMove(byte from, byte to, byte count)
+        {
+            _tmp.Clear();
+            bool ground = to == Blockov.Net.NetConst.LocGround;
+            if (Move(from, ground ? Blockov.Net.NetConst.LocContAny : to, count, ground) && ground) foreach (var s in _tmp) Drop(s);
+            DropOver();
+        }
+
+        bool Move(byte from, byte to, int count, bool useTmp = true)
+        {
+            _over.Clear();
+            byte slot = GameSession.Equipped, gun = GameSession.WeaponId;
+            if (!GameSession.MoveLocal(useTmp ? _tmp : null, from, to, count, _over)) return false;
+            if (_gc.Local != null)
+            {
+                if (GameSession.Equipped != slot || GameSession.WeaponId != gun) { _gc.Local.CancelBandagePublic(); _gc.Local.StopSpin(); GameSession.Reloading = false; }
+                _gc.Local.OnInventory();
+            }
+            return true;
+        }
+
+        void DropOver() { foreach (var s in _over) Drop(s); _over.Clear(); }
+
+        /// <summary>발 주변 0.8~1.4m, 벽에 막히지 않은 자리 (없으면 발밑)</summary>
+        void Drop(GameSession.ItemStack s)
+        {
+            if (s.Empty || _gc.Ground == null || _gc.LocalView == null) return;
+            var me = _gc.LocalView.PosXZ;
+            var at = me;
+            for (int k = 0; k < 8; k++)
+            {
+                float a = Random.value * Mathf.PI * 2f, r = Random.Range(0.8f, 1.4f);
+                var p = me + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r;
+                if (ObstacleMap.RaycastBullet(me, p) <= 1f) continue;
+                at = p;
+                break;
+            }
+            _gc.Ground.PlaceLocal(ItemRules.Copy(s), at, false, DropLife);
+        }
+
+        /// <summary>진열대에서 장비 칸으로. 같은 것이면 내구도만 채우고, 다른 것이면 바꾼다 (악세서리를 끼운 것만 발밑에 남긴다)</summary>
+        void TakeEquip(int e, byte id, ushort dur)
+        {
+            var old = GameSession.Equip[e];
+            if (!old.Empty && old.Id == id) { GameSession.Equip[e].Dur = dur; GameSession.RefreshLocal(); return; }
+            _tmp.Clear(); _tmp.Add(ItemRules.Make(id, 1, dur));
+            if (!Move(Blockov.Net.NetConst.LocContainer, (byte)(Blockov.Net.NetConst.LocEquip + e), 0)) return;
+            foreach (var s in _tmp) if (s.Acc != null && System.Array.Exists(s.Acc, v => v != 0)) Drop(s);
+            DropOver();
         }
 
         ////////////////////////////////////////////////////////////////
@@ -507,8 +596,10 @@ namespace Blockov.Game
             float w = UiKit.Px(620), h = UiKit.Px(40);
             var top = new Rect((Screen.width - w) * 0.5f, UiKit.Px(10), w, h);
             UiKit.Panel(top, 0.55f);
-            UiKit.ShadowLabel(top, "<b>연습장</b>  <color=#cccccc>진열대 F 무기·탄 보충 · 3 수류탄 · Esc 뒤 [타이틀로]</color>",
+            UiKit.ShadowLabel(top, "<b>연습장</b>  <color=#cccccc>F 무기·아이템 · Tab 장비창 · Esc 뒤 [타이틀로]</color>",
                               new GUIStyle(UiKit.Sized(UiKit.LabelCenter, 16)) { richText = true });
+            if (_note != null && Time.time < _noteUntil)
+                UiKit.ShadowLabel(new Rect(0, Screen.height * 0.62f, Screen.width, UiKit.Px(26)), _note, UiKit.Sized(UiKit.LabelCenter, 18), new Color(1f, 0.85f, 0.4f));
             if (!CameraRig.PointerLocked || TouchControls.Active)
             {
                 if (GUI.Button(new Rect(UiKit.Px(12), UiKit.Px(10), UiKit.Px(140), UiKit.Px(40)), "타이틀로", UiKit.Sized(UiKit.Button, 18)))

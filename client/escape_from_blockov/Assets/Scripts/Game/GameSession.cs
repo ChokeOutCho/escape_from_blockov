@@ -206,6 +206,9 @@ namespace Blockov.Game
             ObstacleMap.ResetToDefault();
         }
 
+        /// <summary>무기·아이템 표를 클라 사본으로 채운다 (에디터 테스트용)</summary>
+        public static void LoadBundledTables() { LoadBundledWeapons(); LoadDefaultItems(); }
+
         /// <summary>서버 weapons.txt 형식: id name damage range speed intervalMs radius magazine reloadMs spreadDeg pellets pierce jitterDeg durability slot movePct spinUpMs [kind blastRadius fuseMs]</summary>
         public static void LoadBundledWeapons()
         {
@@ -847,16 +850,32 @@ namespace Blockov.Game
         /// <summary>입고 있는 방탄복 정의 (없으면 null)</summary>
         public static ItemDef VestDef => Equip[NetConst.EquipVest].Empty ? null : Item(Equip[NetConst.EquipVest].Id);
 
-        /// <summary>연습장(서버 없음): 투척 칸·장비·인벤토리를 직접 바꾼다</summary>
+        /// <summary>연습장(서버 없음): 서버 DoItemMove와 같은 규칙(ItemRules)으로 옮기고 수치를 다시 계산한다. c = 줍기·버리기 임시 가방, over = 소지 상한을 넘어 떨어진 것</summary>
+        public static bool MoveLocal(System.Collections.Generic.List<ItemStack> c, byte from, byte to, int count, System.Collections.Generic.List<ItemStack> over)
+        {
+            var p = new ItemRules.State { Equip = Equip, Inv = Inv, Equipped = Equipped };
+            bool ok = ItemRules.Move(p, c, from, to, count);
+            if (ok) ItemRules.EnforceHealCaps(p, over);
+            Equipped = p.Equipped;
+            RefreshLocal();
+            return ok;
+        }
+        /// <summary>연습장: 장비 배열을 바꾼 뒤 (온라인의 ReadInventory 끝부분과 같은 일)</summary>
+        public static void RefreshLocal()
+        {
+            Capacity = (byte)ItemRules.Capacity(new ItemRules.State { Equip = Equip, Inv = Inv });
+            SpecialWeaponId = Equip[NetConst.EquipW1].Id;
+            Main2WeaponId = Equip[NetConst.EquipMain2].Id;
+            if (Equip[NetConst.EquipW2].Id != 0) PistolWeaponId = Equip[NetConst.EquipW2].Id;
+            if (GunOf(Equipped) == 0) Equipped = SlotPistol;
+            WeaponId = GunOf(Equipped);
+            InventoryVersion++;
+            RecalcGear();
+        }
+        /// <summary>연습장(서버 없음): 투척 칸·인벤토리를 직접 바꾼다</summary>
         public static void SetThrowSlot(byte id, int count)
         {
             Equip[NetConst.EquipThrow] = count > 0 ? new ItemStack { Id = id, Count = (byte)count, Acc = new byte[NetConst.AccSlots] } : default;
-            InventoryVersion++;
-        }
-        public static void SetEquipLocal(int e, byte id, ushort dur)
-        {
-            Equip[e] = id != 0 ? new ItemStack { Id = id, Count = 1, Dur = dur, Acc = new byte[NetConst.AccSlots] } : default;
-            if (e == NetConst.EquipBag) { var d = Item(id); Capacity = (byte)(InventoryBaseSlots + (d != null && d.Cat == NetConst.CatBag ? d.V1 : 0)); }
             InventoryVersion++;
         }
         public static void AddLocal(byte id, int count)
@@ -877,10 +896,11 @@ namespace Blockov.Game
             return count == 0;
         }
 
-        /// <summary>CS_ITEM_MOVE (온라인만, 결과는 서버 SC_INVENTORY)</summary>
+        /// <summary>CS_ITEM_MOVE (결과는 서버 SC_INVENTORY). 연습장은 PracticeRange가 바로 처리</summary>
         public static void SendItemMove(byte from, byte to, byte count = 0, uint containerId = 0)
         {
-            if (Practice || NetworkManager.Instance == null) return;
+            if (Practice) { if (PracticeRange.Instance != null) PracticeRange.Instance.ItemMove(from, to, count); return; }
+            if (NetworkManager.Instance == null) return;
             NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_ITEM_MOVE).WriteByte(from).WriteByte(to).WriteByte(count).WriteUInt32(containerId));
         }
 

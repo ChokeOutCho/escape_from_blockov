@@ -52,7 +52,6 @@ namespace Blockov.Game
 
             var e = Event.current;
             Vector2 mouse = e.mousePosition;
-            bool practice = GameSession.Practice;
 
             // 장비
             var er = new Rect(r.x, r.y, equipW, h);
@@ -64,7 +63,7 @@ namespace Blockov.Game
                 var sr = new Rect(er.x + pad, er.y + head + o * (es + gap), es, es);
                 var st = GameSession.Equip[i];
                 if (i == NetConst.EquipW2 && st.Empty) st = new GameSession.ItemStack { Id = GameSession.PistolWeaponId, Count = 1 };
-                Slot(sr, (byte)(NetConst.LocEquip + i), st, !practice, mouse, cm);
+                Slot(sr, (byte)(NetConst.LocEquip + i), st, true, mouse, cm);
                 var lr = new Rect(sr.xMax + gap, sr.y, er.xMax - sr.xMax - gap - pad, UiKit.Px(20));
                 string sub = OrderLabel[o];
                 var d = st.Empty ? null : GameSession.Item(st.Id);
@@ -77,7 +76,7 @@ namespace Blockov.Game
                 {
                     var ar = new Rect(lr.x + k * (a + UiKit.Px(6)), lr.yMax + UiKit.Px(4), a, a);
                     byte acc = st.Acc != null && k < st.Acc.Length ? st.Acc[k] : (byte)0;
-                    Slot(ar, (byte)(NetConst.LocAcc + i * NetConst.AccSlots + k), acc != 0 ? new GameSession.ItemStack { Id = acc, Count = 1 } : default, !practice && !st.Empty, mouse, cm, true);
+                    Slot(ar, (byte)(NetConst.LocAcc + i * NetConst.AccSlots + k), acc != 0 ? new GameSession.ItemStack { Id = acc, Count = 1 } : default, !st.Empty, mouse, cm, true);
                 }
                 if (i >= NetConst.EquipGear1 && d != null)
                 {
@@ -94,11 +93,11 @@ namespace Blockov.Game
             for (int i = 0; i < cap; i++)
             {
                 var sr = new Rect(ir.x + pad + (i % cols) * (slot + gap), ir.y + head + (i / cols) * (slot + gap), slot, slot);
-                Slot(sr, (byte)i, GameSession.Inv[i], !practice, mouse, cm);
+                Slot(sr, (byte)i, GameSession.Inv[i], true, mouse, cm);
             }
             var hint = UiKit.InkStyle(11, TextAnchor.MiddleCenter, false);
             GUI.Label(new Rect(ir.x, ir.yMax - UiKit.Px(30), ir.width, UiKit.Px(22)),
-                      practice ? "연습장: 진열대 F로 장비 (정리는 온라인)" : "끌어서 옮기기 · 오른쪽 클릭 = 장착 · 창 밖 = 버리기 · Tab", hint);
+                      "끌어서 옮기기 · 오른쪽 클릭 = 장착 · 창 밖 = 버리기 · Tab", hint);
 
             // 가방·에어드랍
             s_contOpen = cont;
@@ -126,7 +125,7 @@ namespace Blockov.Game
             if (s_drag != NoLoc && e.type == EventType.MouseUp && e.button == 0)
             {
                 if (cont && s_contRect.Contains(mouse) && s_drag < NetConst.LocContainer) Move(s_drag, NetConst.LocContAny, cm);
-                else if (!r.Contains(mouse) && s_drag < NetConst.LocContainer && !practice) Move(s_drag, NetConst.LocGround, cm);     // v17 창 밖 = 바닥에 버리기
+                else if (!r.Contains(mouse) && s_drag < NetConst.LocContainer) Move(s_drag, NetConst.LocGround, cm);     // v17 창 밖 = 바닥에 버리기
                 else if (ir.Contains(mouse) && s_drag >= NetConst.LocEquip) Move(s_drag, NetConst.LocInvAny, cm);
                 s_drag = NoLoc;
                 e.Use();
