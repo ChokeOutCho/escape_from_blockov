@@ -98,3 +98,9 @@ save('sfx_step', x, 0.6)
 # 진열대 무기 집기: 금속 철컥 2번
 n=int(SR*0.35); x=click(n,0.0,2600,0.015,0.9)+click(n,0.12,1500,0.025,1.0)
 save('sfx_rack', x, 0.7)
+# v19 슬라이딩: 바람 + 눈 긁는 소리 1.5초 반복 (끝 0.3초를 앞과 겹쳐 이음매 없음)
+n=int(SR*1.5); f=int(SR*0.3); raw=noise(n+f)
+x=1.6*lp(lp(raw,0.12),0.12)+0.22*(raw-lp(raw,0.35))
+k=np.linspace(0,1,f); x[:f]=x[:f]*np.sqrt(k)+x[n:]*np.sqrt(1-k); x=x[:n]
+x=x*(1+0.18*np.sin(2*np.pi*2*np.arange(n)/n)+0.1*np.sin(2*np.pi*5*np.arange(n)/n))
+save('sfx_slide_loop', x, 0.6)

@@ -88,14 +88,19 @@ namespace Blockov.Game
         public static float SlideYaw;
         const float SlideCamExtraDist = 1.5f;   // 슬라이딩 중 카메라를 더 뒤로 (m)
         float _slideCamW;                       // 0 = 숄더뷰 자리, 1 = 슬라이딩 둘러보기 자리 (0.3초에 걸쳐 바뀜)
+        // v19 속도감 (game-spec 32장): 빠를수록 시야각이 넓어지고 카메라가 조금 더 물러나며 살짝 떨린다
+        /// <summary>슬라이딩 연출 세기 0~1: SlideFxFrom(14 m/s)에서 0, SlideFxFull(16 m/s)에서 1 (LocalPlayerController가 매 프레임 넣음)</summary>
+        public static float SlideSpeed01;
+        const float SlideFovAdd = 20f, SlideFastExtraDist = 1.2f, SlideShake = 0.05f;
+        float _slideFast;                       // SlideSpeed01을 부드럽게 따라간 값
         float SideNow => ShoulderSide * (1f - _slideCamW);
-        float DistNow => ShoulderDistance + SlideCamExtraDist * _slideCamW;
+        float DistNow => ShoulderDistance + (SlideCamExtraDist + SlideFastExtraDist * _slideFast) * _slideCamW;
 
         /// <summary>플레이 시작마다 (에디터 도메인 리로드 꺼짐 → 정적 값이 이전 플레이에서 남는다, PlaySessionReset)</summary>
         internal static void ResetStatics()
         {
             Shoulder = false; Scope = false; Rotating = false; WantLock = false; Transitioning = false;
-            ForceShoulder = false; SlideYaw = 0f;
+            ForceShoulder = false; SlideYaw = 0f; SlideSpeed01 = 0f;
             Yaw = 0f; ViewPitch = 3f; QuarterYaw = 0f;
         }
         // ---- 숄더뷰 ↔ 쿼터뷰 전환 연출 (2026-12-10) ----
@@ -232,8 +237,8 @@ namespace Blockov.Game
         }
 
         /// <summary>조준경 무기 = 저격총 (2026-12-12: 사거리가 모두 60m라 사거리로 고르지 않고 무기 id로)</summary>
-        public const byte SniperWeaponId = 3;
-        public static bool IsScopeWeapon(WeaponDef w) => w != null && w.Id == SniperWeaponId;
+        public const byte SniperClass = 3;     // v17 무기군
+        public static bool IsScopeWeapon(WeaponDef w) => w != null && w.Cls == SniperClass;
 
         void Awake()
         {
@@ -289,6 +294,7 @@ namespace Blockov.Game
             else if (!shoulder && Shoulder) { BeginTransition(); ExitShoulder(); }
             Scope = Shoulder && !ForceShoulder && IsScopeWeapon(GameSession.MyWeapon);
             _slideCamW = Mathf.MoveTowards(_slideCamW, ForceShoulder && Shoulder ? 1f : 0f, Time.unscaledDeltaTime / 0.3f);
+            _slideFast = Mathf.Lerp(_slideFast, SlideSpeed01, 1f - Mathf.Exp(-6f * Time.unscaledDeltaTime));
             if (Shoulder) { UpdateLook(); UpdateShoulder(); ApplyTransition(); return; }
             UpdateRotateInput();
 #if ENABLE_INPUT_SYSTEM
@@ -434,7 +440,7 @@ namespace Blockov.Game
             var mouse = UnityEngine.InputSystem.Mouse.current;
             if (mouse == null || !PointerLocked) return;      // 다시 잠그기는 UpdatePointerLock
             var d = mouse.delta.ReadValue();
-            float sens = MouseSensitivity * (_fov / ShoulderFov);      // 조준경은 시야각에 비례해 느리게
+            float sens = MouseSensitivity * Mathf.Min(1f, _fov / ShoulderFov);      // 조준경은 시야각에 비례해 느리게
             Yaw = Mathf.Repeat(Yaw + d.x * sens, 360f);
             ViewPitch = Mathf.Clamp(ViewPitch - d.y * sens, -35f, 35f);
 #endif
@@ -470,7 +476,7 @@ namespace Blockov.Game
 
         void UpdateShoulder()
         {
-            float targetFov = Scope ? SniperFov : ShoulderFov;
+            float targetFov = Scope ? SniperFov : ShoulderFov + SlideFovAdd * _slideFast * _slideCamW;
             _fov = Mathf.Lerp(_fov, targetFov, 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime));
             _cam.fieldOfView = _fov;
             _cam.nearClipPlane = 0.1f;
@@ -479,6 +485,13 @@ namespace Blockov.Game
 
             // 1인칭 조준경: 눈 높이(1.6m)·몸 앞 0.55m, 숄더뷰: 오른쪽 어깨 뒤 + 스프링 암 (ShoulderCamPos)
             transform.SetPositionAndRotation(ShoulderCamPos(Yaw, ViewPitch, Scope), Quaternion.Euler(ViewPitch, Yaw, 0));
+            // v19: 빠르게 미끄러질 때만 아주 작게 떨린다 (최대 5cm)
+            float shake = SlideShake * _slideFast * _slideFast * _slideCamW;
+            if (shake > 0.001f)
+            {
+                float ts = Time.time * 18f;
+                transform.position += transform.right * ((Mathf.PerlinNoise(ts, 0.3f) - 0.5f) * 2f * shake) + transform.up * (Mathf.PerlinNoise(0.7f, ts) * shake);
+            }
             _focus = Target.position;
         }
 

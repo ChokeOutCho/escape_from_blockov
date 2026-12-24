@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Blockov.Net;
 using UnityEngine;
 
@@ -93,11 +93,32 @@ namespace Blockov.Game
         }
 
         /// <summary>렌더 시각 직전 스냅샷의 보고 속도 (m/s)</summary>
-        float SpeedAt(double renderTime)
+        Vector2 VelAt(double renderTime)
         {
             for (int i = _snaps.Count - 1; i >= 0; i--)
-                if (_snaps[i].T <= renderTime) return _snaps[i].Vel.magnitude;
-            return _snaps.Count > 0 ? _snaps[0].Vel.magnitude : 0f;
+                if (_snaps[i].T <= renderTime) return _snaps[i].Vel;
+            return _snaps.Count > 0 ? _snaps[0].Vel : Vector2.zero;
+        }
+
+        float _atWalkSince = -1f;
+        /// <summary>
+        /// 다른 사람이 슬라이딩 중인가 (패킷에 표시가 없어 움직임으로 안다): 걷기 × 1.15보다 빠르거나,
+        /// 걷기보다 느린데 보는 방향 = 가는 방향(슬라이딩은 몸이 정확히 진행 방향). 2 m/s로 출발하므로 속도만으로는 알 수 없다.
+        /// 걷기·붕대·조준경 속도로 똑바로 걷는 것과 구분하려고, 시작은 그 속도들이 아닐 때만, 끝은 걷기 속도로 0.3초 넘게 갈 때
+        /// </summary>
+        bool LooksSliding(double renderTime, float aim)
+        {
+            var v = VelAt(renderTime);
+            float speed = v.magnitude;
+            if (speed > GameSession.MoveSpeed * 1.5f)     // v17: 장비로 걷기가 최대 약 1.48배까지 빨라진다 (예전 1.15)
+                { _atWalkSince = -1f; return true; }
+            if (speed < 0.5f || Mathf.Abs(Mathf.DeltaAngle(Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg, aim)) > (Sliding ? 6f : 0.5f)) return false;
+            float walk = GameSession.MoveSpeed * (GameSession.Weapons.TryGetValue(WeaponId, out var w) ? w.MoveMult : 1f);
+            bool Near(float s) => Mathf.Abs(speed - s) < walk * 0.02f;
+            if (!Sliding) { _atWalkSince = -1f; return speed < walk * 0.95f && !Near(walk * GameSession.BandageMoveMult) && !Near(walk * LocalPlayerController.ScopeMoveMult); }
+            if (!Near(walk)) { _atWalkSince = -1f; return true; }
+            if (_atWalkSince < 0f) _atWalkSince = Time.time;
+            return Time.time - _atWalkSince < 0.3f;
         }
 
         /// <summary>렌더 시각의 위치 (보간/외삽)</summary>
@@ -150,8 +171,7 @@ namespace Blockov.Game
             else _err = Vector2.zero;
             SetPosition(p.x, p.y, SampleY(renderTime));
             SetAim(aim);
-            // v17 슬라이딩 (game-spec 30장): 보고된 속도가 걷기 × 1.15를 넘으면 엎드려 미끄러지는 자세 (민병대 가속 중은 제외)
-            Sliding = !IsDowned && GameSession.MilitiaMult(MilitiaStart) <= 1f && SpeedAt(renderTime) > GameSession.MoveSpeed * 1.15f;
+            Sliding = !IsDowned && GameSession.MilitiaMult(MilitiaStart) <= 1f && LooksSliding(renderTime, aim);
 
             // 오래된 스냅샷 정리 (렌더 시각보다 1초 이상 이전, 보간용으로 최소 2개 유지)
             while (_snaps.Count > 2 && _snaps[1].T < renderTime - 1000) _snaps.RemoveAt(0);

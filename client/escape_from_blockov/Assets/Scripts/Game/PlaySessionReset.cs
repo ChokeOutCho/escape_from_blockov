@@ -19,6 +19,7 @@ namespace Blockov.Game
             SoundManager.ResetStatics();
             OccluderFade.ResetStatics();
             SmokeCloud.ResetStatics();
+            ItemIcons.ResetStatics();
             CharacterModel.ResetStatics();
             WarSession.Reset();
             BrSession.Reset();

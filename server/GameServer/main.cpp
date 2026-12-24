@@ -134,6 +134,22 @@ int main()
 		printf("war points: flags %d, spawn points %d\n", (int)obstacles.Flags().size(), (int)obstacles.SpawnPoints().size());
 	}
 
+	{
+		// v17 (33장): 생존전 바닥 아이템 (확률 표 + 파밍 지점), 초탄 처치 검사
+		std::string lpath = cfg.lootPointsFile, llog;
+		if (lpath.empty())
+		{
+			size_t slash = cfg.obstacleMapFile.find_last_of("/\\");
+			lpath = (slash == std::string::npos ? std::string() : cfg.obstacleMapFile.substr(0, slash + 1)) + "loot_points.txt";
+		}
+		bool okT = weapons.Loot().Load(cfg.lootFile.c_str(), weapons.Items(), llog);
+		bool okP = weapons.Loot().LoadPoints(lpath.c_str());
+		if (cfg.brRoomCount > 0 && cfg.brLoot && (!okT || !okP)) llog += std::string("[loot] ") + (okT ? lpath : cfg.lootFile) + " not loaded: no ground items\n";
+		if (cfg.brRoomCount > 0) llog += weapons.OneShotCheck(cfg.maxHp);
+		if (!llog.empty()) { printf("%s", llog.c_str()); GameLog("%s", llog.c_str()); }
+		printf("loot: %d groups, %d points\n", (int)weapons.Loot().rows.size(), (int)weapons.Loot().points.size());
+	}
+
 	if (cfg.roomCount + cfg.brRoomCount + 1 > cfg.workerThreads - 2)
 		printf("[warn] room_count(%d)+br_room_count(%d)+1 > workerTH_Pool_size(%d)-2 : Content 바쁜 루프로 세션 I/O가 지연될 수 있음\n",
 		       cfg.roomCount, cfg.brRoomCount, cfg.workerThreads);

@@ -8,7 +8,7 @@
 ////////////////////////////////////////////////////////////////////////
 #include <cstdint>
 
-const uint32_t GAME_PROTOCOL_VERSION = 16;  // v16: 인벤토리·장비창(방탄복·가방·투척 칸·악세서리 칸 자리)·사망 가방 전 소지품·연막탄 (CS_ITEM_MOVE, SC_ITEM_DEFS, SC_INVENTORY·SC_CONTAINER_CONTENTS 새 형식, SC_EQUIP_DUR, SC_SMOKE, game-spec 29장).   // v15: 탄 높이 판정 - CS_FIRE 예약 바이트 = Slope(int8, tan×100), SC_FIRE + Slope (29B), 바닥·낮은 엄폐물 정지·몸통 높이 명중 검증 (game-spec 27장).   // v14: 생존전(배틀로얄) 뼈대 - 모드 선택·대기실·비행기·낙하·자기장·탈락 결과 (CS_ENTER_GAME +Mode·Squad, SC_ENTER_GAME +Mode, game-spec 26장).   // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS에 발 높이, SC_ENTER_GAME에 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 추정값 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (패킷 형식은 v10과 같음, game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·무작위 관전·모두 갖기 (game-spec 18장)
+const uint32_t GAME_PROTOCOL_VERSION = 17;  // v17: 무기군·무기 18종, 주무기 2칸·보조장비 2칸·악세서리, 바닥 아이템, 화상·둔화, 물고기·오징어·새우 (CS_PICKUP, CS_USE_ITEM, SC_GROUND_CREATE·DELETE, SC_STATUS, SC_INVENTORY 장비 8칸, SC_WEAPON_DEFS kind 상위 4비트 = 무기군, game-spec 33장).   // v16: 인벤토리·장비창(방탄복·가방·투척 칸·악세서리 칸 자리)·사망 가방 전 소지품·연막탄 (CS_ITEM_MOVE, SC_ITEM_DEFS, SC_INVENTORY·SC_CONTAINER_CONTENTS 새 형식, SC_EQUIP_DUR, SC_SMOKE, game-spec 29장).   // v15: 탄 높이 판정 - CS_FIRE 예약 바이트 = Slope(int8, tan×100), SC_FIRE + Slope (29B), 바닥·낮은 엄폐물 정지·몸통 높이 명중 검증 (game-spec 27장).   // v14: 생존전(배틀로얄) 뼈대 - 모드 선택·대기실·비행기·낙하·자기장·탈락 결과 (CS_ENTER_GAME +Mode·Squad, SC_ENTER_GAME +Mode, game-spec 26장).   // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS에 발 높이, SC_ENTER_GAME에 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 추정값 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (패킷 형식은 v10과 같음, game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·무작위 관전·모두 갖기 (game-spec 18장)
 const int NAME_LEN = 12;                // WCHAR Name[12] (UTF-16LE, 24B)
 
 // 접두사 PT_: windows.h의 SC_MOVE/SC_CLOSE 등(WM_SYSCOMMAND) 매크로와 충돌을 피하기 위함
@@ -54,6 +54,9 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	// v14 생존전 (game-spec 26장)
 	PT_CS_BR_DROP = 3032,      // 비행기에서 뛰어내리기 (F)                                                 (2B)
 	PT_CS_ITEM_MOVE = 3034,    // v16 (29장): BYTE From, BYTE To, BYTE Count(0 = 전부), UINT32 ContainerId(열어 둔 가방, 없으면 0) (9B). 위치는 ITEM_LOC_*
+	// v17 (33장)
+	PT_CS_PICKUP = 3035,       // UINT32 GroundId (F, 바닥 아이템 줍기 = 알아서 장착·넣기)                  (6B)
+	PT_CS_USE_ITEM = 3036,     // BYTE ItemId (소모품: 물고기·오징어·새우)                                   (3B)
 	PT_CS_DUMMY_HUB = 3033,    // 입장 전: BYTE DummyToken[16] → 더미 프로세스의 요청 창구로 등록 (생존전 빈자리 채우기) (18B)
 
 	// S -> C
@@ -120,6 +123,9 @@ enum en_GAME_PACKET_TYPE : uint16_t
 	PT_SC_ITEM_DEFS = 3159,     // v16 (29장): BYTE Count, {BYTE Id, BYTE Cat, BYTE Stack, BYTE Level, WORD V1, WORD V2}[n] (3+8n, 입장 때)
 	PT_SC_EQUIP_DUR = 3160,     // v16: BYTE EquipSlot, BYTE Id, WORD Dur (본인, 방탄복 내구도가 줄 때) (6B)
 	PT_SC_SMOKE = 3161,         // v16: UINT32 Id, float X,Z, BYTE Y, BYTE Radius(0.1m), UINT32 StartMs, UINT32 EndMs (방 전체, 입장 때 진행 중인 것) (24B)
+	PT_SC_GROUND_CREATE = 3162, // v17 (33장): BYTE N, {UINT32 Id, BYTE Item, BYTE Count, WORD Dur, BYTE Acc[2], WORD X20, WORD Z20 (0.05m)}[N] (3+14n, 시야 3x3)
+	PT_SC_GROUND_DELETE = 3163, // v17: BYTE N (0 = 전부), UINT32 Id[N]
+	PT_SC_STATUS = 3164,        // v17: BYTE Burn, BYTE StickyPct, WORD StickyMs, BYTE TaserPct, WORD TaserMs (본인) (9B)
 	PT_SC_BR_FILL_REQUEST = 3158, // 더미 허브에게: BYTE Room, BYTE Count → 그 생존전 방으로 더미 접속 (4B)
 	PT_SC_WAR_STATS = 3146,     // UINT32 Kills[2], UINT32 Captures[2], BYTE N[2], {WCHAR Name[12], WORD Kills, WORD Caps, UINT32 Damage}[N0+N1], WORD MyKills, WORD MyCaps, UINT32 MyDamage (최대 352B)
 };
@@ -133,6 +139,18 @@ const int LEN_HIT_ITEM = 17;
 const int MAX_HIT_ITEMS = 29;           // 3 + 17*29 = 496 <= 512
 const int LEN_CS_PING = 6;
 const int LEN_CS_HEARTBEAT = 2;
+// v19 구르기 단계 비율 (game-spec 32.5, 클라 GameSession.Roll*와 같게): 돌진 = 시간의 1/3에 거리의 절반,
+// 남은 2/3에 나머지 절반 (미끄러지면서 일어나기). 시간·거리는 roll_ms·roll_distance
+const float ROLL_DASH_TIME = 1.0f / 3.0f;
+const float ROLL_DASH_DIST = 0.5f;
+// 구르기 시간 비율 k(0~1) -> 이동 거리 비율
+inline float RollProgress(float k)
+{
+	if (k <= 0.0f) return 0.0f;
+	if (k < ROLL_DASH_TIME) return ROLL_DASH_DIST * k / ROLL_DASH_TIME;
+	if (k < 1.0f) return ROLL_DASH_DIST + (1.0f - ROLL_DASH_DIST) * (k - ROLL_DASH_TIME) / (1.0f - ROLL_DASH_TIME);
+	return 1.0f;
+}
 const int LEN_CS_ROLL = 22;            // v12
 const int LEN_CS_SWITCH_WEAPON = 3;
 const int LEN_CS_USE_BANDAGE = 2;
@@ -162,6 +180,8 @@ const int LEN_CS_LOB = 27;             // v13 (25장)
 const int LEN_CS_BR_DROP = 2;          // v14 (26장)
 const int LEN_CS_DUMMY_HUB = 18;       // v14
 const int LEN_CS_ITEM_MOVE = 9;        // v16 (29장)
+const int LEN_CS_PICKUP = 6;           // v17 (33장)
+const int LEN_CS_USE_ITEM = 3;
 // v14 생존전 (26장)
 const uint8_t GAME_MODE_WAR = 0, GAME_MODE_BR = 1;
 const uint8_t BR_PHASE_LOBBY = 0, BR_PHASE_PLANE = 1, BR_PHASE_RUNNING = 2, BR_PHASE_END = 3;
@@ -193,7 +213,8 @@ const int MAX_CONTAINER_DELETE_PER_PACKET = 127;
 const int MAX_COVER_STATE_PER_PACKET = 56;          // 3 + 9*56 = 507
 const int MAX_ITEM_DEFS_PER_PACKET = 60;            // 3 + 8*60 = 483 (v16)
 // v16 인벤토리·장비 (game-spec 29장)
-const int EQUIP_W1 = 0, EQUIP_W2 = 1, EQUIP_THROW = 2, EQUIP_VEST = 3, EQUIP_BAG = 4, EQUIP_COUNT = 5;
+const int EQUIP_W1 = 0, EQUIP_W2 = 1, EQUIP_THROW = 2, EQUIP_VEST = 3, EQUIP_BAG = 4;
+const int EQUIP_MAIN2 = 5, EQUIP_GEAR1 = 6, EQUIP_GEAR2 = 7, EQUIP_COUNT = 8;     // v17 (33장): 두 번째 주무기, 보조장비 2칸. EQUIP_W2 = 보조무기(권총)
 const int ACC_SLOTS = 4;                            // 장비마다 악세서리 칸 (목록이 정해지기 전까지 모두 0)
 const int MAX_INV_SLOTS = 32;                       // 인벤토리 칸 상한 (기본 + 가방)
 const int MAX_CONTAINER_ITEMS = 40;                 // 가방 한 개에 담기는 묶음 수 (7 + 4*40 = 167)
@@ -201,6 +222,24 @@ const int MAX_CONTAINER_ITEMS = 40;                 // 가방 한 개에 담기는 묶음 
 const uint8_t ITEM_LOC_INV_ANY = 0x3F, ITEM_LOC_EQUIP = 0x40, ITEM_LOC_CONTAINER = 0x80, ITEM_LOC_CONT_ANY = 0xFE, ITEM_LOC_AUTO = 0xFF;
 // items.txt 종류
 const uint8_t ITEM_CAT_GUN = 1, ITEM_CAT_THROW = 2, ITEM_CAT_HEAL = 3, ITEM_CAT_VEST = 4, ITEM_CAT_BAG = 5, ITEM_CAT_ACC = 6;
+// v17 (33장): 6 무기 악세서리 / 7 방탄복 악세서리 / 8 가방 악세서리 / 9 보조장비. items.txt v1 = 효과 번호(FX_*), v2 = 수치(%)
+const uint8_t ITEM_CAT_ACC_VEST = 7, ITEM_CAT_ACC_BAG = 8, ITEM_CAT_GEAR = 9;
+// CS_ITEM_MOVE 위치 추가: 0x60 + 장비칸*4 + k = 그 장비의 k번째 악세서리 칸, 0xFC = 바닥에 버리기
+const uint8_t ITEM_LOC_ACC = 0x60, ITEM_LOC_GROUND = 0xFC;
+const int MAX_GROUND_PER_PACKET = 36;               // 3 + 14*36 = 507
+const uint8_t WCLASS_PISTOL = 1, WCLASS_SHOTGUN = 2, WCLASS_SNIPER = 3, WCLASS_MG = 4, WCLASS_RIFLE = 5, WCLASS_LAUNCHER = 6;
+enum en_FX : uint8_t
+{
+	FX_DAMAGE = 1, FX_COOLDOWN = 2, FX_INCENDIARY = 3, FX_DETONATE = 4, FX_STICKY = 5,
+	FX_CHOKE = 10, FX_SNIPER_RAPID = 11, FX_MG_LIGHT = 12, FX_LAUNCHER_DIRECT = 13, FX_LAUNCHER_LOB = 14,
+	FX_PISTOL_QUICKDRAW = 15, FX_PISTOL_MOBILE = 16, FX_PISTOL_TASER = 17, FX_RIFLE_MOBILE = 18,
+	FX_PLATE_HEAVY = 30, FX_PLATE_LIGHT = 31,
+	FX_BAG_FISH = 40, FX_BAG_SQUID = 41, FX_BAG_SHRIMP = 42, FX_BAG_COLLECTOR = 43,
+	FX_FIN_ACCEL = 50, FX_FIN_TOP = 51, FX_FIN_SLOW_START = 52,
+	FX_FOOT_SPRING = 60, FX_FOOT_DUCK = 61, FX_FOOT_BARE = 62, FX_FOOT_EATWALK = 63,
+	FX_BEAK_PICKY = 70, FX_BEAK_FAST = 71, FX_BEAK_OMNI = 72,
+	FX_FEATHER_WET = 80, FX_FEATHER_OILY = 81, FX_FEATHER_BELLY = 82, FX_FEATHER_SHOWOFF = 83,
+};
 const uint32_t HIT_TARGET_COVER = 0x80000000u;      // CS_HIT_REPORT TargetID 최상위 비트 = 파괴 가능 엄폐물
 const uint8_t CREATE_FLAG_SPAWN = 0x01;             // SC_CREATE_CHARACTERS Flags: 방금 스폰
 const uint8_t CREATE_FLAG_TEAM_R = 0x02;            // SC_CREATE_CHARACTERS Flags: 진영 (0 L, 1 R) (v8)
@@ -240,7 +279,10 @@ enum en_SLOT : uint8_t
 	SLOT_SPECIAL = 1,
 	SLOT_PISTOL = 2,
 	SLOT_BANDAGE = 3,
+	SLOT_MAIN2 = 4,             // v17 두 번째 주무기 (키 2)
 };
+// 장착 슬롯 -> 배열 위치 (탄·쿨타임): 0 주무기 1, 1 권총, 2 주무기 2
+inline int SlotIndex(uint8_t slot) { return slot == SLOT_SPECIAL ? 0 : (slot == SLOT_MAIN2 ? 2 : 1); }
 
 enum en_ITEM : uint8_t
 {

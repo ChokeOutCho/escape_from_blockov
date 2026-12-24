@@ -18,6 +18,7 @@ namespace Blockov.Game
         // v10 (game-spec 20장)
         public const string MachineGun = "sfx_mg", Rifle = "sfx_rifle", Reload = "sfx_reload", Step = "sfx_step", Rack = "sfx_rack";
         public const string SpinUp = "sfx_spin_up", SpinLoop = "sfx_spin_loop", SpinDown = "sfx_spin_down";
+        public const string SlideWind = "sfx_slide_loop";     // v19 슬라이딩 바람·눈 긁는 소리 (1.5초 반복, SlideFx)
 
         const int MaxVoices = 16;
         const float FullVolumeDistance = 10f, SilentDistance = 100f, PanDistance = 30f, MaxPan = 0.8f;
@@ -59,7 +60,7 @@ namespace Blockov.Game
         public static string FireClip(WeaponDef w)
         {
             if (w == null) return Pistol;
-            switch (w.Id) { case 1: return Pistol; case 2: return Shotgun; case 3: return Sniper; case 4: return MachineGun; case 5: return Rifle; }
+            switch (w.Cls) { case 6: return Shotgun; case 1: return Pistol; case 2: return Shotgun; case 3: return Sniper; case 4: return MachineGun; case 5: return Rifle; }
             if (w.Pellets > 1) return Shotgun;
             if (w.Damage >= 50) return Sniper;
             return Pistol;

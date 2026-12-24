@@ -656,6 +656,7 @@ void BattleContent::ResetForRespawn(GamePlayer* p, uint32_t now)
 	p->inBaseCol = false;
 	p->nextHealAt = 0;
 	p->lastThrowAt = 0;
+	ClearStatus(p);           // v17 화상·둔화·회복 (33장)
 	p->rolling = p->rollCheckPending = false;
 	p->rollUntil = now;
 	p->stamina = m_cfg.staminaMax;
@@ -744,6 +745,7 @@ void BattleContent::SendViewDiffTo(GamePlayer* p, int osx, int osy, int nsx, int
 		if (std::find(oldBags.begin(), oldBags.end(), id) == oldBags.end()) bagAdded.push_back(id);
 	SendContainerDelete(p, bagRemoved);
 	SendContainerCreate(p, bagAdded);
+	SendGroundDiff(p, osx, osy, nsx, nsy);     // v17 바닥 아이템 (33장)
 }
 
 void BattleContent::MoveObserver(GamePlayer* p, int nsx, int nsy)

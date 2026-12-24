@@ -228,7 +228,7 @@ namespace Blockov.Game
                 if (where.Length > 0)
                     GUI.Label(new Rect(r.x, r.y + UiKit.Px(8), w - UiKit.Px(18), UiKit.Px(20)), where, UiKit.InkStyle(12, TextAnchor.MiddleRight, false));
                 var barColor = m.State == StateDowned ? new Color(1f, 0.6f, 0.2f) : UiKit.Mint;
-                UiKit.PillBar(new Rect(tx, r.yMax - UiKit.Px(22), r.xMax - tx - UiKit.Px(18), UiKit.Px(12)), m.InWorld ? m.Hp / 100f : 0f, barColor, UiKit.Track);
+                UiKit.PillBar(new Rect(tx, r.yMax - UiKit.Px(22), r.xMax - tx - UiKit.Px(18), UiKit.Px(12)), m.InWorld ? m.Hp / Mathf.Max(1f, GameSession.MaxHp) : 0f, barColor, UiKit.Track);
                 y += row + gap;
             }
         }

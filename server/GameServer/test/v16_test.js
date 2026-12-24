@@ -11,7 +11,7 @@ const EQ = e => 0x40 + e, INV_ANY = 0x3F, AUTO = 0xFF;
   const a = new Bot('A', HOST, PORT), b = new Bot('B', HOST, PORT);
   await a.connect(); const ea = await a.enter('Alpha', 0);
   await b.connect(); const eb = await b.enter('Bravo', 1);
-  check(ea && ea.result === 0 && eb && eb.result === 0, '입장 (프로토콜 v16)');
+  check(ea && ea.result === 0 && eb && eb.result === 0, '입장 (프로토콜 v17)');
   await sleep(400);
   const mv = (bot, x, z) => { bot.x = x; bot.z = z; bot.send(new W(T.CS_MOVE).f(x).f(z).f(0).f(0).f(0).u16(++bot.moveSeq).u32(bot.serverNow() >>> 0)); };
   const walk = async (bot, x, z) => { for (;;) { const dx = x - bot.x, dz = z - bot.z, d = Math.hypot(dx, dz); if (d < 0.01) break; const s = Math.min(1, d); mv(bot, bot.x + dx / d * s, bot.z + dz / d * s); await sleep(100); } };

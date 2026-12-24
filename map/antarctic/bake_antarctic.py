@@ -396,6 +396,9 @@ def main(src_path, out):
     dump("buildings.json", {"buildings": M.buildings})
     dump("regions.json", {"regions": src["regions"]})
     dump("loot_points.json", {"count": len(pts), "points": pts})
+    # 서버용 (생존전 바닥 아이템, 명세 33.7): x z 등급(0 하 1 중 2 상)
+    with open(os.path.join(out, "loot_points.txt"), "w", newline="\n") as lf:
+        lf.write("".join(f"{p['x']} {p['z']} {('low', 'mid', 'high').index(p['tier'])}\n" for p in pts))
     z = src["zone"]
     dump("zone.json", {**z, "match_s": sum(s["wait_s"] + s["shrink_s"] for s in z["stages"]),
                        "br_zone": "; ".join(f"{s['wait_s']*1000},{s['shrink_s']*1000},{s['radius_m']},{s['dps']}" for s in z["stages"])})

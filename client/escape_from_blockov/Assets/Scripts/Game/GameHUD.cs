@@ -52,6 +52,7 @@ namespace Blockov.Game
             if (!inPlane) DrawNameplates(cam);
             DrawDamageNumbers(cam);
             DrawPopTexts(cam);
+            if (_gc.Ground != null && !_gc.ShowMinimap && !_gc.ShowInventory && !inPlane) _gc.Ground.DrawLabels(cam);     // v17 바닥 아이템
             DrawForecastLabels(cam);
             DrawAirdropArrows(cam);
             DrawKillFeed();
@@ -1106,9 +1107,9 @@ namespace Blockov.Game
             if (lp != null && lp.GrenadeMode) { name = GameSession.ThrowWeapon != null ? GameSession.WeaponName(GameSession.ThrowWeapon.Id) : "투척"; sub = $"남은 {GameSession.Grenades}개"; }
             else
             {
-                byte wid = GameSession.Equipped == GameSession.SlotSpecial ? GameSession.SpecialWeaponId : GameSession.PistolWeaponId;
+                byte wid = GameSession.GunOf(GameSession.Equipped);
                 name = wid == 0 ? "-" : GameSession.WeaponName(wid);
-                int si = GameSession.Equipped == GameSession.SlotSpecial ? 0 : 1;
+                int si = GameSession.AmmoSlot;
                 float left = lp != null ? lp.CooldownLeft(si) : 0f;
                 sub = left >= 0.05f ? $"쿨타임 {left:0.0}s" : "발사 준비";
             }
@@ -1119,6 +1120,7 @@ namespace Blockov.Game
             GUI.Label(new Rect(nr.x, nr.yMax, nr.width, UiKit.Px(18)), sub, ss);
             ss.normal.textColor = o2;
 
+            DrawStatus(r);
             // 붕대 사용 게이지 (HP 바 위)
             float bandage = lp != null ? lp.BandageProgress : -1f;
             if (bandage >= 0)
@@ -1127,15 +1129,27 @@ namespace Blockov.Game
                 var br = new Rect(r.center.x - bw * 0.5f, r.y - UiKit.Px(30), bw, bh);
                 UiKit.RoundPanel(new Rect(br.x - 3, br.y - 3, br.width + 6, br.height + 6), UiKit.Track, UiKit.Ink, (bh + 6) * 0.5f, 2f);
                 UiKit.PillBar(br, bandage, UiKit.Mint, UiKit.Track);
-                UiKit.OutlineLabel(new Rect(br.x - UiKit.Px(100), br.y - UiKit.Px(24), bw + UiKit.Px(200), UiKit.Px(20)), "붕대 사용 중 · 이동 속도 절반 (사격·구르기·전환 시 취소)", UiKit.Sized(UiKit.LabelCenter, 13), Color.white);
+                UiKit.OutlineLabel(new Rect(br.x - UiKit.Px(100), br.y - UiKit.Px(24), bw + UiKit.Px(200), UiKit.Px(20)), $"{GameSession.ItemName(lp.UsingItem)} 먹는 중{(GameSession.EatMoveMult < 1f ? " · 이동 속도 절반" : "")} (사격·구르기·전환 시 취소)", UiKit.Sized(UiKit.LabelCenter, 13), Color.white);
             }
         }
 
-        /// <summary>우하단 무기 카드 4장 (1 주무기 · 2 보조무기 · 3 투척 · 4 회복). 고른 카드는 민트 테두리로 살짝 들림, 쿨타임은 위에서부터 어둡게</summary>
+        /// <summary>v17 상태 이상 (33.2): HP 바 위 왼쪽에 화상 중첩·둔화</summary>
+        void DrawStatus(Rect hpCard)
+        {
+            string s = "";
+            if (GameSession.Burn > 0) s += $"<color=#ff8a3c>화상 {GameSession.Burn}</color>";
+            float slow = GameSession.SlowPct;
+            if (slow > 0f) s += (s.Length > 0 ? "   " : "") + $"<color=#8fd0ff>둔화 -{slow:0}%</color>";
+            if (s.Length == 0) return;
+            UiKit.ShadowLabel(new Rect(hpCard.x, hpCard.y - UiKit.Px(56), hpCard.width, UiKit.Px(24)), $"<b>{s}</b>", UiKit.Sized(UiKit.LabelCenter, 18));
+        }
+
+        /// <summary>우하단 카드 (v17: 1·2 주무기 · 3 권총 · 4 투척 | 7 물고기 · 8 오징어 · 9 새우). 고른 카드는 민트 테두리로 살짝 들림, 쿨타임은 위에서부터 어둡게</summary>
         void DrawWeaponCards()
         {
-            float cw = UiKit.Px(124), ch = UiKit.Px(112), gap = UiKit.Px(10);
-            float total = cw * 4 + gap * 3;
+            float cw = UiKit.Px(112), ch = UiKit.Px(112), gap = UiKit.Px(7), hw0 = UiKit.Px(66);
+            const int guns = 4, cards = 7;
+            float total = cw * guns + hw0 * 3 + gap * (cards - 1);
             float x0, y;
             if (TouchControls.Active) { x0 = (Screen.width - total) * 0.5f; y = Screen.height - UiKit.Px(26 + 64 + 46) - ch; }
             else { x0 = Screen.width - total - UiKit.Px(16); y = Screen.height - ch - UiKit.Px(26); }
@@ -1145,41 +1159,45 @@ namespace Blockov.Game
             var lp = _gc.Local;
             bool gm = lp != null && lp.GrenadeMode;
             float bandage = lp != null ? lp.BandageProgress : -1f;
-            byte sid = GameSession.SpecialWeaponId;
-            string[] caps = { "주무기", "보조무기", "투척", "회복" };
+            string[] caps = { "주무기", "주무기", "권총", "투척" };
+            byte[] slots = { GameSession.SlotSpecial, GameSession.SlotMain2, GameSession.SlotPistol };
+            float cx = x0;
 
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < cards; i++)
             {
-                int key = i + 1;
-                bool selected, empty;
+                bool heal = i >= guns;
+                float width = heal ? hw0 : cw;
+                int key = heal ? 7 + i - guns : i + 1;
+                bool selected, empty, eating = false;
                 string title, detail, badge = null;
-                switch (i)
+                if (i < 3)
                 {
-                    case 0:
-                        selected = GameSession.Equipped == GameSession.SlotSpecial && !gm; empty = sid == 0;
-                        title = sid == 0 ? "빈 슬롯" : GameSession.WeaponName(sid);
-                        detail = sid == 0 ? "진열대 F" : (GameSession.Weapons.TryGetValue(sid, out var w1) ? ShortSub(w1) : "");
-                        break;
-                    case 1:
-                        selected = GameSession.Equipped == GameSession.SlotPistol && !gm; empty = false;
-                        title = GameSession.WeaponName(GameSession.PistolWeaponId);
-                        detail = GameSession.Weapons.TryGetValue(GameSession.PistolWeaponId, out var w2) ? ShortSub(w2) : "";
-                        break;
-                    case 2:
-                        selected = gm; empty = GameSession.ThrowWeapon == null || GameSession.Grenades == 0;
-                        title = GameSession.ThrowWeapon != null ? GameSession.WeaponName(GameSession.ThrowWeapon.Id) : "투척";
-                        detail = gm ? "누르고 떼서 투척" : "";
-                        badge = GameSession.Grenades.ToString();
-                        break;
-                    default:
-                        selected = bandage >= 0; empty = GameSession.Bandages == 0;
-                        title = "붕대";
-                        detail = bandage >= 0 ? $"{(1f - bandage) * GameSession.BandageSeconds:0.0}s" : $"+{GameSession.BandageHeal} HP";
-                        badge = GameSession.Bandages.ToString();
-                        break;
+                    byte gid = GameSession.GunOf(slots[i]);
+                    selected = GameSession.Equipped == slots[i] && !gm; empty = gid == 0;
+                    title = gid == 0 ? "빈 칸" : GameSession.WeaponName(gid);
+                    var gw = GameSession.SlotWeapon(slots[i]);
+                    detail = gw != null ? ShortSub(gw) : (GameSession.IsBR ? "바닥에서 F" : "진열대 F");
+                }
+                else if (i == 3)
+                {
+                    selected = gm; empty = GameSession.ThrowWeapon == null || GameSession.Grenades == 0;
+                    title = GameSession.ThrowWeapon != null ? GameSession.WeaponName(GameSession.ThrowWeapon.Id) : "투척";
+                    detail = gm ? "누르고 떼서" : "";
+                    badge = GameSession.Grenades.ToString();
+                }
+                else
+                {
+                    var hd = GameSession.HealItem(i - guns + 1);
+                    int have = hd != null ? GameSession.CountInv(hd.Id) : 0;
+                    eating = bandage >= 0 && hd != null && lp.UsingItem == hd.Id;
+                    selected = eating; empty = have == 0;
+                    title = hd != null ? GameSession.ItemName(hd.Id) : "-";
+                    detail = eating ? $"{(1f - bandage) * lp.UseSeconds:0.0}s" : hd != null ? $"+{hd.V1}" : "";
+                    badge = have.ToString();
                 }
                 float lift = selected ? UiKit.Px(6) : 0f;
-                var r = new Rect(x0 + i * (cw + gap), y - lift, cw, ch);
+                var r = new Rect(cx, y - lift, width, ch);
+                cx += width + gap;
                 float rad = UiKit.Px(18);
                 if (selected)
                 {
@@ -1189,7 +1207,7 @@ namespace Blockov.Game
                 UiKit.Card(r, rad, selected ? UiKit.Cream : UiKit.CreamDim, selected ? UiKit.MintDark : UiKit.Ink, selected ? Mathf.Max(3f, UiKit.Px(4)) : Mathf.Max(2f, UiKit.Px(2.5f)));
 
                 // 이름 (아이콘 자리)
-                var ts = UiKit.InkStyle(title.Length > 4 ? 17 : 21);
+                var ts = UiKit.InkStyle(heal ? 15 : title.Length > 6 ? 14 : title.Length > 4 ? 16 : 20);
                 var tc = ts.normal.textColor;
                 ts.normal.textColor = empty ? UiKit.InkSoft : UiKit.Ink;
                 GUI.Label(new Rect(r.x, r.y + UiKit.Px(14), r.width, UiKit.Px(30)), title, ts);
@@ -1203,14 +1221,15 @@ namespace Blockov.Game
                 }
                 // 구분선 + 아랫줄: (번호) 이름
                 UiKit.Rect(new Rect(r.x + UiKit.Px(12), r.yMax - UiKit.Px(38), r.width - UiKit.Px(24), Mathf.Max(1f, UiKit.Px(1.5f))), new Color(0, 0, 0, 0.12f));
-                var cs = UiKit.InkStyle(15, TextAnchor.MiddleLeft);
-                float capW = cs.CalcSize(new GUIContent(caps[i])).x;
+                var cs = UiKit.InkStyle(14, TextAnchor.MiddleLeft);
+                string capText = heal ? "" : caps[i];
+                float capW = heal ? -UiKit.Px(6) : cs.CalcSize(new GUIContent(capText)).x;
                 float kr = UiKit.Px(11), rowW = kr * 2 + UiKit.Px(6) + capW;
                 float rx = r.center.x - rowW * 0.5f, ry = r.yMax - UiKit.Px(19);
                 UiKit.Circle(new Vector2(rx + kr, ry), kr, UiKit.Ink);
                 UiKit.Circle(new Vector2(rx + kr, ry), kr - Mathf.Max(1.5f, UiKit.Px(2)), UiKit.Cream);
                 GUI.Label(new Rect(rx, ry - kr, kr * 2, kr * 2), key.ToString(), UiKit.InkStyle(12));
-                GUI.Label(new Rect(rx + kr * 2 + UiKit.Px(6), ry - UiKit.Px(12), capW + 4, UiKit.Px(24)), caps[i], cs);
+                if (!heal) GUI.Label(new Rect(rx + kr * 2 + UiKit.Px(6), ry - UiKit.Px(12), capW + 4, UiKit.Px(24)), capText, cs);
 
                 // 개수 뱃지
                 if (badge != null)
@@ -1220,19 +1239,20 @@ namespace Blockov.Game
                     GUI.Label(new Rect(bc.x - UiKit.Px(12), bc.y - UiKit.Px(12), UiKit.Px(24), UiKit.Px(24)), $"<color=#ffffff>{badge}</color>", UiKit.InkStyle(13));
                 }
                 // 붕대 사용 중: 아래에서부터 민트
-                if (i == 3 && bandage >= 0)
+                if (eating)
                 {
                     float fh = (r.height - 8) * bandage;
                     UiKit.Round(new Rect(r.x + 4, r.yMax - 4 - fh, r.width - 8, fh), new Color(UiKit.Mint.r, UiKit.Mint.g, UiKit.Mint.b, 0.35f), rad - 4);
                 }
                 // 쿨타임: 남은 만큼 위에서부터 어둡게 + 남은 초
-                if ((i == 0 && sid != 0) || i == 1)
+                if (i < 3 && !empty)
                 {
-                    float left01 = lp != null ? lp.CooldownLeft01(i) : 0f;
+                    int ci = GameSession.SlotIndex(slots[i]);
+                    float left01 = lp != null ? lp.CooldownLeft01(ci) : 0f;
                     if (left01 > 0f)
                     {
                         UiKit.Round(new Rect(r.x + 4, r.y + 4, r.width - 8, (r.height - 8) * left01), new Color(0f, 0f, 0f, 0.4f), rad - 4);
-                        float left = lp.CooldownLeft(i);
+                        float left = lp.CooldownLeft(ci);
                         if (left >= 0.3f)
                             UiKit.OutlineLabel(new Rect(r.x, r.y + UiKit.Px(14), r.width, UiKit.Px(30)), $"{left:0.0}s", UiKit.InkStyle(22), Color.white);
                     }
@@ -1255,7 +1275,7 @@ namespace Blockov.Game
             }
         }
 
-        static string ShortSub(WeaponDef w) => w.SpinUpMs > 0 ? $"쿨 {w.FireIntervalMs / 1000f:0.0#}s · 정지" : $"쿨 {w.FireIntervalMs / 1000f:0.0#}s";
+        static string ShortSub(WeaponDef w) => $"{w.Damage}{(w.Pellets > 1 ? $"×{w.Pellets}" : "")} · {w.FireIntervalMs / 1000f:0.0##}s";
 
         static void ToggleControlsKey()
         {
@@ -1306,8 +1326,8 @@ namespace Blockov.Game
             {
                 W = kb.wKey.isPressed; A = kb.aKey.isPressed; S = kb.sKey.isPressed; D = kb.dKey.isPressed;
                 swap = kb.qKey.isPressed; shift = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed; space = kb.spaceKey.isPressed;
-                e = kb.eKey.isPressed; k5 = kb.digit3Key.isPressed;     // 2026-12-10: 3 수류탄 · 4 붕대
-                k1 = kb.digit1Key.isPressed; k2 = kb.digit2Key.isPressed; k3 = kb.digit4Key.isPressed;
+                e = kb.eKey.isPressed; k5 = kb.digit4Key.isPressed;     // 2026-12-10: 3 수류탄 · 4 붕대
+                k1 = kb.digit1Key.isPressed; k2 = kb.digit2Key.isPressed; k3 = kb.digit3Key.isPressed;
                 f = kb.fKey.isPressed; m = kb.mKey.isPressed;
             }
             var mouse = UnityEngine.InputSystem.Mouse.current;
@@ -1331,17 +1351,15 @@ namespace Blockov.Game
             Key(new Rect(x, y + k + g, k, k), "A", A);
             Key(new Rect(x + k + g, y + k + g, k, k), "S", S);
             Key(new Rect(x + (k + g) * 2, y + k + g, k, k), "D", D);
-            Caption(new Rect(x, y + k * 2 + g * 2, k * 3 + g * 2, UiKit.Px(14)), "이동", cap);
+            Caption(new Rect(x, y + k * 2 + g * 2, k * 3 + g * 2, UiKit.Px(14)), "이동 · 두 번 = 구르기", cap);
 
-            // Q / Shift / Space (v13: Shift 구르기, Space 점프, 24.1. 2026-12-12: R 재장전 → Q 무기 교체)
+            // Q / Shift / Space (v19: Shift 슬라이딩만, 구르기는 방향키 두 번. Space 점프, 24.1. 2026-12-12: R 재장전 → Q 무기 교체)
             float row3 = y + k * 2 + g * 2 + UiKit.Px(18);
             Key(new Rect(x, row3, UiKit.Px(44), k), "Q", swap);
             Caption(new Rect(x - UiKit.Px(6), row3 + k + 1, UiKit.Px(56), UiKit.Px(14)), "무기 교체", cap);
             var shiftR = new Rect(x + UiKit.Px(44) + g, row3, UiKit.Px(64), k);
-            bool canRoll = _gc.Local == null || _gc.Local.CanRoll;
             Key(shiftR, "Shift", shift);
-            if (!canRoll) UiKit.Rect(shiftR, new Color(0, 0, 0, 0.45f));
-            Caption(new Rect(shiftR.x - UiKit.Px(8), row3 + k + 1, shiftR.width + UiKit.Px(16), UiKit.Px(14)), "구르기·슬라이딩", cap);
+            Caption(new Rect(shiftR.x - UiKit.Px(8), row3 + k + 1, shiftR.width + UiKit.Px(16), UiKit.Px(14)), "슬라이딩", cap);
             var spaceR = new Rect(shiftR.xMax + g, row3, UiKit.Px(84), k);
             bool canJump = _gc.Local == null || _gc.Local.CanJump;
             Key(spaceR, "Space", space);
@@ -1352,12 +1370,12 @@ namespace Blockov.Game
             float x2 = x + (k + g) * 3 + UiKit.Px(14);
             Key(new Rect(x2, y, k, k), "1", k1);
             Key(new Rect(x2 + k + g, y, k, k), "2", k2);
-            Key(new Rect(x2 + (k + g) * 2, y, k, k), "3", k5);      // 2026-12-10: 3 수류탄 · 4 붕대
-            Key(new Rect(x2 + (k + g) * 3, y, k, k), "4", k3);
-            Caption(new Rect(x2, y + k + 1, k * 4 + g * 3, UiKit.Px(14)), "특수무기·권총·수류탄·붕대", cap);
+            Key(new Rect(x2 + (k + g) * 2, y, k, k), "3", k3);      // 2026-12-10: 3 수류탄 · 4 붕대
+            Key(new Rect(x2 + (k + g) * 3, y, k, k), "4", k5);
+            Caption(new Rect(x2, y + k + 1, k * 4 + g * 3, UiKit.Px(14)), "주무기 2·권총·투척 (7·8·9 음식)", cap);
             float y2 = y + k + g + UiKit.Px(14);
             Key(new Rect(x2, y2, k, k), "F", f);
-            Caption(new Rect(x2 - UiKit.Px(10), y2 + k + 1, k + UiKit.Px(20), UiKit.Px(14)), "살리기·무기", cap);
+            Caption(new Rect(x2 - UiKit.Px(10), y2 + k + 1, k + UiKit.Px(20), UiKit.Px(14)), "줍기·열기", cap);
             Key(new Rect(x2 + (k + g), y2, k, k), "M", m);
             Caption(new Rect(x2 + (k + g) - UiKit.Px(14), y2 + k + 1, k + UiKit.Px(28), UiKit.Px(14)), "지도", cap);
             Key(new Rect(x2 + (k + g) * 2, y2, k, k), "E", e);

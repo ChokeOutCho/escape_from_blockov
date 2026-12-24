@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Blockov.Net;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -26,6 +26,8 @@ namespace Blockov.Game
         public CameraRig Rig { get; private set; }
         public ContainerManager Containers { get; private set; }
         public CoverManager Covers { get; private set; }
+        /// <summary>v17 바닥 아이템 (33.7)</summary>
+        public GroundItemManager Ground { get; private set; }
         public TerritoryManager Territory { get; private set; }
         public PartyManager Party { get; private set; }
         /// <summary>v14 생존전 방이면 연출·HUD (game-spec 26장), 진영전이면 null</summary>
@@ -115,6 +117,8 @@ namespace Blockov.Game
 
             Containers = GetComponent<ContainerManager>();
             if (Containers == null) Containers = gameObject.AddComponent<ContainerManager>();
+            Ground = GetComponent<GroundItemManager>();
+            if (Ground == null) Ground = gameObject.AddComponent<GroundItemManager>();
             // 파괴 가능 엄폐물: 씬의 Covers(CoverManager). 없으면 만든다
             Covers = CoverManager.Instance != null ? CoverManager.Instance : FindAnyObjectByType<CoverManager>();
             if (Covers == null) Covers = new GameObject("Covers").AddComponent<CoverManager>();
@@ -123,6 +127,7 @@ namespace Blockov.Game
             Party = GetComponent<PartyManager>();
             if (Party == null) Party = gameObject.AddComponent<PartyManager>();
             if (GetComponent<TouchControls>() == null) gameObject.AddComponent<TouchControls>();     // v9 모바일 (19.10)
+            if (GetComponent<SlideFx>() == null) gameObject.AddComponent<SlideFx>();     // v19 슬라이딩 속도감 (32장)
             // v10 (game-spec 20장): 시야(안개), 본진 무기 진열대
             // 시야(안개) 끔 (2026-11-23): FogOfWar를 붙이지 않는다 → 모든 캐릭터·탄이 보인다. 되살리려면 이 줄 주석을 푼다
             // if (GetComponent<FogOfWar>() == null) gameObject.AddComponent<FogOfWar>();
@@ -286,6 +291,10 @@ namespace Blockov.Game
                 case PacketType.SC_ITEM_DEFS: GameSession.ReadItemDefs(r); break;      // v16 (29장)
                 case PacketType.SC_EQUIP_DUR: GameSession.ReadEquipDur(r); break;
                 case PacketType.SC_SMOKE: OnSmoke(r); break;
+                // v17 (33장)
+                case PacketType.SC_GROUND_CREATE: if (Ground != null) Ground.OnCreate(r); break;
+                case PacketType.SC_GROUND_DELETE: if (Ground != null) Ground.OnDelete(r); break;
+                case PacketType.SC_STATUS: GameSession.ReadStatus(r); break;
                 case PacketType.SC_ROLL: OnRoll(r); break;
                 case PacketType.SC_JUMP: OnJump(r); break;
                 case PacketType.SC_LOB: OnLob(r); break;
@@ -384,7 +393,7 @@ namespace Blockov.Game
         /// <summary>v13 SC_LOB (game-spec 25장): 다른 사람의 유탄 곡사·수류탄 (내 것은 보낼 때 바로 그린다)</summary>
         void OnLob(PacketReader r)
         {
-            r.ReadUInt32();                         // shooter
+            uint shooter = r.ReadUInt32();
             byte weapon = r.ReadByte();
             float ox = r.ReadFloat(), oz = r.ReadFloat(), oy = r.ReadByte() * 0.1f;
             float tx = r.ReadFloat(), tz = r.ReadFloat(), ty = r.ReadByte() * 0.1f;
@@ -392,6 +401,7 @@ namespace Blockov.Game
             float flight = r.ReadUInt16() / 1000f, fuse = r.ReadUInt16() / 1000f;
             bool grenade = GameSession.Weapons.TryGetValue(weapon, out var w) && (w.Kind == 2 || w.Kind == 3);     // v16 연막탄도 던지는 것
             Explosives.SpawnLob(new Vector3(ox, oy + 1.3f, oz), new Vector3(tx, ty + 0.15f, tz), flight, fuse, grenade, 0f);     // 2026-12-11: 착탄 범위 원 없음
+            if (grenade && _remotes.TryGetValue(shooter, out var thrower) && thrower != null) thrower.PlayThrow();
             SoundManager.PlayAt(grenade ? SoundManager.Step : SoundManager.Shotgun, new Vector2(ox, oz));
         }
 
@@ -542,7 +552,7 @@ namespace Blockov.Game
             }
         }
 
-        // 원격 구르기: 시작 → 도착(0.25초) 스냅샷 (game-spec 4.2)
+        // 원격 구르기: 시작 → 도착(RollSeconds) 스냅샷 (game-spec 4.2)
         void OnRoll(PacketReader r)
         {
             uint id = r.ReadUInt32();
@@ -553,7 +563,11 @@ namespace Blockov.Game
             double st = ServerTimeNear(t, now);     // v12: 구르기 시작 = 보낸 클라 시각 (이동과 같은 시간축)
             float aim = rc.AimAngle;
             rc.AddSnapshot(st, sx, sz, 0, 0, aim);
-            rc.AddSnapshot(st + GameSession.RollSeconds * 1000.0, ex, ez, 0, 0, aim);
+            // 단계(GameSession.Roll*)의 꺾이는 점마다 하나씩 → 직선 보간이 구르기 움직임과 같아진다 (서버 위치 이력도 같은 점)
+            double ms = GameSession.RollSeconds * 1000.0;
+            const float d = GameSession.RollDashDist;
+            rc.AddSnapshot(st + ms * GameSession.RollDashTime, sx + (ex - sx) * d, sz + (ez - sz) * d, 0, 0, aim);
+            rc.AddSnapshot(st + ms, ex, ez, 0, 0, aim);
             double delay = st - (now - ServerClock.InterpDelayMs);                  // 렌더 시각이 시작 시각에 닿을 때 화면에서 구름
             rc.PlayRoll(new Vector2(ex - sx, ez - sz), (float)(System.Math.Max(0, delay) / 1000.0));
         }
@@ -661,7 +675,7 @@ namespace Blockov.Game
         {
             if (_lastHitWord.TryGetValue(victim, out float last) && Time.time - last < 0.35f) return;     // 연사 때 너무 많지 않게
             _lastHitWord[victim] = Time.time;
-            bool great = damage >= 40;
+            bool great = damage >= 100;     // v17 체력 300 기준
             AddPop(new PopText { World = at + Vector3.up * 2.6f, Text = great ? "GREAT!" : "GOOD", Time = Time.time,
                                  Color = great ? new Color(1f, 0.6f, 0.2f) : new Color(1f, 0.92f, 0.3f), Victim = victim });
         }
@@ -813,7 +827,7 @@ namespace Blockov.Game
             byte wid = r.ReadByte();
             ushort ammo = r.ReadUInt16();
             uint endMs = r.ReadUInt32();
-            int slot = wid == GameSession.PistolWeaponId ? 1 : 0;
+            int slot = wid == GameSession.PistolWeaponId ? 1 : (wid == GameSession.Main2WeaponId && wid != GameSession.SpecialWeaponId ? 2 : 0);
             GameSession.Ammo[slot] = ammo;
             if (slot == GameSession.AmmoSlot)
             {

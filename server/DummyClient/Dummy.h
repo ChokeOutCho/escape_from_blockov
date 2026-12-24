@@ -248,7 +248,8 @@ private:
 	uint32_t m_firstShotAt = 0;
 
 	// 무기 (game-spec 6.1): 무기표 전체, 기본 무기 id, 인벤토리
-	WeaponInfo m_defs[8];
+	static const int MAX_DEFS = 64;     // v17 무기 18종 + 투척 (예전 8)
+	WeaponInfo m_defs[MAX_DEFS];
 	int m_defCount = 0;
 	uint8_t m_pistolId = 1;
 	uint8_t m_equipped = 2, m_specialId = 0;

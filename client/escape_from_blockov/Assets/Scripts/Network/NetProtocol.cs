@@ -11,7 +11,7 @@ namespace Blockov.Net
         public const int HeaderSize = 5;
         public const int MaxPayload = 512;    // 서버 PAYLOAD_LEN_DEFAULT
 
-        public const uint ProtocolVersion = 16;  // v16: 인벤토리·장비창·방탄복·가방·투척 칸·사망 가방 전 소지품·연막탄 (CS_ITEM_MOVE, SC_ITEM_DEFS, SC_INVENTORY·SC_CONTAINER_CONTENTS 새 형식, SC_EQUIP_DUR, SC_SMOKE, game-spec 29장).   // v15: 탄 높이 판정 (CS_FIRE 마지막 바이트 = Slope, SC_FIRE + Slope, game-spec 27장).   // v14: 생존전 뼈대 (CS_ENTER_GAME +Mode·Squad, SC_ENTER_GAME +Mode, 대기실·비행기·낙하·자기장·결과, game-spec 26장).   // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS 발 높이, SC_ENTER_GAME 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·빈사·로비 (game-spec 19장)
+        public const uint ProtocolVersion = 17;  // v17: 무기군 18종·주무기 2칸·보조장비·악세서리·바닥 아이템·상태 이상·소모품 3종 (game-spec 33장).   // v16: 인벤토리·장비창·방탄복·가방·투척 칸·사망 가방 전 소지품·연막탄 (CS_ITEM_MOVE, SC_ITEM_DEFS, SC_INVENTORY·SC_CONTAINER_CONTENTS 새 형식, SC_EQUIP_DUR, SC_SMOKE, game-spec 29장).   // v15: 탄 높이 판정 (CS_FIRE 마지막 바이트 = Slope, SC_FIRE + Slope, game-spec 27장).   // v14: 생존전 뼈대 (CS_ENTER_GAME +Mode·Squad, SC_ENTER_GAME +Mode, 대기실·비행기·낙하·자기장·결과, game-spec 26장).   // v13: 높이 필드·점프 (CS_JUMP/SC_JUMP, SC_MOVE·SC_CREATE_CHARACTERS 발 높이, SC_ENTER_GAME 바닥 높이 해시, game-spec 24장).   // v12: 이동·구르기에 보낸 클라의 서버 시각 → 원격 보간 기준 (game-spec 23장).   // v11: 섬 맵 960x480 · 거점 연결표 영토 13개 (game-spec 22장).   // v10: 탄창·재장전·기관총 예열·본진 진열대·민병대·전쟁 통계 (game-spec 20장).   // v6: 아이템·구르기·에어드랍·가방, v7: 파괴 가능 엄폐물·에어드랍 예고·스폰 플래그, v8: 진영전·파티, v9: 7x5 맵·중립·영역 점령·빈사·로비 (game-spec 19장)
         public const int NameLength = 12;     // WCHAR Name[12]
         public const int MaxHitItems = 29;    // CS_HIT_REPORT (3 + 17n <= 512)
         public const uint HitTargetCover = 0x80000000u;   // CS_HIT_REPORT TargetID = 0x80000000 | CoverId
@@ -28,9 +28,11 @@ namespace Blockov.Net
         public const int DummyTokenLength = 16;
         public const byte SpawnPointBase = 255;           // CS_RESPAWN_SELECT: 본진 자동
         // v16 인벤토리 (game-spec 29장). 장비 칸 순서, CS_ITEM_MOVE 위치
-        public const int EquipW1 = 0, EquipW2 = 1, EquipThrow = 2, EquipVest = 3, EquipBag = 4, EquipCount = 5, AccSlots = 4, MaxInvSlots = 32;
+        public const int EquipW1 = 0, EquipW2 = 1, EquipThrow = 2, EquipVest = 3, EquipBag = 4, EquipMain2 = 5, EquipGear1 = 6, EquipGear2 = 7, EquipCount = 8, AccSlots = 4, MaxInvSlots = 32;
         public const byte LocInvAny = 0x3F, LocEquip = 0x40, LocContainer = 0x80, LocContAny = 0xFE, LocAuto = 0xFF;
-        public const byte CatGun = 1, CatThrow = 2, CatHeal = 3, CatVest = 4, CatBag = 5, CatAcc = 6;
+        public const byte CatGun = 1, CatThrow = 2, CatHeal = 3, CatVest = 4, CatBag = 5, CatAcc = 6, CatAccVest = 7, CatAccBag = 8, CatGear = 9;
+        // v17 (33장): 0x60 + 장비칸*4 + k = 악세서리 칸, 0xFC = 바닥에 버리기
+        public const byte LocAcc = 0x60, LocGround = 0xFC;
     }
 
     /// <summary>패킷 타입. 서버 GameServer/GameProtocol.h 와 1:1.</summary>
@@ -77,6 +79,8 @@ namespace Blockov.Net
         CS_BR_DROP = 3032,          // 비행기에서 뛰어내리기 (F)
         // v16 (29장)
         CS_ITEM_MOVE = 3034,        // BYTE From, BYTE To, BYTE Count(0 = 전부), UINT32 ContainerId
+        CS_PICKUP = 3035,           // v17: UINT32 GroundId
+        CS_USE_ITEM = 3036,         // v17: BYTE ItemId (물고기·오징어·새우)
 
         // S -> C
         SC_ENTER_GAME = 3100,
@@ -143,6 +147,9 @@ namespace Blockov.Net
         SC_ITEM_DEFS = 3159,        // BYTE Count, {BYTE Id, Cat, Stack, Level, WORD V1, V2}[n]
         SC_EQUIP_DUR = 3160,        // BYTE EquipSlot, BYTE Id, WORD Dur (방탄복 내구도)
         SC_SMOKE = 3161,            // UINT32 Id, float X, Z, BYTE Y, BYTE Radius(0.1m), UINT32 StartMs, EndMs
+        SC_GROUND_CREATE = 3162,    // v17: BYTE N, {UINT32 Id, BYTE Item, Count, WORD Dur, BYTE Acc[2], WORD X20, Z20}[N]
+        SC_GROUND_DELETE = 3163,    // v17: BYTE N (0 = 전부), UINT32 Id[N]
+        SC_STATUS = 3164,           // v17: BYTE Burn, BYTE StickyPct, WORD StickyMs, BYTE TaserPct, WORD TaserMs (본인)
         SC_BR_RESULT = 3157,        // BYTE Rank, BYTE Total, WORD Kills, UINT32 Damage, UINT32 SurviveMs, UINT32 KillerId, WCHAR KillerName[12]
     }
 

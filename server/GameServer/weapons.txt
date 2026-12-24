@@ -1,19 +1,30 @@
-# 무기 테이블 (game-spec 5장, 20장). 서버가 SC_WEAPON_DEFS로 클라에 보내는 단일 진실 원본.
-# id name damage range speed intervalMs radius magazine reloadMs spreadDeg pellets pierce jitterDeg durability slot movePct spinUpMs [kind blastRadius fuseMs]
-#  - damage: 산탄 1발당 피해, spreadDeg: 산탄 전체 확산각(±spreadDeg/2), jitterDeg: 발사 방향 흔들림(±)
-#  - magazine: 탄창(예비 탄 무한), reloadMs: 재장전 시간, durability: v10부터 쓰지 않음(0)
-#  - 2026-12-12: 탄창·재장전 없앰(magazine 0 = 무한) -> intervalMs가 무기별 쿨타임. 슬롯마다 따로 돈다(1↔2 교체로 쿨타임을 건너뛸 수 없음)
-#    예전 평균 연사(탄창 + 재장전)에 맞춤: 권총 720 / 샷건 900 / 저격 4000 / 소총 580 / 유탄 2500. 기관총은 쏘는 동안 이동 불가라 150
-#  - slot: 1 특수 무기 / 2 기본 무기, movePct: 들고 있을 때 이동속도 증감(%), spinUpMs: 예열(기관총)
-1 Pistol  10 60 200 720  0.3 0  0     0  1 0 3 0 2  10 0
-2 Shotgun 15 60 300 900  0.3 0  0     12 5 0 0 0 1  0  0
-3 Sniper  40 60 400 4000 0.2 0  0     0  1 0 0 0 1 -15 0
-4 MG      7  60 200 150  0.2 0  0     0  1 0 5 0 1 -20 1000
-5 Rifle   10 60 200 250  0.2 0  0     0  1 0 2 0 1 -5  0
-#  - 2026-12-12 (29장): 총 사거리 60m 통일(섹터 60m = 시야 보장), 유탄 55m(곡사 = 59 - 폭발 반경), 수류탄 30m. 소총 쿨타임 250ms
-#  - v13 (game-spec 25장) kind: 0 직사 / 1 유탄(짧게 누르면 직사 후 폭발, 길게 누르면 곡사) / 2 투척(수류탄, slot 5 = 개수로 관리)
-#    폭발 무기의 damage = 폭발 중심 피해(반경 끝 blast_min_mult), range = 곡사·투척 최대 거리, fuseMs = 착탄 뒤 폭발까지
-6 Launcher 80 55 35  2500 0.25 0 0    0  1 0 1 0 1 -10 0 1 4.0 0
-7 Grenade  90 30 20  800  0.2  0 0    0  1 0 0 0 5 0   0 2 4.5 1200
-#  - v16 (29장) kind 3 = 연막탄: damage 0, range = 최대 투척 거리, blastRadius = 연기 반경, fuseMs = 착탄 뒤 연기가 피기까지. 지속은 game_config smoke_ms
-8 Smoke    0  30 20  800  0.2  0 0    0  1 0 0 0 5 0   0 3 6.0 500
+# 무기 테이블 (game-spec 5장, 33장). 서버가 SC_WEAPON_DEFS로 클라에 보내는 단일 진실 원본.
+# id name damage range speed intervalMs radius magazine reloadMs spreadDeg pellets pierce jitterDeg durability slot movePct spinUpMs kind blastRadius fuseMs class
+#  - 2026-12-24 (33장): 체력 300 기준. 무기군 6 x 화력(100번대) / 균형(1~6) / 속사(110번대) = 18종. 총 사거리는 모두 60m
+#    화력 = 한 발이 세고 느림 · 이동 -5%p / 속사 = 한 발이 약하고 빠름 · 이동 +5%p / 표기 DPS는 화력 < 균형 < 속사 (약 -5% / 0 / +3%)
+#    기관총 = 같은 종류 소총과 피해가 같고 쿨타임이 절반, 예열 없음, 쏘는 동안 제자리 / 권총 = 다 맞히면 같은 종류 소총보다 DPS 약 8% 높음 (탄이 느리고 가늘다)
+#    한 발로 죽지 않는다: 가장 강한 악세서리 조합 + 경량 방탄판(+10%) + 기폭까지 300 미만. 서버가 시작할 때 검사해서 넘으면 [weapons] 경고
+#  - damage: 산탄 1발당 피해, spreadDeg: 산탄 전체 확산각(±spreadDeg/2), jitterDeg: 발사 방향 흔들림(±). 저격총 30 = 조준경 없이 쏠 때만 (조준경은 0)
+#  - intervalMs: 쿨타임(탄창 없음, 슬롯마다 따로), slot: 1 주무기 / 2 보조무기(권총) / 5 투척, movePct: 들고 있을 때 이동속도(%)
+#  - kind: 0 직사 / 1 유탄 / 2 수류탄 / 3 연막탄. 폭발 무기의 damage = 중심 피해(끝 blast_min_mult). 유탄 곡사 최대 거리 = 59 - 폭발 반경
+#  - class: 무기군 1 권총 2 산탄총 3 저격총 4 기관총 5 소총 6 유탄발사기 (조준경·소리·모양·전용 악세서리가 이 값을 따른다)
+1   Pistol         54  60 100 400  0.15 0 0 0  1 0 1  0 2 10  0 0 0 0 1
+101 PowerPistol    80  60 100 620  0.15 0 0 0  1 0 1  0 2 5   0 0 0 0 1
+111 RapidPistol    36  60 100 260  0.15 0 0 0  1 0 1  0 2 15  0 0 0 0 1
+2   Shotgun        34  60 300 1000 0.3  0 0 12 5 0 0  0 1 0   0 0 0 0 2
+102 PowerShotgun   46  60 300 1500 0.3  0 0 12 5 0 0  0 1 -5  0 0 0 0 2
+112 RapidShotgun   22  60 300 600  0.3  0 0 12 5 0 0  0 1 5   0 0 0 0 2
+3   Sniper         160 60 400 2200 0.2  0 0 0  1 0 30 0 1 -15 0 0 0 0 3
+103 PowerSniper    230 60 400 3200 0.2  0 0 0  1 0 30 0 1 -20 0 0 0 0 3
+113 RapidSniper    105 60 400 1300 0.2  0 0 0  1 0 30 0 1 -10 0 0 0 0 3
+4   MG             25  60 200 100  0.2  0 0 0  1 0 3  0 1 -20 0 0 0 0 4
+104 PowerMG        40  60 200 170  0.2  0 0 0  1 0 3  0 1 -25 0 0 0 0 4
+114 RapidMG        18  60 200 70   0.2  0 0 0  1 0 3  0 1 -15 0 0 0 0 4
+5   Rifle          25  60 200 200  0.2  0 0 0  1 0 2  0 1 -5  0 0 0 0 5
+105 PowerRifle     40  60 200 340  0.2  0 0 0  1 0 2  0 1 -10 0 0 0 0 5
+115 RapidRifle     18  60 200 140  0.2  0 0 0  1 0 2  0 1 0   0 0 0 0 5
+6   Launcher       140 60 35  2000 0.25 0 0 0  1 0 1  0 1 -10 0 1 4.0 0 6
+106 PowerLauncher  180 60 35  2700 0.25 0 0 0  1 0 1  0 1 -15 0 1 4.5 0 6
+116 RapidLauncher  100 60 35  1350 0.25 0 0 0  1 0 1  0 1 -5  0 1 3.5 0 6
+7   Grenade        220 30 20  800  0.2  0 0 0  1 0 0  0 5 0   0 2 4.5 1200 0
+8   Smoke          0   30 20  800  0.2  0 0 0  1 0 0  0 5 0   0 3 6.0 500 0

@@ -141,6 +141,14 @@ struct GameConfig
 	float brAutoDropFrac = 0.9f;      // 사람은 경로의 이 비율에서 자동으로 뛰어내림 (더미는 0.15~0.85 무작위)
 	int brWeaponId = -1;              // 생존전 시작 무기 (-1 = default_weapon_id. 4단계에서 맨손)
 	int brGrenades = 0;               // 생존전 시작 수류탄
+	// v17 (33장)
+	std::string lootFile = "loot.txt";                  // 바닥 아이템 확률 표
+	std::string lootPointsFile;                         // 파밍 지점 (비우면 obstacle_map과 같은 폴더의 loot_points.txt)
+	bool brLoot = true;                                 // 생존전 바닥 아이템
+	bool brDummyGuns = true;                            // 생존전 더미는 무작위 주무기 하나로 시작 (줍지 못하므로)
+	float coverDamageMult = 1.0f;                       // 파괴 가능 엄폐물이 받는 피해 배율 (체력 300 기준 피해 -> 엄폐물 체력 10~100)
+	float burnDamage = 1.0f;                            // 화상 1당 초당 피해
+	int shrimpRegenMs = 20000;                          // 새우: 회복이 끝날 때까지
 	float brLobbyX = 690.0f, brLobbyZ = 268.0f, brLobbyRadius = 12.0f;   // 대기실 (테스트 모드면 테스트 섹터)
 	bool brFill = true;               // 카운트다운 동안 빈자리를 더미 허브에 요청
 	float brZoneMinLand = 0.3f;       // 다음 원 안 땅 비율 하한
@@ -329,7 +337,14 @@ private:
 		else if (k == "rack_range") rackRange = fl;
 		else if (k == "party_spawn_radius") partySpawnRadius = fl;
 		// MSVC는 else-if 사슬이 128단을 넘으면 C1061 → 사슬을 둘로 나눈다 (키가 겹치지 않으므로 같은 동작)
-		if (k == "br_room_count") brRoomCount = n;
+		if (k == "loot_file") lootFile = v;
+		else if (k == "loot_points_file") lootPointsFile = v;
+		else if (k == "br_loot") brLoot = ToBool(v);
+		else if (k == "br_dummy_guns") brDummyGuns = ToBool(v);
+		else if (k == "cover_damage_mult") coverDamageMult = fl;
+		else if (k == "burn_damage") burnDamage = fl;
+		else if (k == "shrimp_regen_ms") shrimpRegenMs = n;
+		else if (k == "br_room_count") brRoomCount = n;
 		else if (k == "br_capacity") brCapacity = n;
 		else if (k == "br_lobby_ms") brLobbyMs = n;
 		else if (k == "br_full_start_ms") brFullStartMs = n;

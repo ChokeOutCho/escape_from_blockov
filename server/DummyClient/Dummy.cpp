@@ -524,12 +524,12 @@ void Dummy::OnPacket(const uint8_t* payload, int len, uint32_t now)
 			w.intervalMs = r.U16(); w.radius = r.F();
 			w.magazine = r.U16(); w.reloadMs = r.U16();
 			w.spreadDeg = r.F(); w.pellets = r.U8(); r.U8();    // spread, pellets, pierce
-			r.F(); w.durability = r.U16(); w.slot = r.U8(); w.kind = r.U8(); r.U8();   // jitterDeg, durability, slot, v13 kind·폭발 반경 (36B)
+			r.F(); w.durability = r.U16(); w.slot = r.U8(); w.kind = (uint8_t)(r.U8() & 15); r.U8();   // jitterDeg, durability, slot, v13 kind·폭발 반경 (36B)
 			w.moveMult = r.F(); w.spinUpMs = r.U16();                    // v10 (42B)
 			if (!(w.moveMult > 0.05f && w.moveMult < 5.0f)) w.moveMult = 1.0f;
 			if (w.pellets < 1) w.pellets = 1;
 			if (!r.Ok() || w.speed <= 0) continue;
-			if (m_defCount < 8) m_defs[m_defCount++] = w;
+			if (m_defCount < MAX_DEFS) m_defs[m_defCount++] = w;
 			if (w.id == m_pistolId) { m_weapon = w; m_haveWeapon = true; }
 		}
 		RefillAmmo();
@@ -1152,7 +1152,7 @@ bool Dummy::UpdateRoll(uint32_t now)
 		m_forceMove = true;
 		return false;
 	}
-	if (k < 0) k = 0;
+	k = RollProgress(k);      // v19: 서버·클라와 같은 단계 비율
 	m_x = m_rollFromX + (m_rollToX - m_rollFromX) * k;
 	m_z = m_rollFromZ + (m_rollToZ - m_rollFromZ) * k;
 	return true;
@@ -1955,9 +1955,9 @@ void Dummy::RackTick(uint32_t now)
 	m_rackAt = 0;
 	if (m_specialId != 0 || m_downed) return;
 	if (MapConst::RegionOfPos(m_x, m_z) != War::BasePoint(m_team)) return;
-	uint8_t ids[8];
+	uint8_t ids[MAX_DEFS];
 	int n = 0;
-	for (int i = 0; i < m_defCount && n < 8; i++) if (m_defs[i].slot == 1 && m_defs[i].kind == 0) ids[n++] = m_defs[i].id;     // v13: 유탄발사기는 고르지 않는다 (아군 폭발 피해)
+	for (int i = 0; i < m_defCount && n < MAX_DEFS; i++) if (m_defs[i].slot == 1 && m_defs[i].kind == 0) ids[n++] = m_defs[i].id;     // v13: 유탄발사기는 고르지 않는다 (아군 폭발 피해)
 	if (n == 0) return;
 	PacketWriter w(PT_CS_TAKE_RACK);
 	w.W8(ids[RandInt(0, n - 1)]);

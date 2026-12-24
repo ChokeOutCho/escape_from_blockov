@@ -341,6 +341,8 @@ namespace Blockov.Game
                 if (d <= bestD) { bestD = d; best = i; }
             }
             Target = best;
+            GroundItemManager.TargetBlocked = ReviveTarget != 0 || (best != null && _gc.Ground != null && bestD <= _gc.Ground.NearestDistance);      // v17: 가방이 더 가까우면 가방
+            if (best != null && !GroundItemManager.TargetBlocked && _gc.Ground != null && _gc.Ground.Nearest != null && _holdStart < 0f && OpenContainer == null) Target = best = null;
 
             bool fDown = false, fHeld = false, esc = false;
 #if ENABLE_INPUT_SYSTEM

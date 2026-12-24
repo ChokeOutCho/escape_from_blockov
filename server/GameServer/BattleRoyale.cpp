@@ -57,6 +57,7 @@ void BattleContent::BrLoadout(GamePlayer* p, uint32_t now)
 	int wid = m_cfg.brWeaponId >= 0 ? m_cfg.brWeaponId : m_cfg.defaultWeaponId;
 	if (!m_weapons.Find((uint8_t)wid)) wid = m_cfg.defaultWeaponId;
 	GiveBrLoadout(p);         // v16 (29장): 장비·인벤토리 초기화 + 붕대·br_grenades·br_start_items
+	if (const WeaponDef* pw = m_weapons.Find((uint8_t)wid); pw && pw->slot != SLOT_SPECIAL && !pw->Thrown()) p->pistolId = (uint8_t)wid;
 	if (p->specialWeaponId == 0) { p->weaponId = (uint8_t)wid; p->equipped = SLOT_PISTOL; }
 	RefillAmmo(p);
 	p->brStage = BR_STAGE_NONE;
@@ -255,6 +256,7 @@ void BattleContent::BrStartMatch(uint32_t now)
 		}
 		ResetForRespawn(p, now);
 		BrLoadout(p, now);
+		if (p->isDummy && m_cfg.brDummyGuns) BrDummyGun(p);     // v17: 더미는 줍지 않으므로 무작위 주무기로 시작
 		p->score = 0; p->kills = 0; p->damageDealt = 0;
 		p->state = PlayerState::Dead;           // 비행기 = 세계에 없음 (관전자)
 		p->brStage = BR_STAGE_PLANE;
@@ -265,6 +267,15 @@ void BattleContent::BrStartMatch(uint32_t now)
 		SendViewDiffTo(p, osx, osy, psx, psy);
 		m_sectors.AddObserver(p, psx, psy);
 		count++;
+	}
+	// v17 (33.7): 바닥 아이템 배치 -> 비행기 출발 지점 주변 것부터 보낸다. 바뀐 인벤토리도
+	SpawnLoot(now);
+	for (auto& kv : m_players)
+	{
+		GamePlayer* p = kv.second;
+		if (p->disconnecting) continue;
+		SendGroundDiff(p, -1, -1, psx, psy);
+		SendInventory(p);
 	}
 	m_brTotal = m_brAlive = count;
 
@@ -617,6 +628,7 @@ void BattleContent::ResetWorldObjects(const std::vector<unsigned long long>& hs)
 		m_destroyedCovers.clear();
 		SendCoverStates(hs, restored);
 	}
+	ClearGround(hs);     // v17 바닥 아이템
 	std::vector<uint32_t> ids;
 	for (auto& kv : m_containers) ids.push_back(kv.first);
 	for (uint32_t id : ids) RemoveContainer(id);

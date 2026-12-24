@@ -158,7 +158,7 @@ namespace Blockov.Game
                 case Btn.Jump: _jump = true; break;
                 case Btn.Interact: InteractPressed = true; break;
                 case Btn.Slot1: _slot = 1; break;
-                case Btn.Slot2: _slot = 2; break;
+                case Btn.Slot2: _slot = 6; break;     // v17: 총 돌려 들기 (Q와 같음)
                 case Btn.Slot3: _slot = 3; break;
                 case Btn.Map: _map = true; break;
             }
@@ -184,7 +184,7 @@ namespace Blockov.Game
                 Outline(r, new Color(1, 1, 1, held ? 0.9f : 0.45f));
                 string text = BtnLabel[i];
                 if (b == Btn.Roll && gc.Local != null && !gc.Local.CanRoll) text = "<color=#888888>구르기</color>";
-                if (b == Btn.Slot3) text = $"4\n<size={UiKit.Px(11)}>붕대 {GameSession.Bandages}</size>";
+                if (b == Btn.Slot3) text = $"7\n<size={UiKit.Px(11)}>물고기 {GameSession.Bandages}</size>";
                 if (b == Btn.Interact) text = $"F\n<size={UiKit.Px(11)}>열기·살리기</size>";
                 UiKit.ShadowLabel(r, text, new GUIStyle(lab) { richText = true });
             }

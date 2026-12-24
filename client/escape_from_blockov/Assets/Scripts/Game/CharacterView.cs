@@ -15,7 +15,7 @@ namespace Blockov.Game
         public uint PlayerId { get; private set; }
         public string DisplayName { get; set; } = "";
         public ushort Hp { get; set; }
-        public ushort MaxHp { get; set; } = 100;
+        public ushort MaxHp { get; set; } = 300;
         public byte WeaponId { get; set; }
         /// <summary>수류탄을 들고 있다 (로컬 연출, 2026-12-11)</summary>
         public bool HoldGrenade { get; set; }
@@ -50,8 +50,19 @@ namespace Blockov.Game
         Transform _body;
         Transform _aim;
         float _rollStart = -10f;
-        Vector3 _rollAxis;
-        int _rollPuffs;
+        float _rollSeconds = GameSession.RollSeconds;
+        float _rollAngle;       // 구르는 방향 (도, AimAngle과 같은 기준)
+        bool _slideWant;
+        /// <summary>구르기 진행 중</summary>
+        bool Rolling { get { float t = Time.time - _rollStart; return t >= 0f && t <= _rollSeconds; } }
+        /// <summary>구르기에서 몸이 구르는 방향을 보는 구간 (눈가루·캡슐 엎드림도 이 동안)</summary>
+        bool RollSliding { get { float t = Time.time - _rollStart; return t >= 0f && t < _rollSeconds * GameSession.RollFaceEnd; } }
+        /// <summary>엎드리기를 시작시키는 신호 (돌진의 앞 절반). 그 뒤로 꺼 두면 컨트롤러가 배가 닿는 순간(엎드리기 75%) 루프를 거치지 않고 일어나기로 넘어간다</summary>
+        bool RollDive { get { float t = Time.time - _rollStart; return t >= 0f && t < _rollSeconds * GameSession.RollDashTime * 0.5f; } }
+        /// <summary>엎드리기 → 일어나기로 넘어가는 지점 (PenguinAnimatorBuilder diveUp의 종료 시각)</summary>
+        const float DiveUpExit = 0.75f;
+        /// <summary>몸이 향하는 각도: 구르기 앞 2/3은 구르는 방향, 그 외는 조준 방향</summary>
+        float BodyAngle => RollSliding ? _rollAngle : AimAngle;
         Renderer[] _renderers;
         MaterialPropertyBlock _mpb;
         Color _baseColor;
@@ -230,28 +241,13 @@ namespace Blockov.Game
             transform.position = new Vector3(x, y, z);
         }
 
-        /// <summary>구르기 연출 (game-spec 4.2): delay초 뒤부터 0.25초 동안 dir 방향 앞구르기 + 먼지 잔상</summary>
-        public void PlayRoll(Vector2 dir, float delay = 0f)
+        /// <summary>구르기 연출 (v19, game-spec 32.5): delay초 뒤부터 seconds 동안. 슬라이딩과 같은 동작을 단계 비율에 맞춰 재생한다: 돌진하며 엎드리기 → 미끄러지면서 일어나기 (UpdateSlide)</summary>
+        public void PlayRoll(Vector2 dir, float delay = 0f, float seconds = GameSession.RollSeconds)
         {
             if (dir.sqrMagnitude < 1e-4f) return;
-            dir.Normalize();
             _rollStart = Time.time + delay;
-            _rollAxis = Vector3.Cross(Vector3.up, new Vector3(dir.x, 0, dir.y));
-            _rollPuffs = 0;
-        }
-
-        void UpdateRoll()
-        {
-            if (_pivot == null) return;
-            float k = (Time.time - _rollStart) / GameSession.RollSeconds;
-            if (k < 0f || k > 1.6f) { _pivot.localRotation = Quaternion.identity; return; }
-            _pivot.localRotation = k >= 1f ? Quaternion.identity : Quaternion.AngleAxis(360f * k, _rollAxis);
-            // 먼지 잔상: 0, 1/3, 2/3, 1 지점
-            while (_rollPuffs < 4 && k >= _rollPuffs / 3f)
-            {
-                DustPuff.Spawn(transform.position, 1.1f + 0.2f * _rollPuffs);
-                _rollPuffs++;
-            }
+            _rollSeconds = Mathf.Max(0.05f, seconds);
+            _rollAngle = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
         }
 
         public void OnDamaged(ushort newHp)
@@ -276,24 +272,57 @@ namespace Blockov.Game
             if (_fallAxis.sqrMagnitude < 1e-4f) _fallAxis = Vector3.right;
         }
 
-        // 들고 있는 총 모양 (1 권총 / 2 샷건 / 3 저격총)
+        /// <summary>총 상자 크기 (폭, 높이, 길이 m)</summary>
+        public static Vector3 GunSize(byte weaponId)
+        {
+            switch (GameSession.WeaponClass(weaponId))     // v17: 무기군
+            {
+                case 2: return new Vector3(0.3f, 0.24f, 1.1f);      // 산탄총
+                case 3: return new Vector3(0.14f, 0.14f, 1.7f);     // 저격총
+                case 4: return new Vector3(0.3f, 0.28f, 1.35f);     // 기관총
+                case 5: return new Vector3(0.16f, 0.16f, 1.3f);     // 소총
+                case 6: return new Vector3(0.3f, 0.3f, 1.0f);       // 유탄발사기 (굵고 짧은 통)
+                default: return new Vector3(0.18f, 0.18f, 0.9f);    // 권총
+            }
+        }
+
+        bool _wasThrowing;
+        /// <summary>
+        /// 들고 있는 것이 바뀌면 교체 동작(CharacterModel: 내림 → 바꿈 → 올림, 0.4초). 가장 낮게 내렸을 때 모양을 바꾼다.
+        /// 던지는 동안은 기다렸다가, 끝나면 새 총·다음 수류탄을 아래에서 들어 올린다
+        /// </summary>
         void UpdateWeaponVisual()
         {
-            int shown = HoldGrenade ? 255 : WeaponId;
-            if (_shownWeapon == shown || _aim == null) return;
-            if (_shownWeapon >= 0 && !HoldGrenade) _model?.Swap();     // 첫 표시는 교체 아님
-            _shownWeapon = shown;
-            Vector3 s;
-            switch (shown)
+            if (_aim == null) return;
+            int want = HoldGrenade ? 255 : WeaponId;
+            if (_shownWeapon < 0 || _model == null || !_model.HasAnimation) { if (want != _shownWeapon) ShowWeapon(want); return; }
+            if (_model.Throwing) { _wasThrowing = true; return; }
+            if (_wasThrowing)
             {
-                case 255: s = new Vector3(0.32f, 0.32f, 0.36f); break;    // 수류탄 (손에 든 둥근 것)
-                case 2: s = new Vector3(0.3f, 0.24f, 1.1f); break;
-                case 3: s = new Vector3(0.14f, 0.14f, 1.7f); break;
-                case 4: s = new Vector3(0.3f, 0.28f, 1.35f); break;    // v10 기관총
-                case 5: s = new Vector3(0.16f, 0.16f, 1.3f); break;    // v10 소총
-                default: s = new Vector3(0.18f, 0.18f, 0.9f); break;
+                _wasThrowing = false;
+                _model.SwapFromMiddle();
+                if (want != _shownWeapon) ShowWeapon(want);
+                return;
             }
+            if (want == _shownWeapon) { _model.SwapRaise(); return; }
+            _model.SwapLower();
+            if (_model.SwapAtMiddle) { ShowWeapon(want); _model.SwapRaise(); }
+        }
+
+        /// <summary>교체 중에 쏘거나 던지면 바로 새 무기를 든다</summary>
+        void FinishSwap()
+        {
+            int want = HoldGrenade ? 255 : WeaponId;
+            if (_aim != null && want != _shownWeapon && _shownWeapon >= 0) { ShowWeapon(want); UpdateModelPose(); }
+            _model?.EndSwap();
+        }
+
+        void ShowWeapon(int shown)
+        {
+            _shownWeapon = shown;
+            Vector3 s = shown == 255 ? new Vector3(0.32f, 0.32f, 0.36f) : GunSize((byte)shown);     // 255 = 수류탄 (손에 든 둥근 것)
             _gunLen = s.z;
+            _aimScale = s;
             _aim.localScale = s;
             SetAim(AimAngle);
         }
@@ -352,13 +381,15 @@ namespace Blockov.Game
             if (_model != null)
             {
                 float iv = GameSession.Weapons.TryGetValue(WeaponId, out var wd) ? wd.FireIntervalMs / 1000f : 0.2f;
+                FinishSwap();
                 _model.Fire(Mathf.Max(0.35f, iv * 1.3f + 0.2f), iv);
             }
             // 2026-12-11 (케로로팡팡): 기관총은 큰 별 모양 불꽃 + 탄피, 소총·권총은 탄피만
             var fwd = new Vector3(Mathf.Cos(rad), 0, Mathf.Sin(rad));
             var right = new Vector3(fwd.z, 0, -fwd.x);
-            if (WeaponId == 4) MuzzleStar.Spawn(MuzzlePos + fwd * 0.25f, Random.Range(1.1f, 1.5f));
-            if ((WeaponId == 4 || WeaponId == 5 || WeaponId == 1) && FogVisible)
+            byte wc = GameSession.WeaponClass(WeaponId);
+            if (wc == 4) MuzzleStar.Spawn(MuzzlePos + fwd * 0.25f, Random.Range(1.1f, 1.5f));
+            if ((wc == 4 || wc == 5 || wc == 1) && FogVisible)
                 ShellCasing.Spawn(transform.position + Vector3.up * 1.25f + fwd * 0.35f + right * 0.15f, right);
         }
 
@@ -447,12 +478,15 @@ namespace Blockov.Game
         float _nextStep;
         static int s_stepFrame, s_stepCount;
         Vector3 _stepLastPos;
+        /// <summary>화면에서 움직이는 속도 (m/s, 부드럽게) — 슬라이딩 눈보라 크기</summary>
+        float _moveSpeed;
         void UpdateFootsteps()
         {
             var pos = transform.position;
             float dt = Time.deltaTime;
             float speed = dt > 0 ? (pos - _stepLastPos).magnitude / dt : 0f;
             _stepLastPos = pos;
+            if (speed < 40f) _moveSpeed = Mathf.Lerp(_moveSpeed, speed, 1f - Mathf.Exp(-10f * dt));
             if (IsLocal || IsDying || IsDowned || speed < 1.5f || Time.time < _nextStep) return;
             _nextStep = Time.time + 0.36f;
             if (s_stepFrame != Time.frameCount) { s_stepFrame = Time.frameCount; s_stepCount = 0; }
@@ -494,7 +528,7 @@ namespace Blockov.Game
                 return;
             }
             if (IsDowned) UpdateCrawl();
-            else { UpdateRoll(); UpdateSlide(); UpdateSlideLean(); }
+            else { if (_pivot != null) _pivot.localRotation = Quaternion.identity; UpdateSlide(); UpdateSlideLean(); }
             UpdateModelPose();
             UpdateGunInHand();
             float flash = Mathf.Clamp01(1f - (Time.time - LastDamageTime) / 0.15f);
@@ -502,34 +536,45 @@ namespace Blockov.Game
             ApplyColor(Color.Lerp(bc, Color.white, flash), flash);
         }
 
-        // v17 슬라이딩. 펭귄 애니메이션이 있으면 몸짓은 Animator가 한다(2026-12-17: 철퍼덕 엎드리기 → 슬라이드 루프 → 일어나기,
-        // PenguinAnimatorBuilder). 여기서는 상태를 넘기고 눈가루만 뿌린다.
-        // 캡슐(모델 없음)이면 예전처럼 0.15초에 걸쳐 앞으로 엎드리고(80°) 몸을 낮춘다. 구르는 중에는 구르기 연출이 우선
+        // v17 슬라이딩 · v19 구르기. 펭귄 애니메이션이 있으면 몸짓은 Animator가 한다(철퍼덕 엎드리기 → 슬라이드 루프 → 일어나기,
+        // PenguinAnimatorBuilder). 여기서는 상태·빠르기를 넘기고 눈가루만 뿌린다.
+        // 캡슐(모델 없음)이면 0.15초에 걸쳐 앞으로 엎드리고(80°) 몸을 낮춘다. 구르는 중에는 구르기 단계가 우선
         void UpdateSlide()
         {
             if (_pivot == null) return;
-            bool rolling = Time.time - _rollStart >= 0f && Time.time - _rollStart <= GameSession.RollSeconds;
-            bool want = Sliding && !rolling;
+            bool rolling = Rolling;
+            bool want = rolling ? RollSliding : Sliding;
+            if (_model != null)
+            {
+                if (rolling)
+                {
+                    // 일어나기는 배가 닿은 순간부터 구르기가 끝날 때까지
+                    float dive = _rollSeconds * GameSession.RollDashTime;
+                    _model.SetSlideTiming(dive, _rollSeconds - dive * DiveUpExit);
+                }
+                else if (want && !_slideWant) _model.SetSlideTiming(0f, 0f);
+            }
+            _slideWant = want;
             _slideW = Mathf.MoveTowards(_slideW, want ? 1f : 0f, Time.deltaTime / 0.15f);
-            if (want) _slideHoldUntil = Time.time + (IsLocal ? 0f : 0.2f);
-            _model?.SetSliding(want || (!rolling && Time.time < _slideHoldUntil));
+            if (rolling) _slideHoldUntil = 0f;      // 구르기는 정해진 때에 바로 일어난다
+            else if (want) _slideHoldUntil = Time.time + (IsLocal ? 0f : 0.2f);
+            _model?.SetSliding(rolling ? RollDive : want || Time.time < _slideHoldUntil);
+            if (want) SlidePuff();
             if (_model != null && _model.HasAnimation)
             {
-                if (_slidePosed) { _slidePosed = false; _pivot.localPosition = new Vector3(0, 1f + _airLift, 0); if (!rolling) _pivot.localRotation = Quaternion.identity; }
-                if (want) SlidePuff();
+                if (_slidePosed) { _slidePosed = false; _pivot.localPosition = new Vector3(0, 1f + _airLift, 0); }
                 return;
             }
-            if (_slideW <= 0f || rolling)
+            if (_slideW <= 0f)
             {
                 if (_slidePosed) { _slidePosed = false; _pivot.localPosition = new Vector3(0, 1f + _airLift, 0); }
                 return;
             }
             _slidePosed = true;
-            float rad = AimAngle * Mathf.Deg2Rad;
+            float rad = BodyAngle * Mathf.Deg2Rad;
             var axis = Vector3.Cross(Vector3.up, new Vector3(Mathf.Cos(rad), 0, Mathf.Sin(rad)));
             _pivot.localRotation = Quaternion.AngleAxis(80f * _slideW, axis);
             _pivot.localPosition = new Vector3(0, Mathf.Lerp(1f, 0.45f, _slideW) + _airLift, 0);
-            if (Sliding) SlidePuff();
         }
 
         // v17 슬라이딩 기울기 (2026-12-17): 좌우로 돌 때 도는 쪽으로 살짝 기운다 (썰매처럼).
@@ -542,7 +587,7 @@ namespace Blockov.Game
             float dt = Time.deltaTime;
             float rate = dt > 1e-4f ? Mathf.DeltaAngle(_leanPrevAim, AimAngle) / dt : 0f;
             _leanPrevAim = AimAngle;
-            bool rolling = Time.time - _rollStart >= 0f && Time.time - _rollStart <= GameSession.RollSeconds;
+            bool rolling = Rolling;
             // 조준 각도는 위에서 봐서 반시계(+)라 오른쪽으로 돌면 음수 → 앞 방향 축으로 음수만큼 돌리면 오른쪽으로 기운다
             float target = Sliding && !rolling ? Mathf.Clamp(rate * SlideLeanPerDegPerSec, -SlideLeanMax, SlideLeanMax) : 0f;
             _slideLean = Mathf.Lerp(_slideLean, target, 1f - Mathf.Exp(-10f * dt));
@@ -551,14 +596,24 @@ namespace Blockov.Game
             _pivot.localRotation = Quaternion.AngleAxis(_slideLean, new Vector3(Mathf.Cos(rad), 0f, Mathf.Sin(rad))) * _pivot.localRotation;
         }
 
-        // 슬라이딩 눈가루: 땅에 닿아 있을 때 0.12초마다
+        // 슬라이딩 눈가루: 땅에 닿아 있을 때. v19: 빠를수록 자주·크게, 최대 속도 근처에서는 몸 양옆으로도 튄다 (원격은 0.12초마다 하나)
+        static readonly Color SnowColor = new Color(0.97f, 0.98f, 1f);
         void SlidePuff()
         {
-            if (FogVisible && Time.time >= _slidePuffAt && transform.position.y <= ObstacleMap.FloorAt(Mathf.FloorToInt(transform.position.x), Mathf.FloorToInt(transform.position.z)) + 0.05f)
+            if (!FogVisible || Time.time < _slidePuffAt) return;
+            if (transform.position.y > ObstacleMap.FloorAt(Mathf.FloorToInt(transform.position.x), Mathf.FloorToInt(transform.position.z)) + 0.05f) return;
+            float k = Mathf.InverseLerp(GameSession.MoveSpeed, GameSession.MoveSpeed * GameSession.SprintMultiplier, _moveSpeed);
+            float rad = BodyAngle * Mathf.Deg2Rad;
+            var fwd = new Vector3(Mathf.Cos(rad), 0f, Mathf.Sin(rad));
+            var side = new Vector3(fwd.z, 0f, -fwd.x);
+            DustPuff.Spawn(transform.position - fwd * 0.7f, Mathf.Lerp(0.7f, 1.3f, k), SnowColor);
+            if (IsLocal && k > 0.35f)
             {
-                DustPuff.Spawn(transform.position, 0.7f);
-                _slidePuffAt = Time.time + 0.12f;
+                // 도는 쪽 바깥으로 더 튄다 (_slideLean: 오른쪽으로 돌면 −)
+                float s = Mathf.Abs(_slideLean) > 6f ? Mathf.Sign(_slideLean) : (Random.value < 0.5f ? -1f : 1f);
+                DustPuff.Spawn(transform.position + side * (0.65f * s) - fwd * 0.2f, Mathf.Lerp(0.4f, 0.9f, k), SnowColor, side * (s * 2.5f * k));
             }
+            _slidePuffAt = Time.time + (IsLocal ? Mathf.Lerp(0.12f, 0.05f, k) : 0.12f);
         }
 
         // 빈사: 엎드린 자세 (몸을 이동·조준 방향으로 눕히고, 움직이면 좌우로 꿈틀)
@@ -600,25 +655,60 @@ namespace Blockov.Game
 
         /// <summary>
         /// 총을 펭귄 손에 붙인다 (애니메이션이 끝난 뒤 매 프레임): 손잡이 = 오른손.
-        /// 총열 방향 = 숄더뷰·사격 중이면 조준 방향(정면), 아니면 오른손 → 왼손 (CharacterModel.GunForwardWeight로 섞음).
-        /// 두 손이 붙어 있으면(권총·한 손) 조준 방향. 수류탄은 오른손에 쥔다.
+        /// 총열 방향 = 숄더뷰·사격·걷기면 조준 방향(정면), 아니면 앞 아래(CharacterModel.LowPitch). 수류탄은 오른손에 쥔다.
         /// </summary>
+        bool _poseSet;
+        Vector3 _aimScale = Vector3.one;
+        /// <summary>투척 준비 (버튼을 누르는 동안 팔을 뒤로 젖히고 기다림)</summary>
+        public bool ThrowReady { set => _model?.SetThrowReady(value); }
+        /// <summary>수류탄·연막탄을 던졌다 (내 것은 버튼을 뗀 때, 다른 사람 것은 SC_LOB)</summary>
+        public void PlayThrow() { FinishSwap(); _model?.Throw(); }
+
+        /// <summary>
+        /// 무기 → 펭귄 자세 묶음 (2026-12-23): 권총 1 → 권총, 유탄발사기 6 → 유탄발사기, 기관총 4 → 기관총,
+        /// 소총 5·저격총 3·샷건 2 → 소총. 수류탄·연막탄을 든 동안은 한 손이라 권총 자세
+        /// </summary>
+        public static int WeaponPoseOf(bool holdThrowable, byte weaponId)
+        {
+            if (holdThrowable) return CharacterModel.PosePistol;
+            switch (GameSession.WeaponClass(weaponId))
+            {
+                case 1: return CharacterModel.PosePistol;
+                case 4: return CharacterModel.PoseMG;
+                case 6: return CharacterModel.PoseLauncher;
+                default: return CharacterModel.PoseRifle;
+            }
+        }
+
         void UpdateGunInHand()
         {
             _gunInHand = false;
             if (_model == null || _aim == null || _model.RightHand == null) return;
             var r = _model.RightHand.position;
-            if (HoldGrenade) { _aim.position = r; _gunInHand = true; return; }
+            // 교체 중: 총을 내리면서 짧아졌다가 새 총이 길어지며 올라온다
+            float stow = _model.SwapWeight, len = Mathf.Lerp(1f, CharacterModel.StowScale, stow);
+            _aim.localScale = _model.HandEmpty ? Vector3.zero : new Vector3(_aimScale.x, _aimScale.y, _aimScale.z * len);      // 손을 떠난 수류탄·(원격) 들고 있던 총은 던지기가 끝날 때까지 숨긴다
+            if (_shownWeapon == 255) { _aim.position = r; _gunInHand = true; return; }
             float rad = AimAngle * Mathf.Deg2Rad;
             var aimDir = new Vector3(Mathf.Cos(rad), 0, Mathf.Sin(rad));
-            Vector3 dir = aimDir;
-            var d = _model.LeftHand != null ? _model.LeftHand.position - r : Vector3.zero;
-            if (d.sqrMagnitude > 0.08f * 0.08f) dir = Vector3.Slerp(d.normalized, aimDir, _model.GunForwardWeight);
+            // 평소엔 총구를 앞 아래로(LowPitch), 조준·걷기·사격 중엔 조준 방향. 두 날개가 이 총에 닿도록 클립을 구웠다 (PenguinAnimatorBuilder)
+            float lowRad = CharacterModel.LowPitch[_model.WeaponPose] * Mathf.Deg2Rad;
+            var low = aimDir * Mathf.Cos(lowRad) + Vector3.down * Mathf.Sin(lowRad);
+            Vector3 dir = Vector3.Slerp(low, aimDir, _model.GunForwardWeight);
+            if (stow > 0.001f)
+            {
+                float sr = CharacterModel.StowPitch * Mathf.Deg2Rad;
+                dir = Vector3.Slerp(dir, aimDir * Mathf.Cos(sr) + Vector3.down * Mathf.Sin(sr), stow);
+            }
             // v17 슬라이딩: 날개를 뒤로 뻗으니 총도 몸 옆에 뒤로 눕혀 든다
             float sw = _model.SlideWeight;
-            if (sw > 0.001f) dir = Vector3.Slerp(dir, -aimDir, sw);
+            if (sw > 0.001f)
+            {
+                float br = BodyAngle * Mathf.Deg2Rad;
+                dir = Vector3.Slerp(dir, -new Vector3(Mathf.Cos(br), 0, Mathf.Sin(br)), sw);
+            }
             var up = Mathf.Abs(Vector3.Dot(dir, Vector3.up)) > 0.98f ? _pivot.forward : Vector3.up;
-            _aim.SetPositionAndRotation(r + dir * (_gunLen * 0.35f), Quaternion.LookRotation(dir, up));
+            _aim.SetPositionAndRotation(r + dir * (_gunLen * len * CharacterModel.GunHold), Quaternion.LookRotation(dir, up));
             _gunInHand = true;
         }
 
@@ -626,10 +716,14 @@ namespace Blockov.Game
         void UpdateModelPose()
         {
             if (_model == null) return;
-            float rad = AimAngle * Mathf.Deg2Rad;
-            // 조준 자세 = 숄더뷰 (쿼터뷰 ↔ 숄더뷰 전환 때 Down_To_Aim / Aim_To_Down). 원격은 시점을 모르니 총 내림 (쏘는 동안만 사격 자세)
+            int pose = _shownWeapon < 0 ? WeaponPoseOf(HoldGrenade, WeaponId) : WeaponPoseOf(_shownWeapon == 255, (byte)_shownWeapon);     // 화면에 보이는 무기 기준
+            if (pose != _model.WeaponPose || !_poseSet) { _model.SetWeaponPose(pose, !_poseSet); _poseSet = true; }
+            float rad = BodyAngle * Mathf.Deg2Rad;
+            // 조준 자세 = 숄더뷰. 원격은 시점을 모르니 총 내림 (쏘는 동안만 사격 자세)
             bool aiming = IsLocal && CameraRig.Shoulder;
-            _model.Face(new Vector3(Mathf.Cos(rad), 0, Mathf.Sin(rad)), !IsDowned && !IsDying && _slideW < 0.5f, aiming && !Sliding);
+            // 구르기: 뒤로 굴러도 돌진 단계가 끝나기 전에 구르는 방향을 보고, 마지막 1/3 동안 조준 방향으로 돌아온다
+            float turn = Rolling ? Mathf.Max(1080f, 270f / (_rollSeconds * GameSession.RollDashTime)) : 1080f;
+            _model.Face(new Vector3(Mathf.Cos(rad), 0, Mathf.Sin(rad)), !IsDowned && !IsDying && _slideW < 0.5f, aiming && !Sliding && !Rolling, turn);
         }
     }
 }

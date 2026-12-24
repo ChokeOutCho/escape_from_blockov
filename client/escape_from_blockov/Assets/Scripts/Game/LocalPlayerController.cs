@@ -9,7 +9,7 @@ namespace Blockov.Game
     /// <summary>
     /// 로컬 플레이어 조작 (game-spec 4, 12.2, 6): 클라 권위 이동(예측) + 서버 검증.
     ///  - WASD 8방향(정규화), Shift 누르는 동안 달리기(속도 x SprintMultiplier), 마우스 조준(지면 y=0), 좌클릭 사격(누르고 있으면 연사)
-    ///  - 1/2 무기 전환(1 특수 무기, 2 권총), 3 붕대(2초), Shift 구르기(이동 방향, 7.2m, 0.4초)
+    ///  - 1/2 무기 전환(1 특수 무기, 2 권총), 3 투척·4 붕대, 구르기 = 같은 방향키(WASD) 두 번(8m, 0.6초, v19), Shift = 슬라이딩만
     ///  - v13 (game-spec 24장): Space 점프(최고 1.5m, 체공 0.63초) → 1.2m 이하 낮은 구조물 위에 올라서기. 높이는 ObstacleMap.StepMove와 같은 공식
     ///    (서버도 같은 공식으로 y를 계산해 검증). E 숄더뷰 ↔ 쿼터뷰 (CameraRig), 숄더뷰는 카메라 기준 이동·화면 가운데 조준·우클릭 정조준
     ///  - v9 스태미나 (19.8): 달리기 초당 20, 구르기 30, 0.8초 쉬면 초당 25 회복, 0이 되면 20까지 달리기 불가. 서버와 같은 규칙
@@ -41,23 +41,37 @@ namespace Blockov.Game
         float _nextFireTime;        // 무기 전환 직후 잠깐 (0.15초) 못 쏜다
         bool _forceSend;
         // 2026-12-12 무기별 쿨타임 (탄창·재장전 대신, weapons.txt intervalMs): 슬롯(0 특수 / 1 기본)마다 따로 돈다 → 1↔2 교체로 건너뛸 수 없음 (서버 SlotCooldownOk)
-        readonly float[] _cdStart = new float[2], _cdEnd = new float[2];
+        readonly float[] _cdStart = new float[3], _cdEnd = new float[3];     // v17: 2 = 두 번째 주무기
         /// <summary>슬롯(0 특수 / 1 기본) 쿨타임 남은 비율 1 → 0</summary>
-        public float CooldownLeft01(int si) => si < 0 || si > 1 || _cdEnd[si] <= Time.time ? 0f : Mathf.Clamp01((_cdEnd[si] - Time.time) / Mathf.Max(0.01f, _cdEnd[si] - _cdStart[si]));
+        public float CooldownLeft01(int si) => si < 0 || si > 2 || _cdEnd[si] <= Time.time ? 0f : Mathf.Clamp01((_cdEnd[si] - Time.time) / Mathf.Max(0.01f, _cdEnd[si] - _cdStart[si]));
         /// <summary>슬롯 쿨타임 남은 시간 (초)</summary>
-        public float CooldownLeft(int si) => si < 0 || si > 1 ? 0f : Mathf.Max(0f, _cdEnd[si] - Time.time);
+        public float CooldownLeft(int si) => si < 0 || si > 2 ? 0f : Mathf.Max(0f, _cdEnd[si] - Time.time);
         bool SlotReady => Time.time >= _cdEnd[GameSession.AmmoSlot];
         void StartCooldown(WeaponDef w)
         {
             int si = GameSession.AmmoSlot;
-            _cdStart[si] = Time.time;
-            _cdEnd[si] = Time.time + w.FireIntervalMs / 1000f;
+            // v17: 연사 중이면 지난 쿨타임 끝에서 이어 센다 (프레임 단위로 올림되면 짧은 쿨타임일수록 느려져 기관총 = 소총의 절반이 어긋난다)
+            float from = Time.time - _cdEnd[si] < Mathf.Min(Time.deltaTime, 0.05f) ? _cdEnd[si] : Time.time;
+            _cdStart[si] = from;
+            _cdEnd[si] = from + w.FireIntervalMs / 1000f;
         }
         /// <summary>기관총(예열 무기)은 쏘는 동안(왼쪽 버튼을 누르는 동안) 이동·구르기 불가 (2026-12-12)</summary>
         public bool StationaryFiring { get; private set; }
 
         // 구르기
         float _rollStart = -10f;
+        float _rollSeconds = GameSession.RollSeconds;       // 이번 구르기 시간 (시작할 때 정함)
+        // v19: 같은 방향키 두 번 누르기 (W A S D 순서). 다른 방향키를 누르면 처음부터 다시 센다
+        int _tapKey = -1;
+        float _tapTime = -10f;
+        bool DoubleTap(int key, bool pressed)
+        {
+            if (!pressed) return false;
+            bool twice = _tapKey == key && Time.unscaledTime - _tapTime <= GameSession.DoubleTapSeconds;
+            _tapKey = twice ? -1 : key;      // 세 번 빠르게 눌러도 구르기는 한 번
+            _tapTime = Time.unscaledTime;
+            return twice;
+        }
         // v13 높이·점프 (game-spec 24장)
         ObstacleMap.VState _vs;
         // v13 곡사·투척·넉백 (game-spec 25장)
@@ -83,6 +97,9 @@ namespace Blockov.Game
         bool _slideTail;            // Shift를 뗀 뒤 걷기 속도까지 줄어드는 중
         float _slideSpeed;          // 진행 속도 (m/s)
         float _slideHeading;        // 진행 방향 (도, Unity Y 회전: 앞 = (sin, cos))
+        Vector2 _slideLaunchInput;  // 옆·뒤로 출발했을 때 처음 누른 키: 바꿀 때까지는 '앞으로 가속'으로 본다 (S+Shift가 바로 브레이크가 되지 않게)
+        /// <summary>속도감 연출 세기 (0 = 14 m/s 이하, 1 = 16 m/s 이상)</summary>
+        public float SlideSpeed01 => SlideBlocksFire ? Mathf.InverseLerp(GameSession.SlideFxFrom, GameSession.SlideFxFull, _slideSpeed) : 0f;
         /// <summary>미끄러지는 중 (Shift를 누르고 있음)</summary>
         public bool IsSliding => _sliding;
         /// <summary>슬라이딩 중이거나 아직 걷기 속도보다 빠르다 → 사격·투척 불가 (서버도 걷기 × 1.3 초과 이동 중의 사격을 버린다)</summary>
@@ -102,11 +119,11 @@ namespace Blockov.Game
         public bool InputEnabled { get; set; } = true;
         /// <summary>이번 프레임에 이동 입력(WASD)이 있는가 → F 상호작용 취소</summary>
         public bool HasMoveInput { get; private set; }
-        public bool IsRolling => Time.time - _rollStart < GameSession.RollSeconds;
+        public bool IsRolling => Time.time - _rollStart < _rollSeconds;
         /// <summary>v9 스태미나 0~100 / 바닥나서 회복 대기 중</summary>
         public float Stamina => _stamina;
         public bool Exhausted => _exhausted;
-        public bool CanRoll => _stamina >= GameSession.StaminaRoll && !IsDowned && !_vs.Air && !IsKnockedBack;
+        public bool CanRoll => GameSession.CanRollGear && _stamina >= GameSession.StaminaRoll && !IsDowned && !_vs.Air && !IsKnockedBack;
         /// <summary>v13 폭발에 밀려나는 중 (25.4)</summary>
         public bool IsKnockedBack => Time.time - _kbStart < _kbDur;
         /// <summary>v13 수류탄을 든 상태 (5)</summary>
@@ -121,7 +138,10 @@ namespace Blockov.Game
         public bool Falling { get; set; }
         bool _fireBlockUntilRelease;
         /// <summary>붕대 사용 진행률 (사용 중이 아니면 -1)</summary>
-        public float BandageProgress => _usingBandage ? Mathf.Clamp01((Time.time - _bandageStart) / GameSession.BandageSeconds) : -1f;
+        public float BandageProgress => _usingBandage ? Mathf.Clamp01((Time.time - _bandageStart) / Mathf.Max(0.1f, UseSeconds)) : -1f;
+        /// <summary>v17 지금 먹는 것의 사용 시간(초)·아이템 (33.6)</summary>
+        public float UseSeconds { get; private set; } = GameSession.BandageSeconds;
+        public byte UsingItem { get; private set; }
         /// <summary>마지막 발사 시각 (Time.time) — 사격하면 깃발 점령 참여가 풀린다 (18.3)</summary>
         public float LastFireTime { get; private set; } = -10f;
 
@@ -198,7 +218,7 @@ namespace Blockov.Game
         public void OnHealed()
         {
             // v10.1: 영역 회복(+2)도 SC_HP로 온다 → 붕대 시간이 거의 끝났을 때만 붕대 완료로 본다 (전에는 게이지가 중간에 끊겨도 서버는 계속 감았다)
-            if (!_usingBandage || Time.time - _bandageStart < GameSession.BandageSeconds - 0.4f) return;
+            if (!_usingBandage || Time.time - _bandageStart < UseSeconds - 0.4f) return;
             SoundManager.Play(SoundManager.Heal);
             _usingBandage = false;
         }
@@ -213,6 +233,7 @@ namespace Blockov.Game
             {
                 if (_sliding || _slideTail) { _sliding = _slideTail = false; _view.Sliding = false; }
                 CameraRig.ForceShoulder = false;
+                CameraRig.SlideSpeed01 = 0f;
                 ShowAimLine(false, default, default, 0);
                 return;
             }
@@ -221,7 +242,7 @@ namespace Blockov.Game
             // 입력
             Vector2 input = Vector2.zero;
             bool fireHeld = false, sprint = false, rollPressed = false, reloadPressed = false, jumpPressed = false, adsHeld = false;
-            bool slideHeld = false;     // v17: Shift를 누르고 있음 → 슬라이딩 (누르는 순간은 구르기)
+            bool slideHeld = false;     // Shift를 누르고 있음 → 슬라이딩 (v19: 누르는 즉시, 구르기 없음)
             int slotPressed = 0;
             Vector2 mouseScreen = Vector2.zero;
             bool touch = TouchControls.Active;
@@ -236,16 +257,26 @@ namespace Blockov.Game
                 if (kb.dKey.isPressed) input.x += 1;
                 if (kb.aKey.isPressed) input.x -= 1;
                 sprint = false;     // v10: 달리기 없음 (20.1)
-                rollPressed = kb.leftShiftKey.wasPressedThisFrame || kb.rightShiftKey.wasPressedThisFrame;   // v13: Shift 구르기
-                slideHeld = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;                        // v17: 계속 누르면 슬라이딩
+                slideHeld = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;                        // v19: Shift = 슬라이딩만
+                // v19: 같은 방향키 두 번 = 구르기. 슬라이딩 중의 A/D 두드리기(방향 조절)는 세지 않는다
+                if (slideHeld || SlideBlocksFire) _tapKey = -1;
+                else
+                {
+                    bool w2 = DoubleTap(0, kb.wKey.wasPressedThisFrame), a2 = DoubleTap(1, kb.aKey.wasPressedThisFrame);
+                    bool s2 = DoubleTap(2, kb.sKey.wasPressedThisFrame), d2 = DoubleTap(3, kb.dKey.wasPressedThisFrame);
+                    rollPressed = w2 || a2 || s2 || d2;
+                }
                 jumpPressed = kb.spaceKey.wasPressedThisFrame;                                                // v13: Space 점프
                 // 2026-12-12: 재장전 없음 (R 제거). Q = 1·2번 무기 빠른 교체 (쿼터뷰 회전 보조 키는 Z/C로 옮김)
                 if (kb.qKey.wasPressedThisFrame) slotPressed = 6;
                 if (kb.digit1Key.wasPressedThisFrame || kb.numpad1Key.wasPressedThisFrame) slotPressed = 1;
-                else if (kb.digit2Key.wasPressedThisFrame || kb.numpad2Key.wasPressedThisFrame) slotPressed = 2;
-                // 2026-12-10: 3 수류탄 · 4 붕대 (내부 코드는 그대로 5 = 수류탄, 3 = 붕대)
-                else if (kb.digit3Key.wasPressedThisFrame || kb.numpad3Key.wasPressedThisFrame) slotPressed = 5;
-                else if (kb.digit4Key.wasPressedThisFrame || kb.numpad4Key.wasPressedThisFrame) slotPressed = 3;
+                // v17 (33.1): 1·2 주무기, 3 권총, 4 투척, 7 물고기 · 8 오징어 · 9 새우. 내부 코드: 1 주무기1 / 4 주무기2 / 2 권총 / 5 투척 / 3 물고기 / 8 오징어 / 9 새우 / 6 빠른 교체
+                else if (kb.digit2Key.wasPressedThisFrame || kb.numpad2Key.wasPressedThisFrame) slotPressed = 4;
+                else if (kb.digit3Key.wasPressedThisFrame || kb.numpad3Key.wasPressedThisFrame) slotPressed = 2;
+                else if (kb.digit4Key.wasPressedThisFrame || kb.numpad4Key.wasPressedThisFrame) slotPressed = 5;
+                else if (kb.digit7Key.wasPressedThisFrame || kb.numpad7Key.wasPressedThisFrame) slotPressed = 3;
+                else if (kb.digit8Key.wasPressedThisFrame || kb.numpad8Key.wasPressedThisFrame) slotPressed = 8;
+                else if (kb.digit9Key.wasPressedThisFrame || kb.numpad9Key.wasPressedThisFrame) slotPressed = 9;
             }
             if (mouse != null)
             {
@@ -281,9 +312,9 @@ namespace Blockov.Game
             }
             // 2026-12-12: 기관총은 쏘는 동안 제자리 (이동·구르기 불가, 점프는 가능)
             var stw = GameSession.MyWeapon;
-            StationaryFiring = fireHeld && !_grenadeMode && stw != null && stw.SpinUpMs > 0;
+            StationaryFiring = fireHeld && !_grenadeMode && stw != null && (stw.SpinUpMs > 0 || stw.Cls == 4) && !stw.MoveFire;     // v17: 예열이 없어도 기관총은 제자리 (경량화면 이동 가능)
             // 2026-12-12 (29.7): 유탄 곡사를 누르고 있는 동안(짧은 직사 판정 시간 이후)은 이동·구르기 불가
-            if (!_grenadeMode && _lobHoldStart >= 0f && Time.time - _lobHoldStart >= GameSession.LobHoldSeconds) StationaryFiring = true;
+            if (!_grenadeMode && _lobHoldStart >= 0f && Time.time - _lobHoldStart >= GameSession.LobHoldSeconds && !(stw != null && stw.DirectOnly)) StationaryFiring = true;
             if (StationaryFiring) { input = Vector2.zero; rollPressed = false; }
             Vector2 rawInput = input;      // v17 슬라이딩: 화면 기준 WASD 그대로 (W/S = 가속·브레이크, A/D = 방향 전환)
             // v13: 이동 입력은 지금 시점의 방향 기준 (W = 카메라 앞). 쿼터뷰를 오른쪽 버튼으로 돌리면 그 방향 (24.1)
@@ -354,16 +385,16 @@ namespace Blockov.Game
                 _aimTargetDist = Vector2.Distance(_pos, new Vector2(aimPoint.x, aimPoint.z));
             }
             else if (!transitioning) { _aimTargetY = _vs.Y + 1.3f; _aimTargetDist = 0f; }     // 숄더뷰 → 쿼터뷰 전환 중에는 마지막 조준 높이 유지
-            if (slotPressed == 1 || slotPressed == 2) { _grenadeMode = false; SwitchWeapon((byte)slotPressed); }
+            if (slotPressed == 1 || slotPressed == 2 || slotPressed == 4) { _grenadeMode = false; SwitchWeapon((byte)slotPressed); }
             else if (slotPressed == 6) QuickSwap();
-            else if (slotPressed == 3) { _grenadeMode = false; UseBandage(); }
+            else if (slotPressed == 3 || slotPressed == 8 || slotPressed == 9) { _grenadeMode = false; UseHeal(slotPressed == 3 ? 1 : slotPressed == 8 ? 2 : 3); }
             else if (slotPressed == 5) ToggleGrenade();
             // 구르기 방향 = 키보드 이동 방향, 입력이 없으면 마지막 이동 방향(한 번도 안 움직였으면 조준 방향) (21.5)
             if (HasMoveInput) _lastMoveDir = input.normalized;
-            if (rollPressed && !IsRolling && CanRoll)
+            if (rollPressed && !IsRolling && !SlideBlocksFire && CanRoll)
                 StartRoll(HasMoveInput ? input.normalized : (_lastMoveDir.sqrMagnitude > 0.5f ? _lastMoveDir : aimDir));
             if (jumpPressed && CanJump) StartJump();
-            UpdateSlideState(slideHeld, input, scopeHeld);
+            UpdateSlideState(slideHeld, input, rawInput, scopeHeld);
 
             if (_kbDur > 0f && Time.time - _kbStart < _kbDur + 0.2f)
             {
@@ -386,8 +417,8 @@ namespace Blockov.Game
             }
             else if (IsRolling)
             {
-                float k = Mathf.Clamp01((Time.time - _rollStart) / GameSession.RollSeconds);
-                _pos = Vector2.Lerp(_rollFrom, _rollTo, k);
+                float k = Mathf.Clamp01((Time.time - _rollStart) / _rollSeconds);
+                _pos = Vector2.Lerp(_rollFrom, _rollTo, GameSession.RollProgress(k));
                 _vel = Vector2.zero;
                 if (k >= 1f)
                 {
@@ -403,9 +434,9 @@ namespace Blockov.Game
                 IsSprinting = sprint && HasMoveInput && !_usingBandage && !_exhausted && _stamina > 0f && !IsDowned;
                 // v10: 무기 이동속도 배율 × 민병대 (20.3, 20.5)
                 var mw = GameSession.MyWeapon;
-                float wmul = (mw != null ? mw.MoveMult : 1f) * GameSession.MilitiaMultNow();
+                float wmul = (mw != null ? mw.MoveMult : 1f) * GameSession.MilitiaMultNow() * GameSession.GearWalkMult * GameSession.SlowMult;     // v17 방탄판·발·둔화
                 float speed = IsDowned ? GameSession.DownedSpeed
-                            : GameSession.MoveSpeed * wmul * (_usingBandage ? GameSession.BandageMoveMult : (IsSprinting ? GameSession.SprintMultiplier : 1f));
+                            : GameSession.MoveSpeed * wmul * (_usingBandage ? GameSession.EatMoveMult : (IsSprinting ? GameSession.SprintMultiplier : 1f));
                 if (scopeHeld) speed *= ScopeMoveMult;
                 float mag = Mathf.Clamp01(input.magnitude);
                 if (!touch && HasMoveInput) mag = 1f;
@@ -413,11 +444,12 @@ namespace Blockov.Game
                 MoveWithCollision(_vel * dt, dt);
             }
             UpdateStamina(dt);
-            _view.Sliding = SlideBlocksFire;
+            _view.Sliding = _sliding;       // v19: Shift를 떼면 감속하는 동안(꼬리) 일어나는 동작이 나온다
+            CameraRig.SlideSpeed01 = SlideSpeed01;
             _view.SetPosition(_pos.x, _pos.y, _vs.Y);
             _view.SetAim(_aim);
 
-            if (_usingBandage && Time.time - _bandageStart > GameSession.BandageSeconds + 1.5f) _usingBandage = false;   // 서버 응답 없음 (가득 참 등)
+            if (_usingBandage && Time.time - _bandageStart > UseSeconds + 1.5f) _usingBandage = false;   // 서버 응답 없음 (가득 참 등)
 
             if (!IsRolling && !IsKnockedBack) SendMoveIfNeeded();
 
@@ -442,7 +474,7 @@ namespace Blockov.Game
                     if (_grenadeHoldStart >= 0f)
                     {
                         float held = Time.time - _grenadeHoldStart + GameSession.LobHoldSeconds;     // 누르자마자 4m부터
-                        Vector2 lobTgt = _pos + aimDir * LobDistance(held, gw.Range);
+                        Vector2 lobTgt = _pos + aimDir * LobDistance(held, gw.LobRange);
                         if (actBlocked) { _grenadeHoldStart = -1f; _preview.Hide(); }
                         else if (fireHeld) ShowLobPreview(lobTgt, 0f);
                         else { _grenadeHoldStart = -1f; ThrowGrenade(gw, lobTgt); }
@@ -461,12 +493,13 @@ namespace Blockov.Game
                     if (actBlocked || GameSession.Reloading || CurrentAmmo() == 0) { _lobHoldStart = -1f; _preview.Hide(); }
                     else if (fireHeld)
                     {
-                        if (held >= GameSession.LobHoldSeconds) ShowLobPreview(_pos + aimDir * LobDistance(held, fw.Range), fw.BlastRadius);
+                        if (held >= GameSession.LobHoldSeconds && !fw.DirectOnly) ShowLobPreview(_pos + aimDir * LobDistance(held, fw.LobRange), fw.BlastRadius);
                     }
                     else
                     {
-                        if (held < GameSession.LobHoldSeconds) Fire(aimDir);
-                        else LaunchLob(fw, _pos + aimDir * LobDistance(held, fw.Range));
+                        // v17: 직사포는 길게 눌러도 직사, 곡사포는 짧게 눌러도 곡사(가장 가까운 거리)
+                        if (!fw.LobOnly && (fw.DirectOnly || held < GameSession.LobHoldSeconds)) Fire(aimDir);
+                        else LaunchLob(fw, _pos + aimDir * LobDistance(held, fw.LobRange));
                         _lobHoldStart = -1f;
                         _preview.Hide();
                     }
@@ -481,6 +514,7 @@ namespace Blockov.Game
             }
             if (!_grenadeMode && _lobHoldStart < 0f) _preview.Hide();
             _view.HoldGrenade = _grenadeMode;
+            _view.ThrowReady = _grenadeMode && _grenadeHoldStart >= 0f;     // 누르는 동안 팔을 뒤로 젖힌다
 
             if (SlideBlocksFire) ShowAimLine(false, default, default, 0);
             else UpdateAimLine(hasGround, ground, aimDir);
@@ -544,8 +578,15 @@ namespace Blockov.Game
         void QuickSwap()
         {
             if (_grenadeMode) { _grenadeMode = false; _grenadeHoldStart = -1f; _preview.Hide(); return; }
-            byte other = GameSession.Equipped == GameSession.SlotSpecial ? GameSession.SlotPistol : GameSession.SlotSpecial;
-            SwitchWeapon(other);
+            // v17: 방금 들었던 총으로. 없으면 다른 주무기 → 권총
+            byte cur = GameSession.Equipped, to = _lastSlot;
+            if (to == cur || GameSession.GunOf(to) == 0)
+            {
+                to = cur;
+                foreach (byte s in new[] { GameSession.SlotSpecial, GameSession.SlotMain2, GameSession.SlotPistol })
+                    if (s != cur && GameSession.GunOf(s) != 0) { to = s; break; }
+            }
+            SwitchWeapon(to);
         }
 
         void ToggleGrenade()
@@ -593,6 +634,7 @@ namespace Blockov.Game
         void ThrowGrenade(WeaponDef gw, Vector2 tgt)
         {
             _lastThrowTime = Time.time;
+            _view.PlayThrow();
             byte throwId = gw.Id;
             if (GameSession.Grenades > 0) GameSession.Grenades--;
             // 연습장: 칸이 비면 인벤토리의 같은 종류로 채운다 (온라인은 서버 SC_INVENTORY)
@@ -623,29 +665,36 @@ namespace Blockov.Game
             _view.PlayLand();
         }
 
-        public const float ScopeMoveMult = 0.3f, UnscopedJitter = 6f;
+        public const float ScopeMoveMult = 0.3f;
+        byte _lastSlot = GameSession.SlotPistol;
 
         void SwitchWeapon(byte slot)
         {
-            if (slot == GameSession.SlotSpecial && GameSession.SpecialWeaponId == 0) return;
+            if (GameSession.GunOf(slot) == 0) return;
             if (slot == GameSession.Equipped) return;
+            _lastSlot = GameSession.Equipped;
             CancelBandage();
             StopSpin();
             GameSession.Reloading = false;      // v10: 무기를 바꾸면 재장전 취소 (서버와 같음)
             GameSession.Equipped = slot;
-            GameSession.WeaponId = slot == GameSession.SlotSpecial ? GameSession.SpecialWeaponId : GameSession.PistolWeaponId;
+            GameSession.WeaponId = GameSession.GunOf(slot);
             _view.WeaponId = GameSession.WeaponId;
             _nextFireTime = Mathf.Max(_nextFireTime, Time.time + 0.15f);
             NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_SWITCH_WEAPON).WriteByte(slot));
         }
 
-        void UseBandage()
+        /// <summary>v17 소모품 (33.6): level 1 물고기(7) / 2 오징어(8) / 3 새우(9)</summary>
+        void UseHeal(int level)
         {
             if (IsDowned) return;
-            if (_usingBandage || IsRolling || _vs.Air || GameSession.Bandages == 0 || GameSession.Hp >= GameSession.MaxHp) return;
+            var d = GameSession.HealItem(level);
+            if (d == null || _usingBandage || IsRolling || _vs.Air || GameSession.CountInv(d.Id) == 0 || GameSession.Hp >= GameSession.MaxHp) return;
+            if (level >= 2 && GameSession.GearFx(GameSession.Fx.BeakPicky) != null) return;      // 편식
             _usingBandage = true;
             _bandageStart = Time.time;
-            NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_USE_BANDAGE));
+            UseSeconds = GameSession.UseSeconds(d);
+            UsingItem = d.Id;
+            NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_USE_ITEM).WriteByte(d.Id));
             SoundManager.Play(SoundManager.Bandage);
         }
 
@@ -655,11 +704,11 @@ namespace Blockov.Game
         float WalkSpeedNow()
         {
             var mw = GameSession.MyWeapon;
-            return GameSession.MoveSpeed * (mw != null ? mw.MoveMult : 1f) * GameSession.MilitiaMultNow();
+            return GameSession.MoveSpeed * (mw != null ? mw.MoveMult : 1f) * GameSession.MilitiaMultNow() * GameSession.GearWalkMult * GameSession.SlowMult;
         }
 
-        /// <summary>Shift를 누르고 있고 움직이는 중이면 슬라이딩 시작 (누르는 순간의 구르기가 끝난 뒤), 떼면 걷기 속도까지 줄어드는 꼬리로</summary>
-        void UpdateSlideState(bool held, Vector2 worldInput, bool scopeHeld)
+        /// <summary>Shift를 누르고 있고 움직이는 중이면 바로 슬라이딩 시작 (구르는 중이면 끝난 뒤), 떼면 걷기 속도까지 줄어드는 꼬리로</summary>
+        void UpdateSlideState(bool held, Vector2 worldInput, Vector2 rawInput, bool scopeHeld)
         {
             bool can = held && InputEnabled && !IsDowned && !Falling && !_usingBandage && !StationaryFiring && !IsKnockedBack;     // 조준경 중이어도 (슬라이딩 중에는 숄더뷰)
             if (IsDowned || Falling) _slideTail = false;
@@ -669,6 +718,7 @@ namespace Blockov.Game
                 _sliding = true;
                 if (!_slideTail) _slideSpeed = Mathf.Min(walk, GameSession.SlideStartSpeed);       // 느리게 출발해 W로 점점 빨라진다
                 _slideTail = false;
+                _slideLaunchInput = rawInput.y > 0.1f ? Vector2.zero : rawInput;
                 var d = worldInput.normalized;
                 _slideHeading = Mathf.Repeat(Mathf.Atan2(d.x, d.y) * Mathf.Rad2Deg, 360f);
                 _grenadeHoldStart = -1f; _lobHoldStart = -1f;
@@ -691,7 +741,7 @@ namespace Blockov.Game
         void SlideMove(Vector2 rawInput, Vector2 worldInput, bool touch, float dt)
         {
             float walk = WalkSpeedNow();
-            float maxS = walk * GameSession.SprintMultiplier;
+            float maxS = walk * GameSession.SprintMultiplier * GameSession.SlideTopMult;     // v17 지느러미
             if (_sliding)
             {
                 float thr, steer;
@@ -701,10 +751,16 @@ namespace Blockov.Game
                     float want = Mathf.Atan2(worldInput.x, worldInput.y) * Mathf.Rad2Deg;
                     steer = HasMoveInput ? Mathf.Clamp(Mathf.DeltaAngle(_slideHeading, want) / 30f, -1f, 1f) : 0f;
                 }
-                else { thr = rawInput.y; steer = rawInput.x; }
+                else
+                {
+                    if (_slideLaunchInput != Vector2.zero && rawInput != _slideLaunchInput) _slideLaunchInput = Vector2.zero;
+                    bool launch = _slideLaunchInput != Vector2.zero;
+                    thr = launch ? 1f : rawInput.y;
+                    steer = launch ? 0f : rawInput.x;
+                }
                 if (!_vs.Air)
                 {
-                    if (thr > 0.1f) _slideSpeed = Mathf.Min(maxS, _slideSpeed + GameSession.SlideAccel * dt);
+                    if (thr > 0.1f) _slideSpeed = Mathf.Min(maxS, _slideSpeed + GameSession.SlideAccelAt(_slideSpeed) * dt);
                     else if (thr < -0.1f) _slideSpeed = Mathf.Max(0f, _slideSpeed - GameSession.SlideBrakeDecel * dt);
                     else _slideSpeed = Mathf.Max(0f, _slideSpeed - GameSession.SlideCoastDecel * dt);
                 }
@@ -740,7 +796,7 @@ namespace Blockov.Game
             GameSession.Reloading = false;      // v10.2: 구르면 재장전이 끊긴다 (서버와 같음, 20.15)
             // 서버와 같은 계산: 0.25m 단위 직진, 엄폐물(반지름 그대로)에 닿으면 그 앞에서 멈춤
             StopSpin();
-            float dist = GameSession.RollDistance;      // 거리 고정 (GameSession.RollDistance, 서버 roll_distance)
+            float dist = GameSession.RollDistanceNow;   // v17 발 - 스프링.  거리 고정 (GameSession.RollDistance, 서버 roll_distance)
             int steps = Mathf.Max(1, Mathf.CeilToInt(dist / 0.25f));
             float stepLen = dist / steps;
             Vector2 c = _pos;
@@ -753,10 +809,11 @@ namespace Blockov.Game
             _rollFrom = _pos;
             _rollTo = c;
             _rollStart = Time.time;
+            _rollSeconds = GameSession.RollSeconds;
             _stamina = Mathf.Max(0f, _stamina - GameSession.StaminaRoll);
             _staminaUsedAt = Time.time;
             if (_stamina <= 0f) _exhausted = true;
-            _view.PlayRoll(dir);
+            _view.PlayRoll(dir, 0f, _rollSeconds);
             NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_ROLL)
                 .WriteFloat(_pos.x).WriteFloat(_pos.y).WriteFloat(dir.x).WriteFloat(dir.y)
                 .WriteUInt32(SendTimeMs()));
@@ -863,9 +920,9 @@ namespace Blockov.Game
             var net = NetworkManager.Instance;
             uint viewTime = net.ViewTimeMs;
 
-            // 흔들림 (19.2): 조준 방향 ± JitterDeg. 저격총은 조준경 없이 쏘면 ± UnscopedJitter 더 (케로로팡팡)
+            // 흔들림 (19.2): 조준 방향 ± JitterDeg. v17: 저격총의 JitterDeg(30°)는 조준경 없이 쏠 때만, 조준경으로는 0
             Vector2 dir = aimDir;
-            float jit = w.JitterDeg + (CameraRig.IsScopeWeapon(w) && !CameraRig.Scope ? UnscopedJitter : 0f);
+            float jit = CameraRig.IsScopeWeapon(w) && CameraRig.Scope ? 0f : w.JitterDeg;
             if (jit > 0)
             {
                 float j = Random.Range(-jit, jit) * Mathf.Deg2Rad;

@@ -8,6 +8,7 @@ namespace Blockov.Game
     ///  - 맵: 경계벽 + 벽·낮은 구조물(올라설 수 있음)·계단. ObstacleMap.LoadCustom으로 판정, 화면은 여기서 만든다
     ///  - 과녁 5개: 고정 10·20·35m, 좌우로 움직이는 15m·30m. 맞으면 피해 숫자·히트 텍스트, 위에 DPS·합계
     ///  - 진열대: 특수 무기 전 종류 + 수류탄 상자. 2.5m 안에서 F → 바로 장착·탄 보충
+    ///  - 바닥 아이템 전시: 오른쪽 아래 구석에 모든 아이템 (줍기 없음, 다가가면 이름·설명)
     ///  - 판정: 탄은 Projectile(로컬)이 과녁과 충돌하면 Hit, 폭발(유탄 직사·곡사·수류탄)은 Explode가 서버와 같은 감쇠로 계산
     /// 무기 수치는 Resources/Data/weapons.txt (서버 weapons.txt 사본)
     /// </summary>
@@ -135,6 +136,7 @@ namespace Blockov.Game
             BuildScene();
             BuildTargets();
             BuildRack();
+            BuildGroundItems();
         }
 
         ////////////////////////////////////////////////////////////////
@@ -249,7 +251,7 @@ namespace Blockov.Game
         {
             var ids = new List<byte>();
             foreach (var kv in GameSession.Weapons) if (kv.Value.Slot == GameSession.SlotSpecial) ids.Add(kv.Key);
-            ids.Sort();
+            ids.Sort((p, q) => { int c = GameSession.WeaponClass(p).CompareTo(GameSession.WeaponClass(q)); return c != 0 ? c : p.CompareTo(q); });     // v17: 무기군끼리 (균형 · 화력 · 속사)
             // v16 (29.6): 투척(수류탄·연막탄)·방탄복3·가방3 상자
             var gear = new List<byte>();
             foreach (var kv in GameSession.Weapons) if (kv.Value.Kind == 2 || kv.Value.Kind == 3) gear.Add(kv.Key);
@@ -258,7 +260,7 @@ namespace Blockov.Game
             int n = ids.Count + gear.Count;
             if (n == 0) return;
             // 스폰 바로 앞, 가운데 맞춤
-            float step = 1.8f, w = n * step;
+            float step = 1.3f, w = n * step;
             var start = new Vector2(SpawnPos.x - (n - 1) * step * 0.5f, SpawnPos.y + 2.5f);
             Box("WeaponRack", new Vector3(start.x + (w - step) * 0.5f, 0.35f, start.y), new Vector3(w, 0.7f, 0.9f), new Color(0.35f, 0.27f, 0.2f), false, null);
             for (int i = 0; i < n; i++)
@@ -269,6 +271,36 @@ namespace Blockov.Game
                     ? Box("GearCrate", new Vector3(p.x, 0.95f, p.y), new Vector3(0.7f, 0.5f, 0.5f), CrateColor(gear[i - ids.Count]), false, null)
                     : Box("RackGun", new Vector3(p.x, 1.05f, p.y), GunScale(ids[i]), new Color(0.2f, 0.22f, 0.25f), false, null);
                 _rack.Add(new RackItem { Pos = p, WeaponId = crate ? gear[i - ids.Count] : ids[i], Model = model.transform, Crate = crate });
+            }
+        }
+
+        /// <summary>바닥 아이템 전시 (사격선 오른쪽 구석): items.txt의 모든 아이템을 종류별로 줄 세운다. 줄 간격은 쿼터뷰에서 앞뒤 아이콘이 겹치지 않는 거리</summary>
+        void BuildGroundItems()
+        {
+            if (_gc == null || _gc.Ground == null) return;
+            const int Cols = 18;
+            const float Left = 70f, Step = 1.6f, RowGap = 2.4f;
+            var groups = new (string name, byte[] cats)[]
+            {
+                ("총기", new[] { Blockov.Net.NetConst.CatGun }),
+                ("소모품 · 장비", new[] { Blockov.Net.NetConst.CatThrow, Blockov.Net.NetConst.CatHeal, Blockov.Net.NetConst.CatVest, Blockov.Net.NetConst.CatBag }),
+                ("무기 악세서리", new[] { Blockov.Net.NetConst.CatAcc }),
+                ("방탄복 · 가방 악세서리", new[] { Blockov.Net.NetConst.CatAccVest, Blockov.Net.NetConst.CatAccBag }),
+                ("보조장비", new[] { Blockov.Net.NetConst.CatGear }),
+            };
+            float z = 1.5f;
+            foreach (var g in groups)
+            {
+                var ids = new List<byte>();
+                foreach (var kv in GameSession.Items) if (System.Array.IndexOf(g.cats, kv.Value.Cat) >= 0) ids.Add(kv.Key);
+                if (ids.Count == 0) continue;
+                bool gun = g.cats[0] == Blockov.Net.NetConst.CatGun;
+                if (gun) ids.Sort((p, q) => { int c = GameSession.WeaponClass(p).CompareTo(GameSession.WeaponClass(q)); return c != 0 ? c : p.CompareTo(q); });     // 무기군끼리
+                else ids.Sort();
+                _floorLabels.Add((new Vector3(X0 + Left - 2f, 0f, Z0 + z), g.name));
+                for (int i = 0; i < ids.Count; i++)
+                    _gc.Ground.PlaceLocal(ids[i], new Vector2(X0 + Left + i % Cols * Step, Z0 + z + i / Cols * RowGap));
+                z += ((ids.Count - 1) / Cols + 1) * RowGap + (gun ? 0.5f : 0f);      // 총 아이콘은 더 크다
             }
         }
 
@@ -283,15 +315,7 @@ namespace Blockov.Game
 
         static Vector3 GunScale(byte id)
         {
-            switch (id)
-            {
-                case 2: return new Vector3(0.3f, 0.24f, 1.1f);
-                case 3: return new Vector3(0.14f, 0.14f, 1.7f);
-                case 4: return new Vector3(0.3f, 0.28f, 1.35f);
-                case 5: return new Vector3(0.16f, 0.16f, 1.3f);
-                case 6: return new Vector3(0.32f, 0.32f, 1.2f);
-                default: return new Vector3(0.18f, 0.18f, 0.9f);
-            }
+            return CharacterView.GunSize(id);
         }
 
         ////////////////////////////////////////////////////////////////
@@ -376,6 +400,7 @@ namespace Blockov.Game
                 // 서버 CS_TAKE_RACK과 같게: 슬롯 1 교체·바로 장착·탄창 가득 (같은 무기면 탄창만)
                 if (_gc.Local != null) { _gc.Local.CancelBandagePublic(); _gc.Local.StopSpin(); }
                 GameSession.Reloading = false;
+                GameSession.SetEquipLocal(Blockov.Net.NetConst.EquipW1, w.Id, 0);
                 GameSession.SpecialWeaponId = w.Id;
                 GameSession.Equipped = GameSession.SlotSpecial;
                 GameSession.WeaponId = w.Id;
@@ -443,7 +468,7 @@ namespace Blockov.Game
                 {
                     var sp = cam.WorldToScreenPoint(fl.pos);
                     if (sp.z < 0) continue;
-                    UiKit.ShadowLabel(new Rect(sp.x - 60, Screen.height - sp.y - UiKit.Px(10), 120, UiKit.Px(20)), fl.text, label, new Color(1f, 1f, 0.85f, 0.9f));
+                    UiKit.ShadowLabel(new Rect(sp.x - UiKit.Px(120), Screen.height - sp.y - UiKit.Px(10), UiKit.Px(240), UiKit.Px(20)), fl.text, label, new Color(1f, 1f, 0.85f, 0.9f));
                 }
                 var name = UiKit.Sized(UiKit.LabelCenter, 14);
                 var dps = new GUIStyle(UiKit.Sized(UiKit.LabelCenter, 17)) { fontStyle = FontStyle.Bold, richText = true };

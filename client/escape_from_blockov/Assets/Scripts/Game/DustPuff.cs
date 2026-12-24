@@ -9,7 +9,12 @@ namespace Blockov.Game
         const float Life = 0.5f;
         float _born, _size;
 
-        public static void Spawn(Vector3 feet, float size)
+        Vector3 _drift;
+
+        public static void Spawn(Vector3 feet, float size) => Spawn(feet, size, DustColor);
+
+        /// <summary>색·흩어지는 속도를 정해서 (슬라이딩 눈가루)</summary>
+        public static void Spawn(Vector3 feet, float size, Color color, Vector3 drift = default)
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             Destroy(go.GetComponent<Collider>());
@@ -17,14 +22,15 @@ namespace Blockov.Game
             var r = go.GetComponent<Renderer>();
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             var mpb = new MaterialPropertyBlock();
-            mpb.SetColor("_BaseColor", DustColor);
-            mpb.SetColor("_Color", DustColor);
+            mpb.SetColor("_BaseColor", color);
+            mpb.SetColor("_Color", color);
             r.SetPropertyBlock(mpb);
             go.name = "DustPuff";
             go.transform.position = feet + new Vector3(Random.Range(-0.2f, 0.2f), 0.25f, Random.Range(-0.2f, 0.2f));
             var d = go.AddComponent<DustPuff>();
             d._born = Time.time;
             d._size = size;
+            d._drift = drift;
             go.transform.localScale = Vector3.one * size * 0.5f;
         }
 
@@ -41,7 +47,7 @@ namespace Blockov.Game
             if (t >= 1f) { Destroy(gameObject); return; }
             float s = _size * (t < 0.3f ? Mathf.Lerp(0.5f, 1f, t / 0.3f) : Mathf.Lerp(1f, 0.05f, (t - 0.3f) / 0.7f));
             transform.localScale = Vector3.one * s;
-            transform.position += Vector3.up * Time.deltaTime * 0.6f;
+            transform.position += (Vector3.up * 0.6f + _drift) * Time.deltaTime;
         }
     }
 }

@@ -51,6 +51,7 @@ BattleContent::BattleContent(int roomNo, const GameConfig& cfg, const WeaponTabl
 	  m_rng((unsigned)(roomNo * 7919 + timeGetTime())),
 	  m_bagCells(MapConst::SectorCells)
 {
+	m_groundCells.resize(MapConst::SectorCells);     // v17 (33장)
 	const auto& covers = m_obstacles.Covers();
 	m_coverHp.resize(covers.size());
 	m_coverDestroyed.assign(covers.size(), 0);
@@ -154,7 +155,7 @@ void BattleContent::OnEnter(unsigned long long sessionHandle, void* completionKe
 	p->scoreReachedTick = now;
 	p->moveBudget = m_cfg.moveSpeed;    // 시작 시 1초치
 	p->fireTokens = FIRE_TOKEN_CAP;
-	p->slotReadyAt[0] = p->slotReadyAt[1] = now;
+	p->slotReadyAt[0] = p->slotReadyAt[1] = p->slotReadyAt[2] = now;
 	GiveSpawnLoadout(p);      // v16 (29장): 장비·인벤토리 초기화 + 붕대·수류탄·start_items
 	RefillAmmo(p);
 	p->spinning = false;
@@ -270,7 +271,7 @@ void BattleContent::SendEnterSequence(GamePlayer* p)
 			W16(w, d.fireIntervalMs); WF(w, d.projectileRadius); W16(w, d.magazineSize);
 			W16(w, d.reloadMs); WF(w, d.spreadDeg); W8(w, d.pellets); W8(w, d.pierce);
 			WF(w, d.jitterDeg); W16(w, d.durability); W8(w, d.slot);   // v6 (36B, v10 무기표는 내구도 0)
-			W8(w, d.kind); W8(w, (uint8_t)std::min(255.0f, d.blastRadius * 10.0f + 0.5f));     // v13: 예약 2B → kind, 폭발 반경(0.1m) (25장)
+			W8(w, (uint8_t)(d.kind | (d.cls << 4))); W8(w, (uint8_t)std::min(255.0f, d.blastRadius * 10.0f + 0.5f));     // v13: 예약 2B → kind, 폭발 반경(0.1m) (25장)
 			WF(w, d.moveMult); W16(w, d.spinUpMs);                               // v10 (42B)
 		}
 		SendTo(p, w);
@@ -304,6 +305,7 @@ void BattleContent::SendEnterSequence(GamePlayer* p)
 	std::vector<uint32_t> bags;
 	CollectBagsInView(p->sectorX, p->sectorY, bags);
 	SendContainerCreate(p, bags);
+	SendGroundDiff(p, -1, -1, p->sectorX >= 0 ? p->sectorX : p->obsX, p->sectorX >= 0 ? p->sectorY : p->obsY);     // v17 바닥 아이템 (33장)
 	for (auto& kv : m_containers)
 		if (kv.second.type == CONTAINER_AIRDROP) SendAirdrop(self, kv.second, false);
 	// 3-2) PT_SC_AIRDROP_FORECAST (예고 중이면), PT_SC_COVER_STATE (파괴된 엄폐물 전부)
@@ -440,6 +442,8 @@ void BattleContent::OnRecv(unsigned long long sessionHandle, char* payload, int 
 		CancelRevivingBy(p, now);
 		HandleBandage(p, now);
 		break;
+	case PT_CS_USE_ITEM: { uint8_t id = r.U8(); CancelRevivingBy(p, now); HandleUseItem(p, id, now); break; }     // v17
+	case PT_CS_PICKUP: HandlePickup(p, r.U32(), now); break;
 	case PT_CS_OPEN_CONTAINER:
 		HandleOpen(p, r.U32(), now);
 		break;
@@ -516,6 +520,8 @@ int BattleContent::ExpectedLen(uint16_t type)
 	case PT_CS_LOB: return LEN_CS_LOB;
 	case PT_CS_BR_DROP: return LEN_CS_BR_DROP;
 	case PT_CS_ITEM_MOVE: return LEN_CS_ITEM_MOVE;
+	case PT_CS_PICKUP: return LEN_CS_PICKUP;
+	case PT_CS_USE_ITEM: return LEN_CS_USE_ITEM;
 	default: return -2;
 	}
 }
@@ -567,7 +573,7 @@ void BattleContent::HandleMove(GamePlayer* p, PayloadReader& r, uint32_t now)
 		float speed = sqrtf(vx * vx + vz * vz);
 		// v10: 달리기 없음. 무기 이동속도 배율 × 민병대 (20.3, 20.5), 빈사는 기어가기 속도
 		float mult = p->IsDowned() ? 1.0f : AllowedSpeedMult(p, now);
-		float maxSpeed = p->IsDowned() ? m_cfg.downedSpeed : m_cfg.moveSpeed * m_cfg.sprintMultiplier * mult;
+		float maxSpeed = p->IsDowned() ? m_cfg.downedSpeed : m_cfg.moveSpeed * m_cfg.sprintMultiplier * mult * SlideTopMult(p, now);     // v17 지느러미
 		if (speed > maxSpeed * 1.1f) { viol = VIOL_MOVE_SPEED; p->lastViolValue = speed; p->lastViolLimit = maxSpeed * 1.1f; }
 		p->sprinting = !p->IsDowned() && speed > m_cfg.moveSpeed * mult * 1.05f;     // sprint_multiplier 1이면 달리기 없음
 		p->lastMoveSpeed = speed;          // v17: 슬라이딩(30장)은 sprint_multiplier 속도까지
@@ -623,6 +629,7 @@ void BattleContent::HandleMove(GamePlayer* p, PayloadReader& r, uint32_t now)
 	p->vx = clamped ? 0 : vx;
 	p->vz = clamped ? 0 : vz;
 	p->aim = NormalizeAngle(aim);
+	const float moveSpeedNow = sqrtf(vx * vx + vz * vz);
 	const uint32_t moveTime = ValidateSendTime(sendTime, now, p);    // v12: 원격 보간·되감기 기준 시각
 	p->lastMoveRecvAt = now;
 	p->RecordHistory(moveTime);
@@ -652,6 +659,7 @@ void BattleContent::HandleMove(GamePlayer* p, PayloadReader& r, uint32_t now)
 		W16(pkt, seq);
 		SendTo(p, pkt);
 	}
+	if (!p->IsDowned()) BellyBump(p, moveSpeedNow, now);     // v17 깃털 - 배치기 (33.5)
 }
 
 void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
@@ -699,12 +707,14 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 		p->ignoredHits++;
 		return;
 	}
+	const GunStats gs = StatsOf(p, p->equipped);     // v17 악세서리 적용 수치 (33장)
+	if (gs.fx & GUNFX_LOB_ONLY) { p->lastShotSeq = shotSeq; p->ignoredHits++; return; }     // 곡사포: 직사 불가 (클라가 막는다)
 	// v10 탄창·예열 (20.2): 탄 없음·재장전 중·예열 덜 됨이면 위반으로 세지 않고 버리고 SC_AMMO로 보정
 	{
-		int si = p->equipped == SLOT_SPECIAL ? 0 : 1;
+		int si = SlotIndex(p->equipped);
 		FinishReloadIfDone(p, now);
 		bool spinOk = w->spinUpMs == 0 || (p->spinning && TimeDiff(now, p->spinStart) >= (int)w->spinUpMs - 150);
-		if ((w->magazineSize > 0 && (p->reloading || p->ammo[si] == 0)) || !spinOk || !SlotCooldownOk(p, si, w, now))
+		if ((w->magazineSize > 0 && (p->reloading || p->ammo[si] == 0)) || !spinOk || !SlotCooldownOk(p, si, gs.intervalMs, now))
 		{
 			p->lastShotSeq = shotSeq;
 			p->ignoredHits++;
@@ -734,7 +744,7 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 			p->equipped = SLOT_PISTOL;
 			p->weaponId = (uint8_t)m_cfg.defaultWeaponId;
 			const WeaponDef* pw = m_weapons.Find(p->weaponId);
-			if (pw) p->fireTokens = std::min(p->fireTokens, FireTokenCap(pw));
+			if (pw) p->fireTokens = std::min(p->fireTokens, FireTokenCap(pw->fireIntervalMs));
 			SendInventory(p);
 		}
 	}
@@ -752,6 +762,9 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 	s.groundStop = m_obstacles.BulletGroundStop(ox, oz, s.y0, s.slope, dx, dz, w->range);
 	s.viewTime = viewTime;
 	s.recvTime = now;
+	s.damage = gs.damage; s.spreadDeg = gs.spreadDeg; s.fx = gs.fx; s.sticky = gs.sticky;
+	if ((gs.fx & GUNFX_QUICKDRAW) && p->quickReady) s.damage = (uint16_t)lroundf(gs.damage * 1.3f);     // 총잡이 첫 발
+	p->quickReady = false;
 
 	std::vector<unsigned long long> hs;
 	CollectRecipients(p->sectorX, p->sectorY, p, hs);
@@ -783,6 +796,7 @@ void BattleContent::HandleFire(GamePlayer* p, PayloadReader& r, uint32_t now)
 		b.x = ox + dx * bd; b.z = oz + dz * bd; b.y = by;
 		b.shooterId = p->playerId; b.shooterTeam = p->team; b.weaponId = weaponId; b.shotSeq = shotSeq;
 		b.direct = true; b.done = false; b.ignoreCover = -1;
+		b.damage = s.damage; b.radius = gs.blastRadius; b.fx = gs.fx; b.sticky = gs.sticky;
 		m_blasts.push_back(b);
 	}
 }
@@ -815,7 +829,7 @@ void BattleContent::HandleHitReport(GamePlayer* p, PayloadReader& r, int count, 
 			}
 			p->FindShot(shotSeq)->coverHit[pellet] = 1;
 			if (w->Explosive()) { DirectBlast(p, shotSeq, hx, hz, p->y + 1.0f, coverId, now); continue; }     // v13 유탄 직사 (25.2)
-			DamageCover(coverId, w->damage, now);
+			DamageCover(coverId, p->FindShot(shotSeq)->damage, now);
 			continue;
 		}
 
@@ -832,7 +846,10 @@ void BattleContent::HandleHitReport(GamePlayer* p, PayloadReader& r, int count, 
 		ShotRecord* s = p->FindShot(shotSeq);
 		s->hitTargets[pellet][s->hitCount[pellet]++] = targetId;
 		if (w->Explosive()) { DirectBlast(p, shotSeq, hx, hz, target->y + 1.0f, -1, now); continue; }      // v13 유탄 직사 (25.2)
-		ApplyDamage(p, target, shotSeq, w->damage, now);
+		// v17: 쏜 순간의 피해 + 기폭, 맞은 뒤 화상·끈끈이·테이저 (33장)
+		const uint16_t bonus = DetonateBonus(target, s->fx);
+		ApplyDamage(p, target, shotSeq, s->damage, now, bonus);
+		if (target->IsAlive()) ApplyOnHit(p, target, bonus ? (uint8_t)(s->fx & ~GUNFX_INCENDIARY) : s->fx, s->sticky, now);
 	}
 }
 
@@ -879,7 +896,7 @@ int BattleContent::ValidateHit(GamePlayer* shooter, uint32_t shotSeq, uint8_t pe
 		float cosA = (rx * s->dx + rz * s->dz) / dist;
 		cosA = Clampf(cosA, -1.0f, 1.0f);
 		float angleDeg = acosf(cosA) * 180.0f / PI;
-		if (angleDeg > w->spreadDeg * 0.5f + 3.0f) return VIOL_HIT_ANGLE;
+		if (angleDeg > s->spreadDeg * 0.5f + 3.0f) return VIOL_HIT_ANGLE;
 	}
 
 	// 8. 과거 위치 일치 (대상 이력이 아직 없는 시각이면 판정 불가 → 세지 않음)
@@ -934,7 +951,7 @@ int BattleContent::ValidateCoverHit(GamePlayer* shooter, uint32_t shotSeq, uint8
 	{
 		float cosA = Clampf((rx * s->dx + rz * s->dz) / dist, -1.0f, 1.0f);
 		float angleDeg = acosf(cosA) * 180.0f / PI;
-		if (angleDeg > w->spreadDeg * 0.5f + 3.0f) return VIOL_HIT_ANGLE;
+		if (angleDeg > s->spreadDeg * 0.5f + 3.0f) return VIOL_HIT_ANGLE;
 	}
 	if (m_obstacles.DistanceToCover(coverId, hx, hz) > w->projectileRadius + 0.75f) return VIOL_HIT_POSITION;
 	if (m_obstacles.SegmentBlocked(s->ox, s->oz, hx, hz, true, m_coverDestroyed.data(), coverId)) return VIOL_HIT_WALL;
@@ -952,6 +969,7 @@ void BattleContent::DamageCover(int coverId, uint16_t damage, uint32_t now)
 	if (BrNoCombat()) return;
 	const ObstacleMap::Cover& c = m_obstacles.Covers()[coverId];
 	uint8_t hp = m_coverHp[coverId];
+	if (m_cfg.coverDamageMult != 1.0f) damage = (uint16_t)std::max(1L, lroundf(damage * m_cfg.coverDamageMult));     // v17 체력 300 기준 피해 -> 엄폐물
 	hp = (hp > damage) ? (uint8_t)(hp - damage) : 0;
 	m_coverHp[coverId] = hp;
 
@@ -1036,11 +1054,11 @@ void BattleContent::SendCoverStates(const std::vector<unsigned long long>& hs, c
 ////////////////////////////////////////////////////////////////////////
 // 규칙
 ////////////////////////////////////////////////////////////////////////
-void BattleContent::ApplyDamage(GamePlayer* shooter, GamePlayer* victim, uint32_t shotSeq, uint16_t damage, uint32_t now)
+void BattleContent::ApplyDamage(GamePlayer* shooter, GamePlayer* victim, uint32_t shotSeq, uint16_t damage, uint32_t now, uint16_t bonus)
 {
 	if (BrNoCombat() || victim->Falling()) return;
 	if (shooter && shooter != victim) { victim->lastAttackerId = shooter->playerId; victim->lastAttackedAt = now; }     // 자기장 사망 처치자 (26.3)
-	damage = ArmorReduce(victim, damage);     // v16 방탄복 (29.3)
+	damage = (uint16_t)(ArmorReduce(victim, damage) + bonus);     // v16 방탄복 (29.3), v17 기폭 추가 피해는 줄지 않음
 	// 빈사면 빈사 체력이 줄고 (SC_DAMAGE.VictimHP = 빈사 체력), 아니면 체력
 	if (victim->IsDowned()) victim->downedHp = std::max(0.0f, victim->downedHp - (float)damage);
 	else
@@ -1192,6 +1210,7 @@ void BattleContent::Kill(GamePlayer* victim, GamePlayer* killer, uint32_t now)
 	ReleaseCapture(victim);
 	m_sectors.Remove(victim);
 	CancelBandage(victim);
+	ClearStatus(victim);
 	victim->openContainerId = 0;
 	CreateBag(victim, now);     // 사망 위치에 가방 (6.5)
 	victim->state = PlayerState::Dead;
@@ -1209,6 +1228,12 @@ void BattleContent::Kill(GamePlayer* victim, GamePlayer* killer, uint32_t now)
 	if (killer)
 	{
 		killer->kills += 1;
+		// v17 깃털 - 과시: 처치하면 바로 회복
+		if (const ItemDef* sf = GearFx(killer, FX_FEATHER_SHOWOFF); sf && killer->IsAlive() && killer->hp < killer->maxHp)
+		{
+			killer->hp = (uint16_t)std::min<int>(killer->maxHp, killer->hp + sf->v2);
+			SendHp(killer);
+		}
 		AddScore(killer, m_cfg.scoreKill, now);
 	}
 
@@ -1313,6 +1338,7 @@ void BattleContent::ChangeSector(GamePlayer* p, int nsx, int nsy)
 	if (!obsRemoved.empty()) Multicast(obsRemoved, BuildDeleteOne(p));
 	if (!obsAdded.empty()) Multicast(obsAdded, BuildCreateOne(p));
 
+	SendGroundDiff(p, osx, osy, nsx, nsy);     // v17 바닥 아이템 (33장)
 	// 가방 시야 diff (6.5)
 	{
 		std::vector<uint32_t> oldBags, newBags, bagRemoved, bagAdded;
@@ -1429,7 +1455,7 @@ void BattleContent::OnUpdate(float deltaTime)
 		if (p->exhausted && p->stamina >= m_cfg.staminaResume) p->exhausted = false;
 
 		// 이동 예산 (11.1). 지친 상태면 걷기 속도 기준
-		const float maxSpeed = m_cfg.moveSpeed * m_cfg.sprintMultiplier * AllowedSpeedMult(p, now);   // v10: 무기 배율 × 민병대
+		const float maxSpeed = m_cfg.moveSpeed * m_cfg.sprintMultiplier * AllowedSpeedMult(p, now) * SlideTopMult(p, now);   // v10: 무기 배율 × 민병대, v17 지느러미
 		FinishReloadIfDone(p, now);
 		if (!m_br && !InWarResult()) UpdateZoneEffects(p, now);
 		const float refill = p->exhausted ? m_cfg.moveSpeed : maxSpeed;
@@ -1438,22 +1464,18 @@ void BattleContent::OnUpdate(float deltaTime)
 		// 사격 토큰 (11.2)
 		const WeaponDef* w = m_weapons.Find(p->weaponId);
 		if (w)
-			p->fireTokens = std::min(FireTokenCap(w), p->fireTokens + dt * (1000.0f / w->fireIntervalMs) * 1.1f);
+		{
+			const int iv = StatsOf(p, p->equipped).intervalMs;     // v17 악세서리 적용
+			p->fireTokens = std::min(FireTokenCap(iv), p->fireTokens + dt * (1000.0f / iv) * 1.1f);
+		}
 
 		// 구르기 종료
 		if (p->rolling && TimeDiff(now, p->rollUntil) >= 0) p->rolling = false;
 
-		// 붕대 완료 (6.2)
-		if (p->usingBandage && TimeDiff(now, p->bandageUntil) >= 0)
-		{
-			CancelBandage(p);
-			if (p->hp < p->maxHp && !p->disconnecting && RemoveItem(p, m_weapons.Items().BandageId(), 1))
-			{
-				p->hp = (uint16_t)std::min<int>(p->maxHp, p->hp + m_cfg.bandageHeal);
-				SendHp(p);
-				SendInventory(p);
-			}
-		}
+		// 소모품 완료 (6.2, v17 33.6)
+		if (p->usingBandage && TimeDiff(now, p->bandageUntil) >= 0) FinishUseItem(p, now);
+		UpdateStatus(p, now);
+		if (p->IsDead() || p->IsDowned()) continue;     // 화상으로 쓰러짐
 
 		// 정지 중 이력 보충 (10.5)
 		if (NeedHistoryRefill(p, now))
@@ -1465,6 +1487,12 @@ void BattleContent::OnUpdate(float deltaTime)
 	{
 		m_lastSecondTick = now;
 		m_smokes.erase(std::remove_if(m_smokes.begin(), m_smokes.end(), [now](const Smoke& s) { return TimeDiff(now, s.end) >= 0; }), m_smokes.end());     // v16
+		if (!m_br && !m_ground.empty())
+		{
+			std::vector<uint32_t> gone;     // v17 진영전에서 버린 것은 1분 뒤 사라진다
+			for (auto& kv : m_ground) if (kv.second.expireAt && TimeDiff(now, kv.second.expireAt) >= 0) gone.push_back(kv.first);
+			for (uint32_t id : gone) RemoveGround(id);
+		}
 		for (auto& kv : m_players)
 		{
 			GamePlayer* p = kv.second;
@@ -1596,11 +1624,11 @@ void BattleContent::OnRelease(unsigned long long sessionHandle, SESSION_LEAVE_CO
 ////////////////////////////////////////////////////////////////////////
 // v6: 구르기 · 무기 전환 · 붕대 · 가방 · 에어드랍 (game-spec 6)
 ////////////////////////////////////////////////////////////////////////
-float BattleContent::FireTokenCap(const WeaponDef* w) const
+float BattleContent::FireTokenCap(int intervalMs) const
 {
 	// 연사 간격이 긴 무기는 토큰을 적게 쌓는다 (전환 직후 연속 발사 방지). 권총(250ms) = 3
-	if (w == nullptr) return FIRE_TOKEN_CAP;
-	return Clampf(1.0f + 500.0f / (float)w->fireIntervalMs, 1.0f, FIRE_TOKEN_CAP);
+	if (intervalMs <= 0) return FIRE_TOKEN_CAP;
+	return Clampf(1.0f + 500.0f / (float)intervalMs, 1.0f, FIRE_TOKEN_CAP);
 }
 
 void BattleContent::HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now)
@@ -1615,6 +1643,7 @@ void BattleContent::HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now)
 		CountCheat(p, now, VIOL_ROLL_DIR);
 		return;
 	}
+	if (GearFx(p, FX_FOOT_DUCK)) { SendCorrect(p, 0); return; }     // v17 오리발: 구르기 불가 (클라가 막는다, 위반 아님)
 	CancelReload(p);	// v10.2: 구르면 재장전이 끊긴다 (클라는 보내기 전에 끊음, 20.15)
 	// v9 스태미나 (19.17-3): 쿨타임 대신 stamina_roll 필요 (지연 여유 8). 거부 시 서버 위치로 보정
 	if (p->rolling || p->stamina < m_cfg.staminaRoll - 8.0f)
@@ -1651,7 +1680,8 @@ void BattleContent::HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now)
 
 	// 도착점: 0.25m 단위로 전진, 엄폐물(반지름 그대로)에 닿으면 그 앞에서 멈춤 (클라 LocalPlayerController와 동일)
 	// v10: roll_distance > 0이면 거리 고정 (20.1), 0이면 이전 규칙 (이동속도 × roll_speed_mult)
-	const float speed = m_cfg.rollDistance > 0 ? m_cfg.rollDistance * 1000.0f / (float)std::max(1, m_cfg.rollMs) : m_cfg.moveSpeed * m_cfg.rollSpeedMult;
+	const ItemDef* spring = GearFx(p, FX_FOOT_SPRING);     // v17 발 - 스프링: 거리만 늘어난다 (시간 그대로)
+	const float speed = (spring ? 1.0f + spring->v2 / 100.0f : 1.0f) * (m_cfg.rollDistance > 0 ? m_cfg.rollDistance * 1000.0f / (float)std::max(1, m_cfg.rollMs) : m_cfg.moveSpeed * m_cfg.rollSpeedMult);
 	StopSpin(p);
 	const float dist = speed * (float)m_cfg.rollMs / 1000.0f;
 	int steps = std::max(1, (int)ceilf(dist / 0.25f));
@@ -1687,7 +1717,10 @@ void BattleContent::HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now)
 	// v12: 이력 시각은 클라 송신 시각(검증값) 기준 - 이동 이력·원격 보간과 같은 시간축. 구르기 판정(rollUntil)은 서버 수신 시각 그대로
 	const uint32_t rollTime = ValidateSendTime(sendTime, now, p);
 	p->lastMoveRecvAt = now;
-	p->history.Add(rollTime, ox, oz, dx * speed, dz * speed, p->y);
+	// v19 (32.5): 단계가 꺾이는 점마다 기록 -> 직선 보간이 클라의 구르기 움직임(RollProgress)과 같아진다
+	const float rollMsF = (float)m_cfg.rollMs;
+	p->history.Add(rollTime, ox, oz, 0, 0, p->y);
+	p->history.Add(rollTime + (uint32_t)(rollMsF * ROLL_DASH_TIME), ox + (cx - ox) * ROLL_DASH_DIST, oz + (cz - oz) * ROLL_DASH_DIST, 0, 0, p->y);
 	p->history.Add(rollTime + (uint32_t)m_cfg.rollMs, cx, cz, 0, 0, p->y);
 	p->x = cx; p->z = cz;
 	p->vx = p->vz = 0;
@@ -1712,10 +1745,10 @@ void BattleContent::HandleRoll(GamePlayer* p, PayloadReader& r, uint32_t now)
 
 void BattleContent::HandleSwitch(GamePlayer* p, uint8_t slot, uint32_t now)
 {
-	if (slot != SLOT_SPECIAL && slot != SLOT_PISTOL) { CountCheat(p, now, VIOL_SLOT); return; }
+	if (slot != SLOT_SPECIAL && slot != SLOT_PISTOL && slot != SLOT_MAIN2) { CountCheat(p, now, VIOL_SLOT); return; }
 	CancelBandage(p);
 	ReleaseCapture(p);
-	if (slot == SLOT_SPECIAL && p->specialWeaponId == 0)
+	if (GunIdOf(p, slot) == 0)
 	{
 		SendInventory(p);   // 클라 상태 불일치(내구도 소진 직후 등) → 재동기화
 		return;
@@ -1724,16 +1757,15 @@ void BattleContent::HandleSwitch(GamePlayer* p, uint8_t slot, uint32_t now)
 	CancelReload(p);    // v10: 무기를 바꾸면 재장전 취소, 예열 멈춤 (20.2)
 	StopSpin(p);
 	p->equipped = slot;
-	p->weaponId = (slot == SLOT_SPECIAL) ? p->specialWeaponId : (uint8_t)m_cfg.defaultWeaponId;
-	p->fireTokens = std::min(p->fireTokens, FireTokenCap(m_weapons.Find(p->weaponId)));
+	p->weaponId = GunIdOf(p, slot);
+	OnGunChanged(p);
+	p->quickReady = (StatsOf(p, slot).fx & GUNFX_QUICKDRAW) != 0;     // 총잡이 (33.3)
 }
 
+// 예전 붕대 패킷 = 물고기 (더미·테스트). v17부터 클라는 CS_USE_ITEM을 보낸다
 void BattleContent::HandleBandage(GamePlayer* p, uint32_t now)
 {
-	if (p->usingBandage || CountItem(p, m_weapons.Items().BandageId()) == 0 || p->hp >= p->maxHp || p->rolling) return;
-	ReleaseCapture(p);
-	p->usingBandage = true;
-	p->bandageUntil = now + (uint32_t)m_cfg.bandageMs;
+	HandleUseItem(p, m_weapons.Items().BandageId(), now);
 }
 
 void BattleContent::HandleOpen(GamePlayer* p, uint32_t id, uint32_t now)
@@ -1803,6 +1835,14 @@ void BattleContent::CreateBag(GamePlayer* victim, uint32_t now)
 	if (!m_br && lifetime <= 0) { ClearInventory(victim); return; }      // 진영전 bag_lifetime_ms 0 = 가방 없음
 	Container c{};
 	if (victim->specialWeaponId) { ItemStack g; g.id = victim->specialWeaponId; g.count = 1; g.dur = victim->specialDurability; memcpy(g.acc, victim->accW1, ACC_SLOTS); c.items.push_back(g); }
+	if (victim->main2Id) { ItemStack g; g.id = victim->main2Id; g.count = 1; memcpy(g.acc, victim->accM2, ACC_SLOTS); c.items.push_back(g); }
+	{
+		// v17: 권총도 악세서리가 있거나 기본 권총이 아니면 남긴다
+		bool any = victim->pistolId != 0 && victim->pistolId != (uint8_t)m_cfg.defaultWeaponId;
+		for (uint8_t a : victim->accW2) any = any || a != 0;
+		if (any) { ItemStack g; g.id = GunIdOf(victim, SLOT_PISTOL); g.count = 1; memcpy(g.acc, victim->accW2, ACC_SLOTS); c.items.push_back(g); }
+	}
+	for (const auto& g : victim->gear) if (!g.Empty()) c.items.push_back(g);
 	if (!victim->throwStack.Empty()) c.items.push_back(victim->throwStack);
 	if (!victim->vest.Empty()) c.items.push_back(victim->vest);
 	if (!victim->bag.Empty()) c.items.push_back(victim->bag);
@@ -2225,16 +2265,20 @@ void BattleContent::HandleLob(GamePlayer* p, PayloadReader& r, uint32_t now)
 	float dist = sqrtf(ddx * ddx + ddz * ddz);
 	if (dist > w->range + 0.5f) { CountCheat(p, now, VIOL_LOB_RANGE); return; }
 
+	GunStats gs;                                     // v17 (33장)
+	gs.damage = w->damage; gs.blastRadius = w->blastRadius;
 	if (w->kind == WEAPON_KIND_LAUNCHER)
 	{
 		// 유탄 곡사: 장착 무기·탄창·연사 규칙은 CS_FIRE와 같다
 		if (weaponId != p->weaponId) { CountCheat(p, now, VIOL_FIRE_WEAPON); return; }
 		if (shotSeq <= p->lastShotSeq) { CountCheat(p, now, VIOL_FIRE_SEQ); return; }
 		if (p->fireTokens < 1.0f) { CountCheat(p, now, VIOL_FIRE_RATE); return; }
-		int si = p->equipped == SLOT_SPECIAL ? 0 : 1;
+		int si = SlotIndex(p->equipped);
 		FinishReloadIfDone(p, now);
 		if (w->magazineSize > 0 && (p->reloading || p->ammo[si] == 0)) { p->lastShotSeq = shotSeq; SendAmmo(p, p->equipped); return; }
-		if (!SlotCooldownOk(p, si, w, now)) { p->lastShotSeq = shotSeq; p->ignoredHits++; return; }
+		gs = StatsOf(p, p->equipped);
+		if ((gs.fx & GUNFX_DIRECT_ONLY) || dist > std::min(w->range, VIEW_LOB_LIMIT - gs.blastRadius) + 0.5f) { p->lastShotSeq = shotSeq; p->ignoredHits++; return; }     // 직사포·곡사 최대 거리 (클라가 막는다)
+		if (!SlotCooldownOk(p, si, gs.intervalMs, now)) { p->lastShotSeq = shotSeq; p->ignoredHits++; return; }
 		if (w->magazineSize > 0) p->ammo[si]--;
 		p->fireTokens -= 1.0f;
 		p->lastShotSeq = shotSeq;
@@ -2268,6 +2312,7 @@ void BattleContent::HandleLob(GamePlayer* p, PayloadReader& r, uint32_t now)
 	b.x = lx; b.z = lz; b.y = ly + 0.3f;
 	b.shooterId = p->playerId; b.shooterTeam = p->team; b.weaponId = weaponId; b.shotSeq = shotSeq;
 	b.direct = false; b.done = false; b.ignoreCover = -1;
+	b.damage = gs.damage; b.radius = gs.blastRadius; b.fx = gs.fx; b.sticky = gs.sticky;
 	m_blasts.push_back(b);
 
 	std::vector<unsigned long long> hs;
@@ -2318,7 +2363,7 @@ void BattleContent::Explode(const PendingBlast& b, uint32_t now)
 {
 	const WeaponDef* w = m_weapons.Find(b.weaponId);
 	if (w == nullptr) return;
-	const float R = std::max(0.5f, w->blastRadius);
+	const float R = std::max(0.5f, b.radius);
 	if (w->kind == WEAPON_KIND_SMOKE) { CreateSmoke(b.x, b.z, b.y - 0.3f, R, now); return; }     // v16 연막: 피해·넉백 없음 (29.5)
 
 	std::vector<unsigned long long> hs;
@@ -2346,7 +2391,7 @@ void BattleContent::Explode(const PendingBlast& b, uint32_t now)
 		if (d > R) continue;
 		if (m_obstacles.SegmentBlocked(b.x, b.z, v->x, v->z, true, m_coverDestroyed.data(), b.ignoreCover)) continue;     // 벽 뒤는 피해 없음
 		float k = 1.0f - (1.0f - m_cfg.blastMinMult) * (d / R);
-		float dmg = (float)w->damage * k;
+		float dmg = (float)b.damage * k;
 		if (v->playerId == b.shooterId) dmg *= m_cfg.selfBlastMult;
 		float hd = sqrtf(dx * dx + dz * dz);
 		Hit h{ v, (uint16_t)std::max(1.0f, dmg + 0.5f), 0, 0, m_cfg.knockbackMax * (1.0f - d / R) };
@@ -2359,7 +2404,9 @@ void BattleContent::Explode(const PendingBlast& b, uint32_t now)
 	{
 		// 아군(같은 진영·자기 자신)도 피해를 입지만 처치·빈사 공로는 없다 (25.3)
 		bool friendly = AlliedTeam(b.shooterTeam, b.shooterId, h.p);
-		ApplyBlastDamage(b.shooterId, friendly ? nullptr : shooter, h.p, b.shotSeq, h.dmg, now);
+		const uint16_t bonus = friendly ? (uint16_t)0 : DetonateBonus(h.p, b.fx);
+		ApplyBlastDamage(b.shooterId, friendly ? nullptr : shooter, h.p, b.shotSeq, h.dmg, now, bonus);
+		if (!friendly && shooter && h.p->IsAlive()) ApplyOnHit(shooter, h.p, bonus ? (uint8_t)(b.fx & ~GUNFX_INCENDIARY) : b.fx, b.sticky, now);
 		if (h.p->InWorld() && !h.p->disconnecting && h.push >= 1.0f) Knockback(h.p, h.kx, h.kz, h.push, now);
 	}
 	// 파괴 가능 엄폐물
@@ -2369,15 +2416,15 @@ void BattleContent::Explode(const PendingBlast& b, uint32_t now)
 		float d = m_obstacles.DistanceToCover(c.id, b.x, b.z);
 		if (d > R) continue;
 		float k = 1.0f - (1.0f - m_cfg.blastMinMult) * (d / R);
-		DamageCover(c.id, (uint16_t)std::max(1.0f, w->damage * k + 0.5f), now);
+		DamageCover(c.id, (uint16_t)std::max(1.0f, b.damage * k + 0.5f), now);
 	}
 }
 
-void BattleContent::ApplyBlastDamage(uint32_t shooterId, GamePlayer* credit, GamePlayer* victim, uint32_t shotSeq, uint16_t damage, uint32_t now)
+void BattleContent::ApplyBlastDamage(uint32_t shooterId, GamePlayer* credit, GamePlayer* victim, uint32_t shotSeq, uint16_t damage, uint32_t now, uint16_t bonus)
 {
 	// ApplyDamage와 같다. 다만 사수가 나갔을 수 있고(id만), 아군 폭발이면 credit = nullptr (빈사·처치 공로 없음)
 	if (credit && credit != victim) { victim->lastAttackerId = credit->playerId; victim->lastAttackedAt = now; }
-	damage = ArmorReduce(victim, damage);     // v16 방탄복 (폭발 포함, 29.3)
+	damage = (uint16_t)(ArmorReduce(victim, damage) + bonus);     // v16 방탄복 (폭발 포함, 29.3)
 	if (victim->IsDowned()) victim->downedHp = std::max(0.0f, victim->downedHp - (float)damage);
 	else
 	{
@@ -2632,8 +2679,8 @@ GamePlayer* BattleContent::FindById(uint32_t id) const
 ////////////////////////////////////////////////////////////////////////
 const WeaponDef* BattleContent::SlotWeapon(const GamePlayer* p, uint8_t slot) const
 {
-	if (slot == SLOT_SPECIAL) return p->specialWeaponId ? m_weapons.Find(p->specialWeaponId) : nullptr;
-	return m_weapons.Find((uint8_t)m_cfg.defaultWeaponId);
+	const uint8_t id = GunIdOf(p, slot);
+	return id ? m_weapons.Find(id) : nullptr;
 }
 
 void BattleContent::RefillAmmo(GamePlayer* p)
@@ -2642,6 +2689,8 @@ void BattleContent::RefillAmmo(GamePlayer* p)
 	const WeaponDef* b = SlotWeapon(p, SLOT_PISTOL);
 	p->ammo[0] = s ? s->magazineSize : 0;
 	p->ammo[1] = b ? b->magazineSize : 0;
+	const WeaponDef* m = SlotWeapon(p, SLOT_MAIN2);
+	p->ammo[2] = m ? m->magazineSize : 0;
 	CancelReload(p);
 }
 
@@ -2652,7 +2701,7 @@ void BattleContent::SendAmmo(GamePlayer* p, uint8_t slot)
 	Packet* pkt = Packet::NetAlloc();
 	W16(pkt, PT_SC_AMMO);
 	W8(pkt, w ? w->id : 0);
-	W16(pkt, p->ammo[slot == SLOT_SPECIAL ? 0 : 1]);
+	W16(pkt, p->ammo[SlotIndex(slot)]);
 	W32(pkt, (p->reloading && p->reloadSlot == slot) ? p->reloadUntil + 150 : 0);    // 클라 기준 끝 시각 (서버는 150ms 여유)
 	SendTo(p, pkt);
 }
@@ -2660,13 +2709,13 @@ void BattleContent::SendAmmo(GamePlayer* p, uint8_t slot)
 /// 2026-12-12 무기별 쿨타임 (탄창 대신, weapons.txt intervalMs): 슬롯마다 따로 돌아서 1<->2 교체로 긴 쿨타임을 건너뛸 수 없다.
 /// 쿨타임 400ms 이상 무기만 본다 (짧은 무기는 사격 토큰이 맡는다). 도착 시각 흔들림으로 예정보다 250ms까지 일찍 온 것은 받는다.
 /// 통과하면 다음 가능 시각을 정한다. 실패는 위반이 아니라 버림 (SC_AMMO 보정처럼)
-bool BattleContent::SlotCooldownOk(GamePlayer* p, int si, const WeaponDef* w, uint32_t now)
+bool BattleContent::SlotCooldownOk(GamePlayer* p, int si, int intervalMs, uint32_t now)
 {
-	if (w == nullptr || w->fireIntervalMs < 400 || si < 0 || si > 1) return true;
+	if (intervalMs < 400 || si < 0 || si > 2) return true;
 	const int32_t tol = 250;
 	if (TimeDiff(now, p->slotReadyAt[si]) < -tol) return false;
 	uint32_t base = TimeDiff(p->slotReadyAt[si], now) > 0 ? p->slotReadyAt[si] : now;     // 일찍 온 만큼은 다음 예정에서 이어 간다
-	p->slotReadyAt[si] = base + w->fireIntervalMs;
+	p->slotReadyAt[si] = base + (uint32_t)intervalMs;
 	return true;
 }
 
@@ -2674,7 +2723,7 @@ void BattleContent::FinishReloadIfDone(GamePlayer* p, uint32_t now)
 {
 	if (!p->reloading || TimeDiff(now, p->reloadUntil) < 0) return;
 	const WeaponDef* w = SlotWeapon(p, p->reloadSlot);
-	p->ammo[p->reloadSlot == SLOT_SPECIAL ? 0 : 1] = w ? w->magazineSize : 0;
+	p->ammo[SlotIndex(p->reloadSlot)] = w ? w->magazineSize : 0;
 	CancelReload(p);
 }
 
@@ -2685,7 +2734,7 @@ void BattleContent::HandleReload(GamePlayer* p, uint8_t weaponId, uint32_t now)
 	if (weaponId != w->id) { SendAmmo(p, p->equipped); return; }
 	FinishReloadIfDone(p, now);
 	if (p->reloading) return;
-	int si = p->equipped == SLOT_SPECIAL ? 0 : 1;
+	int si = SlotIndex(p->equipped);
 	if (p->ammo[si] >= w->magazineSize) { SendAmmo(p, p->equipped); return; }
 	p->reloading = true;
 	p->reloadSlot = p->equipped;
@@ -2734,6 +2783,7 @@ void BattleContent::HandleTakeRack(GamePlayer* p, uint8_t weaponId, uint32_t now
 	const ItemDef* item = Item(weaponId);
 	const WeaponDef* w = m_weapons.Find(weaponId);
 	bool gear = item && (item->cat == ITEM_CAT_THROW || item->cat == ITEM_CAT_VEST || item->cat == ITEM_CAT_BAG);
+	if (w && p->specialWeaponId != weaponId) { for (int k = 0; k < ACC_SLOTS; k++) if (p->accW1[k] && !gear && w->slot == SLOT_SPECIAL && !m_br && !InWarResult()) { AddToInventory(p, p->accW1[k], 1); p->accW1[k] = 0; } }     // v17: 끼운 악세서리는 인벤토리로
 	if ((!gear && (!w || w->slot != SLOT_SPECIAL)) || InWarResult() || m_br) { SendInventory(p); return; }     // 생존전에는 진열대 없음
 	// v10.1: 같은 무기를 다시 집으면 탄창·붕대만 채운다 (붕대도 보급, 20.3)
 	bool near_ = false;
@@ -2766,7 +2816,7 @@ void BattleContent::HandleTakeRack(GamePlayer* p, uint8_t weaponId, uint32_t now
 	p->equipped = SLOT_SPECIAL;
 	p->weaponId = weaponId;
 	p->ammo[0] = w->magazineSize;
-	p->fireTokens = std::min(p->fireTokens, FireTokenCap(w));
+	OnGunChanged(p);
 	SendInventory(p);
 	(void)now;
 }
@@ -2782,8 +2832,8 @@ float BattleContent::MilitiaMult(const GamePlayer* p, uint32_t at) const
 // 최대 이동속도 배율: 무기 배율 × 민병대(400ms 전 값 = 지연 여유). 배율이 갑자기 줄면(무기 전환·민병대 끝) 600ms 동안 이전 값 허용
 float BattleContent::AllowedSpeedMult(GamePlayer* p, uint32_t now)
 {
-	const WeaponDef* w = m_weapons.Find(p->weaponId);
-	float cur = (w ? w->moveMult : 1.0f) * MilitiaMult(p, now - 700);
+	const float gun = m_weapons.Find(p->weaponId) ? StatsOf(p, p->equipped).moveMult : 1.0f;     // v17 기동 타격 포함
+	float cur = gun * GearWalkMult(p) * MilitiaMult(p, now - 700);
 	if (cur < p->lastSpeedMult - 0.01f)
 	{
 		p->speedMultHold = p->lastSpeedMult;

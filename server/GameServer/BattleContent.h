@@ -76,6 +76,9 @@ private:
 	// v13 곡사·폭발 (game-spec 25장)
 	struct PendingBlast
 	{
+		uint16_t damage;            // v17: 쏜 순간의 악세서리 적용 값 (33장)
+		float radius;
+		uint8_t fx, sticky;
 		uint32_t at;                // 폭발 시각 (서버)
 		float x, z, y;              // 폭발 지점 (y = 높이)
 		uint32_t shooterId;
@@ -91,7 +94,7 @@ private:
 	void UpdateBlasts(uint32_t now);
 	void Explode(const PendingBlast& b, uint32_t now);
 	void DirectBlast(GamePlayer* p, uint32_t shotSeq, float hx, float hz, float hy, int coverId, uint32_t now);
-	void ApplyBlastDamage(uint32_t shooterId, GamePlayer* credit, GamePlayer* victim, uint32_t shotSeq, uint16_t damage, uint32_t now);
+	void ApplyBlastDamage(uint32_t shooterId, GamePlayer* credit, GamePlayer* victim, uint32_t shotSeq, uint16_t damage, uint32_t now, uint16_t bonus = 0);
 	void Knockback(GamePlayer* p, float dirX, float dirZ, float dist, uint32_t now);
 	uint32_t ClientTimeOf(uint32_t sendTime, uint32_t now, GamePlayer* p);    // 클라 송신 시각 축으로 (쓰레기 값이면 now - 마지막 지연)
 	float VerticalDt(const GamePlayer* p, uint32_t t) const;                  // vClock → t 경과 (0~0.25초)
@@ -109,7 +112,7 @@ private:
 	uint8_t AutoTarget(GamePlayer* p, Container* c, uint8_t from, const ItemDef* d) const;
 	bool ReadLoc(GamePlayer* p, Container* c, uint8_t loc, ItemStack& out) const;
 	void WriteLoc(GamePlayer* p, Container* c, uint8_t loc, const ItemStack& s);
-	bool FitsEquip(const ItemDef* d, int e) const;
+	bool FitsEquip(const GamePlayer* p, const ItemDef* d, int e, int fromEquip = -1) const;
 	const ItemDef* Item(uint8_t id) const { return m_weapons.Items().Find(id); }
 	int InvCapacity(const GamePlayer* p) const;
 	int CountItem(const GamePlayer* p, uint8_t id) const;            // 인벤토리 + 투척 칸
@@ -122,11 +125,46 @@ private:
 	void GiveBrLoadout(GamePlayer* p);                               // 생존전 대기실: 초기화 + 붕대·br_grenades·br_start_items
 	void SetThrow(GamePlayer* p, uint8_t id, int count);             // 투척 칸 (다른 종류가 있으면 인벤토리로)
 	void RefillThrow(GamePlayer* p);                                 // 투척 칸이 비면 인벤토리의 같은 종류로
-	void ApplyWeaponChange(GamePlayer* p, uint8_t prevSpecial);      // W1이 바뀐 뒤 장착 무기 정리
+	void ApplyWeaponChange(GamePlayer* p, uint8_t prevSpecial, uint8_t prevMain2, uint8_t prevPistol);      // 총이 바뀐 뒤 장착 무기 정리
 	void CompactInventory(GamePlayer* p);
 	uint16_t ArmorReduce(GamePlayer* victim, uint16_t damage);       // 방탄복 피해 감소 + 내구도 (본인에게 SC_EQUIP_DUR)
 	static void ContainerAdd(Container& c, const ItemStack& s, const ItemTable& items);   // 합치고 뒤에 (가득이면 버림)
 	void SendItemDefs(GamePlayer* p);
+	// v17 (BattleLoot.cpp, game-spec 33장): 바닥 아이템·소모품·상태 이상·장비 효과
+	struct GroundItem { uint32_t id; ItemStack s; float x, z; int sx, sy; uint32_t expireAt; };
+	std::unordered_map<uint32_t, GroundItem> m_ground;
+	std::vector<std::vector<uint32_t>> m_groundCells;
+	uint32_t m_nextGroundId = 1;
+	void DropGround(const ItemStack& s, float x, float z, uint32_t now, bool scatter);     // 바닥에 놓고 주변에 알린다
+	uint32_t AddGround(const ItemStack& s, float x, float z, uint32_t expireAt);          // 알리지 않음 (판 시작 배치)
+	void RemoveGround(uint32_t id);
+	void ClearGround(const std::vector<unsigned long long>& hs);
+	void SpawnLoot(uint32_t now);
+	void BrDummyGun(GamePlayer* p);
+	void SendGroundDiff(GamePlayer* p, int osx, int osy, int nsx, int nsy);                // osx < 0 = 전에 보던 것 없음
+	void SendGroundList(GamePlayer* p, const std::vector<uint32_t>& ids);
+	void HandlePickup(GamePlayer* p, uint32_t id, uint32_t now);
+	void HandleUseItem(GamePlayer* p, uint8_t itemId, uint32_t now);
+	void FinishUseItem(GamePlayer* p, uint32_t now);
+	int HealCap(const GamePlayer* p, const ItemDef* d) const;      // 물고기·오징어·새우 최대 소지량 (-1 = 제한 없음)
+	void EnforceHealCaps(GamePlayer* p, uint32_t now);             // 넘친 것은 바닥에
+	static uint8_t FxOf(const ItemDef* d) { return d ? (uint8_t)d->v1 : 0; }
+	const ItemDef* GearFx(const GamePlayer* p, uint8_t fx) const;  // 낀 보조장비 중 이 효과 (없으면 nullptr)
+	const ItemDef* PlateFx(const GamePlayer* p, uint8_t fx) const;
+	GunStats StatsOf(const GamePlayer* p, uint8_t slot) const;
+	uint8_t GunIdOf(const GamePlayer* p, uint8_t slot) const { uint8_t g = p->GunOf(slot); return (!g && slot == SLOT_PISTOL) ? (uint8_t)m_cfg.defaultWeaponId : g; }
+	float GearWalkMult(const GamePlayer* p) const;                 // 방탄판·발
+	float SlideTopMult(GamePlayer* p, uint32_t now);               // 지느러미 (뺀 직후 1초는 이전 값)
+	void ApplyOnHit(GamePlayer* shooter, GamePlayer* victim, uint8_t fx, uint8_t sticky, uint32_t now);
+	uint16_t DetonateBonus(GamePlayer* victim, uint8_t fx);
+	void UpdateStatus(GamePlayer* p, uint32_t now);
+	void ClearStatus(GamePlayer* p);
+	void SendStatus(GamePlayer* p, uint32_t now);
+	void BellyBump(GamePlayer* p, float speed, uint32_t now);
+	void OnGunChanged(GamePlayer* p);
+	uint8_t AccSlotCount(int e) const { return (e == EQUIP_W1 || e == EQUIP_W2 || e == EQUIP_MAIN2) ? 2 : ((e == EQUIP_VEST || e == EQUIP_BAG) ? 1 : 0); }
+	bool FitsAcc(const GamePlayer* p, const ItemDef* d, int e, int k) const;               // 그 장비의 k번째 악세서리 칸에 들어가는가
+	uint8_t* AccArray(GamePlayer* p, int e) const;
 	// v16 연막 (29.5)
 	struct Smoke { uint32_t id; float x, z, y, r; uint32_t start, end; };
 	std::vector<Smoke> m_smokes;
@@ -143,7 +181,7 @@ private:
 	void FinishReloadIfDone(GamePlayer* p, uint32_t now);
 	void StopSpin(GamePlayer* p);
 	void CancelReload(GamePlayer* p) { p->reloading = false; p->reloadUntil = 0; }
-	bool SlotCooldownOk(GamePlayer* p, int si, const WeaponDef* w, uint32_t now);
+	bool SlotCooldownOk(GamePlayer* p, int si, int intervalMs, uint32_t now);
 	float MilitiaMult(const GamePlayer* p, uint32_t at) const;
 	float AllowedSpeedMult(GamePlayer* p, uint32_t now);         // 지연 여유를 둔 현재 최대 이동속도 배율
 	void SetMilitia(GamePlayer* p, uint32_t start);              // 0 = 끝
@@ -276,7 +314,7 @@ private:
 	// 게임 규칙
 	void ChooseTestSpawn(float& outX, float& outZ);     // 테스트 모드: 지정 섹터 안 무작위 위치
 	void ChangeSector(GamePlayer* p, int nsx, int nsy);
-	void ApplyDamage(GamePlayer* shooter, GamePlayer* victim, uint32_t shotSeq, uint16_t damage, uint32_t now);
+	void ApplyDamage(GamePlayer* shooter, GamePlayer* victim, uint32_t shotSeq, uint16_t damage, uint32_t now, uint16_t bonus = 0);     // bonus = 방탄복에 줄지 않는 추가 피해
 	void Kill(GamePlayer* victim, GamePlayer* killer, uint32_t now);
 	// v9 빈사 (19.15)
 	void Down(GamePlayer* victim, GamePlayer* attacker, uint32_t now);
@@ -298,7 +336,7 @@ private:
 	void CancelBandage(GamePlayer* p) { p->usingBandage = false; p->bandageUntil = 0; }
 	void SendInventory(GamePlayer* p);
 	void SendHp(GamePlayer* p);                                     // 3x3
-	float FireTokenCap(const WeaponDef* w) const;
+	float FireTokenCap(int intervalMs) const;
 	void CreateBag(GamePlayer* victim, uint32_t now);
 	bool PickAirdropPos(const std::vector<std::pair<int, int>>& taken, float& x, float& z, int& groupAlive);
 	void CreateAirdrop(float x, float z, int groupAlive);

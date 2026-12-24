@@ -19,6 +19,10 @@ namespace Blockov.EditorTools
         {
             Debug.Log("[BlockovBuild] import antarctic map (obstacles + catalog visuals)");
             Debug.Log(MapV11Builder.ApplyToArena());
+            // v19: 명령줄에서는 에디터 자동 갱신(delayCall)이 돌지 않으므로 펭귄 클립·컨트롤러를 여기서 만든다
+            string peng = PenguinAnimatorBuilder.Build();
+            Debug.Log(peng);
+            if (peng.Contains("[오류]")) throw new System.Exception(peng);
             BuildWebGL();
         }
 

@@ -24,7 +24,7 @@ namespace Blockov.Game
         {
             _built = true;
             var ids = new List<byte>();
-            foreach (var kv in GameSession.Weapons) if (kv.Value.Slot == GameSession.SlotSpecial) ids.Add(kv.Key);
+            foreach (var kv in GameSession.Weapons) if (kv.Value.Slot == GameSession.SlotSpecial && kv.Key <= 6) ids.Add(kv.Key);
             ids.Sort();
             // v16 (29.6): 연막탄·방탄복3·가방3도 진열 (서버 CS_TAKE_RACK이 아이템 id를 받는다)
             foreach (byte gid in new byte[] { 8, 32, 42 }) if (GameSession.Item(gid) != null && (gid != 8 || GameSession.Weapons.ContainsKey(gid))) ids.Add(gid);
@@ -65,14 +65,7 @@ namespace Blockov.Game
 
         static Vector3 GunScale(byte id)
         {
-            switch (id)
-            {
-                case 2: return new Vector3(0.3f, 0.24f, 1.1f);
-                case 3: return new Vector3(0.14f, 0.14f, 1.7f);
-                case 4: return new Vector3(0.3f, 0.28f, 1.35f);
-                case 5: return new Vector3(0.16f, 0.16f, 1.3f);
-                default: return new Vector3(0.18f, 0.18f, 0.9f);
-            }
+            return CharacterView.GunSize(id);
         }
 
         void OnDestroy() { foreach (var o in _objs) if (o != null) Destroy(o); }

@@ -109,6 +109,9 @@ struct ShotRecord
 	uint32_t recvTime;
 	uint8_t hitCount[MAX_PELLETS];
 	uint32_t hitTargets[MAX_PELLETS][MAX_TARGETS];
+	uint16_t damage;        // v17 (33장): 쏜 순간의 총 악세서리까지 적용한 값
+	float spreadDeg;
+	uint8_t fx, sticky;     // GUNFX_*, 끈끈이 %
 	uint8_t coverHit[MAX_PELLETS];      // 산탄이 파괴 가능 엄폐물에 맞음 (탄은 거기서 멈춤)
 };
 
@@ -234,13 +237,32 @@ public:
 	uint32_t lastShotSeq = 0;
 	float fireTokens = 3;
 	// 2026-12-12 무기별 쿨타임 (탄창 대신): 슬롯(0 특수 / 1 기본)마다 다음 사격 가능 시각. 쿨타임 400ms 이상 무기만 본다
-	uint32_t slotReadyAt[2] = { 0, 0 };
+	uint32_t slotReadyAt[3] = { 0, 0, 0 };
 
 	// v6 인벤토리 (game-spec 6.1) → v16 장비·인벤토리 (29장)
 	uint8_t equipped = SLOT_PISTOL;     // 1 특수 무기, 2 권총
 	uint8_t specialWeaponId = 0;        // 장비 칸 W1 (0 = 없음)
 	uint16_t specialDurability = 0;     // v10: 쓰지 않음
 	uint8_t accW1[ACC_SLOTS] = {}, accW2[ACC_SLOTS] = {};     // 총 악세서리 (목록 미정)
+	// v17 (33장): 두 번째 주무기, 보조무기(권총) 종류, 보조장비, 상태 이상
+	uint8_t main2Id = 0;
+	uint8_t pistolId = 0;
+	uint8_t accM2[ACC_SLOTS] = {};
+	ItemStack gear[2];
+	bool quickReady = false;            // 총잡이: 권총으로 바꾼 뒤 첫 발
+	uint8_t burn = 0;                   // 화상 (0~5)
+	uint32_t burnNextAt = 0, burnBy = 0;
+	uint8_t stickyPct = 0, taserPct = 0;
+	uint32_t stickyUntil = 0, taserUntil = 0;
+	int regenLeft = 0;                  // 새우: 남은 회복량
+	uint32_t regenNextAt = 0;
+	uint8_t usingItem = 0;              // 쓰는 중인 소모품 id
+	uint32_t bellyAt = 0;               // 배치기 다음 가능 시각
+	float slideTopHold = 1.0f;          // 최고 속도 보너스를 뺀 직후 이전 값 유지
+	uint32_t slideTopHoldUntil = 0;
+	uint8_t GunOf(uint8_t slot) const { return slot == SLOT_SPECIAL ? specialWeaponId : (slot == SLOT_MAIN2 ? main2Id : pistolId); }
+	uint8_t* AccOf(uint8_t slot) { return slot == SLOT_SPECIAL ? accW1 : (slot == SLOT_MAIN2 ? accM2 : accW2); }
+	const uint8_t* AccOf(uint8_t slot) const { return const_cast<GamePlayer*>(this)->AccOf(slot); }
 	ItemStack throwStack;               // 장비 칸 투척 (수류탄·연막탄 한 묶음)
 	ItemStack vest;                     // 장비 칸 방탄복
 	ItemStack bag;                      // 장비 칸 가방
@@ -248,7 +270,7 @@ public:
 	uint32_t lastThrowAt = 0;
 
 	// v10 탄창 (game-spec 20.2): [0] 특수 무기, [1] 권총. 서버 권위 + 클라 예측
-	uint16_t ammo[2] = { 0, 0 };
+	uint16_t ammo[3] = { 0, 0, 0 };
 	uint32_t reloadUntil = 0;           // 재장전 끝 시각
 	bool reloading = false;
 	uint8_t reloadSlot = 0;             // 재장전 중인 슬롯 (SLOT_SPECIAL / SLOT_PISTOL)
