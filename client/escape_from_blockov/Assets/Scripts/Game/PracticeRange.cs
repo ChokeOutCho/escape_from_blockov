@@ -6,7 +6,7 @@ namespace Blockov.Game
     /// <summary>
     /// 오프라인 연습장 (서버 없음, 타이틀 [연습장]). 100m × 100m, 월드 (X0, Z0)부터.
     ///  - 맵: 경계벽 + 벽·낮은 구조물(올라설 수 있음)·계단. ObstacleMap.LoadCustom으로 판정, 화면은 여기서 만든다
-    ///  - 과녁 5개: 고정 10·20·35m, 좌우로 움직이는 15m·30m. 맞으면 피해 숫자·히트 텍스트, 위에 DPS·합계
+    ///  - 과녁 10개. 맞으면 피해 숫자·히트 텍스트, 위에 DPS·합계. 체력 1000이고 1초마다 가득으로 돌아온다. 화상·기폭·끈끈이·테이저·총잡이도 서버와 같은 규칙
     ///  - 진열대: 특수 무기 전 종류 + 수류탄 상자. 2.5m 안에서 F → 바로 장착·탄 보충
     ///  - 바닥 아이템 전시: 오른쪽 아래 구석에 모든 아이템. F로 주워도 전시품은 남는다(무한 보급). 인벤토리·버리기·악세서리는 서버와 같은 규칙(ItemRules)
     ///  - 판정: 탄은 Projectile(로컬)이 과녁과 충돌하면 Hit, 폭발(유탄 직사·곡사·수류탄)은 Explode가 서버와 같은 감쇠로 계산
@@ -106,8 +106,21 @@ namespace Blockov.Game
             public float StreakStart = -100f, LastHit = -100f, LastInterval = 0.5f;
             public int Total, Hits, LastDamage;
             public bool Moving => Amp > 0.01f;
+            // 체력: 1초마다 가득으로 돌아온다. 상태 이상은 서버 ApplyOnHit·UpdateStatus와 같은 규칙
+            public int Hp = TargetHp;
+            public int Burn;
+            public float BurnNextAt, StickyPct, StickyUntil, TaserUntil;
+            public float SlowPct => Mathf.Max(Time.time < StickyUntil ? StickyPct : 0f, Time.time < TaserUntil ? 50f : 0f);
             public float Dps => Total / Mathf.Max(0.05f, LastHit - StreakStart + LastInterval);
         }
+
+        public const int TargetHp = 1000;
+        const float TargetRefill = 1f;        // 이 간격(초)마다 모든 과녁의 체력을 가득 채운다
+        const int MaxBurn = 5;                // 서버 MAX_BURN
+        const float BurnDamage = 1f;          // 서버 game_config.txt burn_damage
+        const float SlowSeconds = 0.5f;
+        float _refillAt;
+        bool _quickReady;
 
         struct RackItem { public Vector2 Pos; public byte WeaponId; public Transform Model; public bool Crate; }
         struct Pending { public float At; public Vector3 Pos; public WeaponDef W; }
@@ -324,13 +337,18 @@ namespace Blockov.Game
         void Update()
         {
             float now = Time.time;
+            bool refill = now >= _refillAt;
+            if (refill) _refillAt = now + TargetRefill;
             foreach (var t in Targets)
             {
+                UpdateBurn(t, now);
+                if (refill) t.Hp = TargetHp;
                 if (t.Moving)
                 {
                     // 왕복 (속도 일정): 삼각파
                     float period = 4f * t.Amp / t.Speed;
-                    float k = Mathf.PingPong(now / period * 4f, 2f) - 1f;
+                    t.Phase += Time.deltaTime * (1f - t.SlowPct / 100f);      // 끈끈이·테이저에 맞으면 느려진다
+                    float k = Mathf.PingPong(t.Phase / period * 4f, 2f) - 1f;
                     t.Pos = new Vector2(t.Center.x + k * t.Amp, t.Center.y);
                     t.Root.position = new Vector3(t.Pos.x, t.BaseY, t.Pos.y);
                 }
@@ -507,6 +525,10 @@ namespace Blockov.Game
         {
             if (damage <= 0) return;
             float now = Time.time;
+            // 서버 순서: 기폭 추가 피해 → 피해 → (살아 있으면) 화상·끈끈이·테이저. 기폭이 터진 발은 화상을 새로 붙이지 않는다
+            int bonus = 0;
+            if (w != null && w.Detonate && t.Burn >= 4) { bonus = t.Burn * 2; t.Burn = 0; }
+            damage += bonus;
             if (now - t.LastHit > 3f) { t.StreakStart = now; t.Total = 0; t.Hits = 0; }
             t.Total += damage;
             t.Hits++;
@@ -515,6 +537,53 @@ namespace Blockov.Game
             if (w != null) t.LastInterval = Mathf.Max(0.05f, w.FireIntervalMs / 1000f);
             t.FlashUntil = now + 0.08f;
             if (_gc != null) _gc.ShowPracticeHit(t.Id, new Vector3(t.Pos.x, t.BaseY, t.Pos.y), damage);
+            Damage(t, damage);
+            if (t.Hp <= 0 || w == null) return;
+            if (w.Incendiary && bonus == 0)
+            {
+                if (t.Burn == 0) t.BurnNextAt = now + 1f;
+                t.Burn = Mathf.Min(MaxBurn, t.Burn + 1);
+            }
+            if (w.StickyPct > 0)
+            {
+                if (now >= t.StickyUntil || w.StickyPct >= t.StickyPct) t.StickyPct = w.StickyPct;
+                t.StickyUntil = now + SlowSeconds;
+            }
+            if (w.Taser) t.TaserUntil = now + SlowSeconds;
+        }
+
+        /// <summary>체력을 깎는다. 0이 되면 KILL! (다음 1초 갱신 때 다시 가득)</summary>
+        void Damage(Target t, int damage)
+        {
+            if (t.Hp <= 0) return;
+            t.Hp = Mathf.Max(0, t.Hp - damage);
+            if (t.Hp > 0) return;
+            t.Burn = 0; t.StickyUntil = t.TaserUntil = 0f;
+            if (_gc != null) _gc.ShowPracticeKill(t.Id, new Vector3(t.Pos.x, t.BaseY, t.Pos.y));
+        }
+
+        /// <summary>화상: 1초마다 화상 수만큼 피해를 주고 1 줄어든다</summary>
+        void UpdateBurn(Target t, float now)
+        {
+            if (t.Burn == 0 || now < t.BurnNextAt) return;
+            t.BurnNextAt = now + 1f;
+            int dmg = Mathf.Max(1, Mathf.FloorToInt(t.Burn * BurnDamage + 0.5f));
+            t.Burn--;
+            if (now - t.LastHit <= 3f) t.Total += dmg;
+            if (_gc != null) _gc.ShowPracticeHit(t.Id, new Vector3(t.Pos.x, t.BaseY, t.Pos.y), dmg, true);
+            Damage(t, dmg);
+        }
+
+        /// <summary>총잡이: 권총으로 바꾸면 준비, 다음 한 발만 피해 +30% (서버 quickReady)</summary>
+        public void OnSwitchWeapon() { var w = GameSession.MyWeapon; _quickReady = w != null && w.Quickdraw; }
+        public WeaponDef ShotWeapon(WeaponDef w)
+        {
+            bool quick = _quickReady && w.Quickdraw;
+            _quickReady = false;
+            if (!quick) return w;
+            w = w.Clone();
+            w.Damage = (ushort)Mathf.FloorToInt(w.Damage * 1.3f + 0.5f);
+            return w;
         }
 
         /// <summary>폭발: 서버와 같은 감쇠 (피해 × (1 − 0.7 × 거리/반경), 최소 blast_min_mult). 거리는 과녁 발 + 1m 기준 3D, 벽에 막히면 없음</summary>
@@ -577,6 +646,15 @@ namespace Blockov.Game
                         UiKit.ShadowLabel(new Rect(r.x, r.y + UiKit.Px(25), r.width, UiKit.Px(20)), $"합 {t.Total} · {t.Hits}발 · {dur:0.0}초", label, new Color(1f, 1f, 1f, 0.85f * a));
                     }
                     UiKit.ShadowLabel(new Rect(sp.x - 80, y - UiKit.Px(4), 160, UiKit.Px(20)), t.Name, name, new Color(1f, 1f, 1f, 0.8f));
+                    // 체력 바 + 상태 이상
+                    var hb = new Rect(sp.x - UiKit.Px(55), y + UiKit.Px(17), UiKit.Px(110), UiKit.Px(12));
+                    UiKit.Rect(hb, new Color(0f, 0f, 0f, 0.6f));
+                    float hk = t.Hp / (float)TargetHp;
+                    UiKit.Rect(new Rect(hb.x + 1, hb.y + 1, (hb.width - 2) * hk, hb.height - 2), hk > 0.5f ? new Color(0.35f, 0.8f, 0.35f) : hk > 0.25f ? new Color(0.95f, 0.75f, 0.25f) : new Color(0.9f, 0.3f, 0.25f));
+                    UiKit.ShadowLabel(new Rect(hb.x, hb.y - UiKit.Px(3), hb.width, UiKit.Px(18)), $"{t.Hp}", UiKit.Sized(UiKit.LabelCenter, 11));
+                    string st = t.Burn > 0 ? $"화상 {t.Burn}" : "";
+                    if (t.SlowPct > 0f) st += (st.Length > 0 ? " · " : "") + $"둔화 -{t.SlowPct:0}%";
+                    if (st.Length > 0) UiKit.ShadowLabel(new Rect(sp.x - UiKit.Px(100), hb.yMax, UiKit.Px(200), UiKit.Px(18)), st, UiKit.Sized(UiKit.LabelCenter, 12), new Color(1f, 0.6f, 0.3f));
                 }
                 if (_nearRack >= 0)
                 {

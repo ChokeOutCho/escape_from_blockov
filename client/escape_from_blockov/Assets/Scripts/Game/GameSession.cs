@@ -37,6 +37,9 @@ namespace Blockov.Game
         public byte Cls;
         // 악세서리로 붙는 성질 (GameSession.StatsOf가 채운 사본에만)
         public bool MoveFire, LobOnly, DirectOnly;
+        /// <summary>명중 효과 (판정은 서버 GunStats.fx, 클라는 연습장 과녁에만 쓴다)</summary>
+        public bool Incendiary, Detonate, Taser, Quickdraw;
+        public byte StickyPct;
         /// <summary>곡사 최대 거리 = 59 − 폭발 반경 (서버 VIEW_LOB_LIMIT), 투척은 사거리 그대로</summary>
         public float LobRange => Kind == 1 ? UnityEngine.Mathf.Min(Range, 59f - BlastRadius) : Range;
         public WeaponDef Clone() => (WeaponDef)MemberwiseClone();
@@ -364,13 +367,17 @@ namespace Blockov.Game
                 {
                     case Fx.Damage: dmg *= 1f + v; break;
                     case Fx.Cooldown: cd *= 1f - v; break;
+                    case Fx.Incendiary: s.Incendiary = true; break;
+                    case Fx.Detonate: s.Detonate = true; break;
+                    case Fx.Sticky: s.StickyPct = (byte)d.V2; break;
+                    case Fx.PistolQuickdraw: s.Quickdraw = true; break;
                     case Fx.Choke: dmg *= 0.9f; spread *= 1f - v; break;
                     case Fx.SniperRapid: dmg *= 0.8f; cd *= 1f - v; break;
                     case Fx.MgLight: dmg *= 1f - v; s.MoveFire = true; break;
                     case Fx.LauncherDirect: dmg *= 1f + v; s.DirectOnly = true; break;
                     case Fx.LauncherLob: dmg *= 0.9f; blast *= 1f + v; s.LobOnly = true; break;
                     case Fx.PistolMobile: case Fx.RifleMobile: move *= 1f + v; break;
-                    case Fx.PistolTaser: dmg *= 1f - v; addMs += 1000; break;
+                    case Fx.PistolTaser: dmg *= 1f - v; addMs += 1000; s.Taser = true; break;
                 }
             }
             if (w.Damage > 0) s.Damage = (ushort)UnityEngine.Mathf.Max(1, UnityEngine.Mathf.FloorToInt(w.Damage * dmg + 0.5f));

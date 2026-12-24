@@ -681,6 +681,7 @@ namespace Blockov.Game
             _view.WeaponId = GameSession.WeaponId;
             _nextFireTime = Mathf.Max(_nextFireTime, Time.time + 0.15f);
             NetworkManager.Instance.Send(new PacketWriter(PacketType.CS_SWITCH_WEAPON).WriteByte(slot));
+            if (GameSession.Practice && PracticeRange.Instance != null) PracticeRange.Instance.OnSwitchWeapon();
         }
 
         /// <summary>v17 소모품 (33.6): level 1 물고기(7) / 2 오징어(8) / 3 새우(9)</summary>
@@ -944,6 +945,7 @@ namespace Blockov.Game
                 .WriteUInt32(viewTime)
                 .WriteByte(seed).WriteByte((byte)(sbyte)slopeRaw));
 
+            if (GameSession.Practice && PracticeRange.Instance != null) w = PracticeRange.Instance.ShotWeapon(w);     // 총잡이 첫 발 (온라인은 서버)
             for (byte i = 0; i < w.Pellets; i++)
             {
                 var p = Projectile.Spawn(GameSession.MyPlayerId, _shotSeq, i, true, _pos, GameSession.PelletDir(dir, seed, i, w.SpreadDeg), w, _vs.Y);

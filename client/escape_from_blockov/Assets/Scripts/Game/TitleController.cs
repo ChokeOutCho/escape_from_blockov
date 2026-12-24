@@ -456,7 +456,7 @@ namespace Blockov.Game
             GUI.enabled = true;
             // 오프라인 연습장: 서버 연결 없이도 들어간다
             y += UiKit.Px(60);
-            if (TipButton(new Rect(x, y, fw, UiKit.Px(44)), "연습장", "서버 없이 혼자 연습합니다. 과녁 5개(고정·이동)에 피해·DPS가 표시되고, 진열대에서 무기를 바꿉니다.", UiKit.Sized(UiKit.Button, 20))) StartPractice();
+            if (TipButton(new Rect(x, y, fw, UiKit.Px(44)), "연습장", "서버 없이 혼자 연습합니다. 과녁 10개에 피해·DPS가 표시되고, 진열대와 바닥 아이템으로 무기·악세서리를 바꿔 봅니다.", UiKit.Sized(UiKit.Button, 20))) StartPractice();
         }
 
         void StartPractice()

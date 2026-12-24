@@ -661,15 +661,18 @@ namespace Blockov.Game
         // 팡팡식 히트 텍스트
         ////////////////////////////////////////////////////////////////////
         /// <summary>연습장 과녁 피격 (PracticeRange): 피해 숫자·히트 마커·소리·GOOD/GREAT</summary>
-        public void ShowPracticeHit(uint id, Vector3 at, int damage)
+        public void ShowPracticeHit(uint id, Vector3 at, int damage, bool burn = false)
         {
             var jitter = new Vector3(Random.Range(-0.5f, 0.5f), 0, Random.Range(-0.3f, 0.3f));
             DamageNumbers.Add(new DamageNumber { World = at + Vector3.up * 2.2f + jitter, Value = damage, Time = Time.time });
             if (DamageNumbers.Count > 40) DamageNumbers.RemoveAt(0);
+            if (burn) return;      // 화상은 숫자만
             LastHitMarkerTime = Time.time;
             SoundManager.Play(SoundManager.Hit);
             AddHitWord(id, at, damage);
         }
+        /// <summary>연습장 과녁 체력이 0이 됨</summary>
+        public void ShowPracticeKill(uint id, Vector3 at) => AddKillPop(id, at, true);
 
         void AddHitWord(uint victim, Vector3 at, int damage)
         {
